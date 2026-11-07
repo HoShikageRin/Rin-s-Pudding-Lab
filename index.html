@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>星糖凛的果冻工坊</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="wrap">
+    <!-- 手机端打开菜单按钮 -->
+    <button id="mobileMenuBtn" class="mobile-only-btn"><i class="fa-solid fa-bars"></i></button>
+
+    <!-- 手机端背景遮罩 -->
+    <div id="mobileBackdrop" class="mobile-backdrop"></div>
+
+    <div id="ui">
+      <div class="ui-header">
+        <div class="lang-switch">
+          <i class="fa-solid fa-cake-candles"></i>
+          <span style="font-weight:bold; color:var(--primary-dark);">Pudding Lab</span>
+        </div>
+        
+        <!-- 语言选择区域 -->
+        <div style="display: flex; align-items: center; gap: 6px;">
+          <i class="fa-solid fa-globe" style="color: var(--primary); font-size: 14px;"></i>
+          <select id="langSelect" class="lang-select">
+            <option value="zh-CN">简中</option>
+            <option value="zh-TW">繁中</option>
+            <option value="en">EN</option>
+          </select>
+        </div>
+
+        <!-- 手机端关闭菜单按钮 (默认隐藏，由 CSS 控制) -->
+        <button id="closeMenuBtn" class="mobile-only-btn close-btn" style="display:none;"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <div class="main-title" data-i18n="main_title">星糖凛的<br>果冻工坊</div>
+
+      <!-- ================= 1. 模型与外观 ================= -->
+      <details class="ui-group" open>
+        <summary><i class="fa-solid fa-cube"></i> <span data-i18n="group_model">模型与外观</span></summary>
+        <div class="ui-group-content">
+          <div class="ctrl">
+            <label data-i18n="model_select">选择果冻</label>
+            <select id="modelSelect">
+              <optgroup label="动物耳朵" data-i18n="model_group_ear">
+                <option value="codeBear" data-i18n="model_bear">小熊果冻 🐻</option>
+                <option value="codeCat" data-i18n="model_cat">小猫果冻 🐱</option>
+                <option value="codeDog" data-i18n="model_dog">小狗果冻 🐶</option>
+                <option value="codeRabbit" data-i18n="model_rabbit">小兔果冻 🐰</option>
+                <option value="codePanda" data-i18n="model_panda">熊猫果冻 🐼</option>
+                <option value="codePig" data-i18n="model_pig">小猪果冻 🐷</option>
+                <option value="codeFox" data-i18n="model_fox">狐狸果冻 🦊</option>
+                <option value="codeMouse" data-i18n="model_mouse">老鼠果冻 🐭</option>
+              </optgroup>
+              <optgroup label="无耳系" data-i18n="model_group_noear">
+                <option value="codeNoEar" data-i18n="model_noear">云朵团子 ☁️</option>
+              </optgroup>
+            </select>
+          </div>
+          
+          <div class="ctrl">
+            <label data-i18n="render_style">渲染风格</label>
+            <select id="presetStyle">
+              <option value="realistic" data-i18n="style_realistic">写实果冻 (透光高光)</option>
+              <option value="toon" data-i18n="style_toon">三渲二 (卡通描边)</option>
+            </select>
+          </div>
+
+          <div class="border-top-dashed">
+            <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; margin-bottom: 14px;">
+              <label data-i18n="outline_toggle">开启描边 (三渲二)</label>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggleOutline" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            
+            <div class="ctrl">
+              <label data-i18n="outline_color">描边颜色</label>
+              <input type="color" id="colorOutline" value="#222222">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="outline_thickness">描边粗细</label>
+              <span id="valOutlineThickness">3</span>
+              <input type="range" id="sliderOutlineThickness" min="1" max="10" value="3">
+            </div>
+          </div>
+
+          <div class="border-top-dashed">
+            <div class="ctrl">
+              <label data-i18n="physics_state">物理状态</label>
+              <select id="presetPhysicsState">
+                <option value="fixed" data-i18n="state_fixed">固定 (直接戳)</option>
+                <option value="free" data-i18n="state_free">自由 (可拖拽/掉落)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="border-top-dashed">
+            <div class="ctrl">
+              <label data-i18n="expr_preset">表情预设</label>
+              <select id="presetExpression">
+                <option value="" data-i18n="expr_none">-- 选择预设 --</option>
+                <option value="smile.png" data-i18n="expr_smile">微笑</option>
+                <option value="sad.png" data-i18n="expr_sad">难过</option>
+                <option value="angry.png" data-i18n="expr_angry">生气</option>
+                <option value="surprised.png" data-i18n="expr_surprised">惊讶</option>
+                <option value="wink.png" data-i18n="expr_wink">眨眼</option>
+              </select>
+            </div>
+            <div class="ctrl" style="flex-direction: column; align-items: stretch;">
+              <label data-i18n="expr_upload_label">或上传本地表情 PNG</label>
+              <input type="file" id="faceUpload" accept="image/png, image/webp" style="display:none;">
+              <button class="jelly-btn" onclick="document.getElementById('faceUpload').click()" style="padding: 8px; font-size: 12px; margin-top: 5px;">
+                <i class="fa-solid fa-image"></i> <span data-i18n="expr_upload_btn">选择表情</span>
+              </button>
+              <span id="faceUploadStatus" style="font-size: 11px; color: #888; margin-top: 5px; text-align: center;" data-i18n="face_status_none">未加载</span>
+            </div>
+            <div class="ctrl">
+              <label data-i18n="face_scale">表情大小</label>
+              <span id="valFaceScale">200</span>
+              <input type="range" id="sliderFaceScale" min="50" max="400" value="200">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="face_x">左右偏移</label>
+              <span id="valFaceX">0</span>
+              <input type="range" id="sliderFaceX" min="-100" max="100" value="0">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="face_y">上下偏移</label>
+              <span id="valFaceY">0</span>
+              <input type="range" id="sliderFaceY" min="-100" max="100" value="0">
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- ================= 2. 物理与尺寸 ================= -->
+      <details class="ui-group" open>
+        <summary><i class="fa-solid fa-sliders"></i> <span data-i18n="group_physics">物理与尺寸</span></summary>
+        <div class="ui-group-content">
+          <div class="ctrl">
+            <label data-i18n="physics_preset">物理预设</label>
+            <select id="physicsPreset">
+              <option value="" data-i18n="preset_custom">-- 自定义 --</option>
+              <option value="balancedJelly" data-i18n="phy_std_jelly">标准果冻</option>
+              <option value="bouncySlime" data-i18n="phy_bouncy">Q弹软糖</option>
+              <option value="firmGummy" data-i18n="phy_firm">硬质软糖</option>
+              <option value="pudding" data-i18n="phy_pudding">布丁 / 奶冻</option>
+              <option value="dough" data-i18n="phy_dough">黏土 / 面团</option>
+              <option value="rubberBall" data-i18n="phy_rubber">橡胶球</option>
+              <option value="waterBalloon" data-i18n="phy_water">水球</option>
+              <option value="balloon" data-i18n="phy_balloon">气球</option>
+              <option value="rigidStone" data-i18n="phy_stone">石头 / 硬块</option>
+              <option value="marshmallow" data-i18n="phy_marsh">棉花糖</option>
+            </select>
+          </div>
+
+          <div class="border-top-dashed">
+            <div class="ctrl">
+              <label data-i18n="scale_pudding">布丁大小</label>
+              <span id="valPuddingScale">100</span>
+              <input type="range" id="sliderPuddingScale" min="20" max="200" value="100">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="scale_height">布丁高度</label>
+              <span id="valHeightScale">100</span>
+              <input type="range" id="sliderHeightScale" min="50" max="200" value="100">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="scale_plate">底盘大小</label>
+              <span id="valPlateScale">100</span>
+              <input type="range" id="sliderPlateScale" min="50" max="300" value="100">
+            </div>
+          </div>
+
+          <div class="border-top-dashed">
+            <div class="ctrl">
+              <label data-i18n="softness">软度</label>
+              <span id="valSoftness">40</span>
+              <input type="range" id="sliderSoftness" min="10" max="100" value="40">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="bounce">回弹 / 弹性</label>
+              <span id="valBounce">60</span>
+              <input type="range" id="sliderBounce" min="0" max="100" value="60">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="stiffness_balance">软硬平衡</label>
+              <span id="valStiffnessBalance">50</span>
+              <input type="range" id="sliderStiffnessBalance" min="10" max="100" value="50">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="damping_ratio">阻尼比 (回弹次数)</label>
+              <span id="valDampingRatio">32</span>
+              <input type="range" id="sliderDampingRatio" min="10" max="90" value="32">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="poke_radius">戳击范围</label>
+              <span id="valRadius">60</span>
+              <input type="range" id="sliderRadius" min="10" max="150" value="60">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="poke_force">戳击力度</label>
+              <span id="valPokeForce">100</span>
+              <input type="range" id="sliderPokeForce" min="10" max="300" value="100">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="wave_speed">波速</label>
+              <span id="valWaveSpeed">50</span>
+              <input type="range" id="sliderWaveSpeed" min="0" max="100" value="50">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="global_deform">全局形变幅度</label>
+              <span id="valGlobalDeform">100</span>
+              <input type="range" id="sliderGlobalDeform" min="0" max="200" value="100">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="gravity">重力</label>
+              <span id="valGravity">35</span>
+              <input type="range" id="sliderGravity" min="0" max="100" value="35">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="plasticity">塑性 (永久形变)</label>
+              <span id="valPlasticity">0</span>
+              <input type="range" id="sliderPlasticity" min="0" max="100" value="0">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="swing_lock">摆动锁定</label>
+              <span id="valSwingLock">0</span>
+              <input type="range" id="sliderSwingLock" min="0" max="100" value="0">
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- ================= 3. 材质与质感 ================= -->
+      <details class="ui-group" open>
+        <summary><i class="fa-solid fa-gem"></i> <span data-i18n="group_material">材质与质感</span></summary>
+        <div class="ui-group-content">
+          <div class="ctrl">
+            <label data-i18n="material_preset">质感预设</label>
+            <select id="materialPreset">
+              <option value="" data-i18n="preset_custom">-- 自定义 --</option>
+              <option value="clearJelly" data-i18n="mat_clear">透明果冻</option>
+              <option value="milkPudding" data-i18n="mat_milk">奶冻 / 布丁</option>
+              <option value="caramel" data-i18n="mat_caramel">焦糖布丁</option>
+              <option value="frostedJelly" data-i18n="mat_frosted">磨砂果冻</option>
+              <option value="glass" data-i18n="mat_glass">玻璃</option>
+              <option value="carPaint" data-i18n="mat_carpaint">金属漆</option>
+              <option value="silk" data-i18n="mat_silk">丝绸 / 绒面</option>
+              <option value="iridescent" data-i18n="mat_irid">虹彩 / 肥皂泡</option>
+              <option value="rubber" data-i18n="mat_rubber">哑光橡胶</option>
+              <option value="ceramic" data-i18n="mat_ceramic">陶瓷</option>
+            </select>
+          </div>
+
+          <div class="border-top-dashed">
+            <div class="ctrl">
+              <label data-i18n="transmission">透射 (透明感)</label>
+              <span id="valTransmission">50</span>
+              <input type="range" id="sliderTransmission" min="0" max="100" value="50">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="clearcoat">清漆 (高光层)</label>
+              <span id="valClearcoat">100</span>
+              <input type="range" id="sliderClearcoat" min="0" max="100" value="100">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="roughness">粗糙度</label>
+              <span id="valRoughness">5</span>
+              <input type="range" id="sliderRoughness" min="0" max="100" value="5">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="metalness">金属度</label>
+              <span id="valMetalness">0</span>
+              <input type="range" id="sliderMetalness" min="0" max="100" value="0">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="ior">折射率 IOR</label>
+              <span id="valIOR">140</span>
+              <input type="range" id="sliderIOR" min="100" max="250" value="140">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="thickness">厚度</label>
+              <span id="valThickness">30</span>
+              <input type="range" id="sliderThickness" min="1" max="100" value="30">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="attenuation_dist">衰减距离</label>
+              <span id="valAttenuationDist">12</span>
+              <input type="range" id="sliderAttenuationDist" min="1" max="100" value="12">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="attenuation_color">衰减颜色</label>
+              <input type="color" id="colorAttenuation" value="#ff9999">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="iridescence">虹彩强度</label>
+              <span id="valIridescence">0</span>
+              <input type="range" id="sliderIridescence" min="0" max="100" value="0">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="iridescence_ior">虹彩 IOR</label>
+              <span id="valIridescenceIOR">130</span>
+              <input type="range" id="sliderIridescenceIOR" min="100" max="250" value="130">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="sheen">光泽 / 绒面</label>
+              <span id="valSheen">0</span>
+              <input type="range" id="sliderSheen" min="0" max="100" value="0">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="sheen_color">光泽颜色</label>
+              <input type="color" id="colorSheen" value="#ffffff">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="sheen_roughness">光泽粗糙度</label>
+              <span id="valSheenRoughness">50</span>
+              <input type="range" id="sliderSheenRoughness" min="0" max="100" value="50">
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- ================= 4. 颜色与渐变 ================= -->
+      <details class="ui-group" open>
+        <summary><i class="fa-solid fa-palette"></i> <span data-i18n="group_color">颜色与渐变</span></summary>
+        <div class="ui-group-content">
+          <div class="ctrl">
+            <label data-i18n="color_preset">颜色预设</label>
+            <select id="colorPreset">
+              <option value="" data-i18n="preset_custom">-- 自定义 --</option>
+              <optgroup label="果味系列" data-i18n="color_group_fruit">
+                <option value="strawberry" data-i18n="col_strawberry">草莓 🍓</option>
+                <option value="blueberry" data-i18n="col_blueberry">蓝莓 🫐</option>
+                <option value="grape" data-i18n="col_grape">葡萄 🍇</option>
+                <option value="lemon" data-i18n="col_lemon">柠檬 🍋</option>
+                <option value="lime" data-i18n="col_lime">青苹果 🍏</option>
+                <option value="peach" data-i18n="col_peach">蜜桃 🍑</option>
+                <option value="watermelon" data-i18n="col_watermelon">西瓜 🍉</option>
+                <option value="mango" data-i18n="col_mango">芒果 🥭</option>
+                <option value="lychee" data-i18n="col_lychee">荔枝 🌸</option>
+                <option value="mint" data-i18n="col_mint">薄荷 🌿</option>
+              </optgroup>
+              <optgroup label="甜点系列" data-i18n="color_group_dessert">
+                <option value="caramel" data-i18n="col_caramel">焦糖 🍮</option>
+                <option value="coffee" data-i18n="col_coffee">咖啡 ☕</option>
+                <option value="chocolate" data-i18n="col_chocolate">巧克力 🍫</option>
+                <option value="cream" data-i18n="col_cream">奶油 🥛</option>
+                <option value="matcha" data-i18n="col_matcha">抹茶 🍵</option>
+                <option value="taro" data-i18n="col_taro">香芋 🍠</option>
+              </optgroup>
+            </select>
+          </div>
+
+          <div class="border-top-dashed">
+            <div class="ctrl">
+              <label data-i18n="color_body">底部颜色</label>
+              <input type="color" id="colorAnimalBody" value="#FFF8F0">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="color_top">顶部颜色</label>
+              <input type="color" id="colorAnimalTop" value="#D32F2F">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="color_ears">耳朵颜色</label>
+              <input type="color" id="colorAnimalEars" value="#FFB6C1">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="gradient_pos">渐变位置</label>
+              <span id="valGradientPos">50</span>
+              <input type="range" id="sliderGradientPos" min="0" max="100" value="50">
+            </div>
+            <div class="ctrl">
+              <label data-i18n="gradient_range">渐变范围</label>
+              <span id="valGradientRange">30</span>
+              <input type="range" id="sliderGradientRange" min="0" max="100" value="30">
+            </div>
+          </div>
+        </div>
+      </details>
+
+    </div> <!-- 结束 id="ui" -->
+
+    <div class="canvasWrap">
+      <div id="threeContainer"></div>
+      
+      <div class="canvas-info">
+        <div class="credits" data-i18n="canvas_credits">开源及字体致谢：Three.js | 包图小白体 | 极影毁片和圆</div>
+        <div class="disclaimer" data-i18n="sign_text">
+          上传的图片只会在浏览器内处理<br>
+          请勿使用侵犯第三方权利的图片或素材<br>
+          在法律允许的范围内，开发者不对使用本应用造成的损失承担责任
+        </div>
+        <div class="copyright">© 2026 星糖凛HoshikageRin</div>
+      </div>
+      
+    </div>
+  </div>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>
