@@ -1,0 +1,5123 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { i18nData } from './i18n.js';
+import { initSettingsTips } from './settings.tips.js';
+import { puddingAudio } from './audio.js';
+import { VOICE_PROFILES, VOICE_DEFAULTS } from './voice.profiles.js';
+import { SPEECH_LINES, SPEECH_CATEGORIES, speechPool } from './lines.js';
+import {
+  EXPRESSION_PRESETS,
+  EYE_STYLES,
+  MOUTH_STYLES,
+  BROW_STYLES,
+  DEFAULT_FACE_STATE,
+  FACE_THUMB_CROP,
+  CLOSED_EYES,
+  GLASSES_STYLES,
+  EXTRA_STYLES,
+  BLUSH_STYLES,
+  ACCESSORY_STYLES,
+  HIGHLIGHT_STYLES,
+  LASH_STYLES,
+  PATTERN_STYLES,
+  EXPRESSION_CATEGORIES,
+  getPreset,
+  renderFace,
+  localized
+} from './emotion.js';
+import { PATTERN_LIST, drawWrapPattern } from './pattern.wrap.js';
+import { attachSurfaceDecal, buildLatheProfile } from './decowrap.js';
+import { buildEars } from './ears.js';
+import { PROP_STYLES, propStyle } from './props.js';
+import { PropsScene } from './props.scene.js';
+import { CausticPass } from './caustics.js';
+import { buildRoom, ROOM } from './scene.room.js';
+import { ROOM_BOUNDS } from './scene.room.config.js';
+import { JellyExporter } from './exporter.js';
+
+window.addEventListener('error', function(e) {
+    const errDiv = document.createElement('div');
+    errDiv.style.cssText = 'position:fixed;top:10px;left:50%;transform:translateX(-50%);background:red;color:white;padding:10px;z-index:9999;font-size:12px;border-radius:5px;';
+    errDiv.innerText = "JS报错: " + e.message;
+    document.body.appendChild(errDiv);
+});
+
+// ==========================================
+// 多语言管理逻辑
+// ==========================================
+let currentLang = localStorage.getItem('pudding_lang') || 'zh-CN';
+let dynamicFaceStatusKey = 'face_status_none';
+
+function t(key) {
+  return i18nData[currentLang][key] || key;
+}
+
+function updateLanguage(lang) {
+  currentLang = lang;
+  localStorage.setItem('pudding_lang', lang);
+  const dict = i18nData[lang];
+
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const key = el.getAttribute('data-i18n');
+    if (dict[key]) {
+      if (el.tagName === 'OPTGROUP') {
+        el.label = dict[key];
+      } else if (key === 'main_title' || key === 'sign_text') {
+        el.innerHTML = dict[key];
+      } else {
+        el.textContent = dict[key];
+      }
+    }
+  });
+
+  const statusEl = document.getElementById('faceUploadStatus');
+  if (statusEl) statusEl.textContent = t(dynamicFaceStatusKey);
+
+  if (typeof refreshFaceLanguage === 'function') refreshFaceLanguage();
+  // 场景道具的目录 / 列表文案也跟着语言走
+  if (typeof refreshPropGrid === 'function') {
+    refreshPropGrid();
+    refreshPropList();
+  }
+  // 台词跟着界面语言走：切到英文就说英文台词
+  if (typeof hideSpeechBubble === 'function') hideSpeechBubble();
+  // 截图/录制的状态栏是代码里自己写的文案，不走 data-i18n，得单独重画
+  if (typeof refreshCaptureStatus === 'function') refreshCaptureStatus();
+}
+
+/** 语言切换后重建表情相关文案（表情 UI 就绪后才生效） */
+function refreshFaceLanguage() {
+  if (!faceUIReady) return;
+  buildExpressionGrid();
+  fillStyleSelect(eyeStyleSelect, EYE_STYLES, 'expr_auto_eye');
+  fillStyleSelect(mouthStyleSelect, MOUTH_STYLES, 'expr_auto_mouth');
+  fillStyleSelect(browStyleSelect, BROW_STYLES, 'expr_auto_brow');
+  initGlassesAndEffectUI();
+  faceStyleSelectsSync();
+  updateFaceStatus();
+}
+
+// ==========================================
+// 基础配置与物理预设
+// ==========================================
+function pseudoNoise(x, y, z, t) {
+    return Math.sin(x * 5 + t) * Math.cos(y * 5 + t) * Math.sin(z * 5 + t * 0.5);
+}
+
+const Config = {
+  puddingScale: 1.0, heightScale: 1.0, plateScale: 1.0,
+  plateHeight: 0,               // 盘子高度偏移
+  plateMaterial: 'ceramic',     // 盘子材质
+  softness: 22, bounce: 50, effectRadius: 62, waveSpeed: 50,
+  stiffnessBalance: 78, globalDeform: 0.78,
+  compressionResistance: 80, // 抗压支撑：受压体积约束与剪切支撑共同生效
+  // Water scales bulk and shear compliance; avoid multiplying several soft extremes.
+  jellyWater: 25,
+  // A softer surface around a supporting core, shared by all material presets.
+  softLayerAmount: 0.55, softLayerFraction: 0.70,
+  gravity: -35, isFixed: true,
+  dampingRatio: 0.48,
+  plasticity: 0.0,
+  swingLock: 0.0,
+  pokeForce: 1.35,
+  restitution: 0.28, friction: 0.38,
+  gridDetail: 1.0,   // 网格精细度
+  // 网格精细度可调范围 0.5~2.0（默认 1.0）
+  // 物理网格拓扑：'grid' = 极坐标环 + Delaunay 顶盖/底盘；'delaunay' = 全身 3D Delaunay
+  meshTopology: 'grid',
+  stretchScale: 0.75, // 拉扯形变程度 0~1
+  showMeshWire: false, // 显示物理网格线框（调试）
+  // 戳击范围指示环（第 65 轮）：默认关。开着的时候鼠标停在果冻上会亮一圈粉圈，
+  // 用来预判「这一下能压多大一块」；默认关掉，画面干净、也更像成片。
+  showPokeRange: false,
+  propScale: 1.0,       // 道具大小
+  propCollide: true,    // 道具是否参与软体碰撞
+  autoFaceOnFall: true, // 坠落时自动切换表情
+  sfxMaster: true,      // 音效总开关
+  sfxSlap: true,        // 拍击声
+  sfxVoice: true,       // 角色声
+  sfxIdle: true,        // 待机音
+  sfxSlapVol: 0.8,
+  sfxVoiceVol: 0.75,
+  sfxIdleVol: 0.8,
+  sfxIdleRate: 0.5,     // 待机音频率：0 = 从不主动出声
+  sfxPitch: 1.0,        // 角色音音调（0.05x ~ 3.0x，基准 1.0）
+  sfxVoiceDelay: 0.12,  // 角色声相对拍击声的延后（秒）
+
+  // ---- 台词气泡（默认关闭）----
+  speechOn: false,      // 开了之后待机 / 揪起 / 戳击都会说
+  speechRate: 0.45,     // 说话密度：0 = 只在被动时回应，1 = 很爱自言自语
+  speechHold: 0.5,      // 气泡停留：0 = 念完就走，1 = 多留四秒
+
+  // ---- 透光（第 37 轮，按参考站 jelly.scottsun.io 的果冻材质换算过来）----
+  // 参考站的果冻是 transmission 1 / thickness 0.035 / ior 1.35 / dispersion 0.025 /
+  // attenuationDistance 0.035（那边单位是米，果冻高约 0.2m）。按我们这边果冻高约
+  // 3.8 个单位换算（≈19 倍）→ thickness ≈ 0.7、attenuationDistance ≈ 0.7。
+  // 之前 thickness 3.0 太厚，光穿过去基本被吃光，所以看着是一块不透明的白团。
+  transmission: 0.95, clearcoat: 0.42,
+  roughness: 0.085, metalness: 0.0,
+  ior: 1.35, thickness: 0.7,
+  dispersion: 0.03,          // 色散：边缘析出彩虹
+  attenuationDistance: 0.55,
+  attenuationColor: new THREE.Color('#ff9999'),
+  iridescence: 0.0, iridescenceIOR: 1.3,
+  sheen: 0.0, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5,
+  
+  styleType: 'realistic',
+  outlineEnabled: true,
+  colorOutline: new THREE.Color('#222222'),
+  outlineThickness: 3,
+
+  colorBody: new THREE.Color('#FFF8F0'),
+  colorTop: new THREE.Color('#D32F2F'),
+  colorEars: new THREE.Color('#FFB6C1'),
+  colorEarInner: new THREE.Color('#F7C6D2'),
+  gradientPos: 0.5,
+  gradientRange: 0.3,
+  faceTexture: null, faceScale: 3.0, faceX: 0, faceY: 0,
+
+  // ---- 摇晃盘子（第 34 轮）----
+  // 开 = 一直摇；关 = 停。「摇一下」按钮走一次性计时，和这个开关互不影响。
+  plateShake: false,
+  plateShakeAmp: 0.35,    // 盘面振幅（世界单位，约 = 果冻半径的 1/10）
+  plateShakeFreq: 2.6,    // 摇动频率（Hz）—— 越接近果冻固有频率，共振越明显
+  plateShakeDur: 2.5      // 「摇一下」持续多久（秒）
+};
+
+const PhysicsPresets = {
+  // XPBD material calibration: water, softness, balance and deform multiply compliance.
+  // Keep their combined range bounded; no preset adds idle motion or driven wobble.
+  // dampingRatio controls node velocity loss; restitution controls contact rebound.
+  // plasticity slowly changes edge rest lengths under sustained real strain.
+  // bounce / swingLock remain compatibility values; current material rebound uses
+  // restitution. waveSpeed stays neutral so it does not multiply compliance extremes.
+  // Hard sweets: low compliance. Gels: elastic. Puddings: damped. Dough/mochi: creep.
+  balancedJelly : {compressionResistance: 80, softness: 22, bounce: 50, stiffnessBalance: 78, dampingRatio: 0.48, plasticity: 0, swingLock: 0, effectRadius: 62, waveSpeed: 50, gravity: -35, globalDeform: 0.78, pokeForce: 1.35, restitution: 0.28, friction: 0.38, jellyWater: 25},
+  bouncySlime   : {compressionResistance: 80, softness: 22, bounce: 50, stiffnessBalance: 78, dampingRatio: 0.40, plasticity: 0, swingLock: 0, effectRadius: 72, waveSpeed: 50, gravity: -35, globalDeform: 0.78, pokeForce: 1.30, restitution: 0.48, friction: 0.30, jellyWater: 25},
+  firmGummy     : {compressionResistance: 80, softness: 22, bounce: 50, stiffnessBalance: 78, dampingRatio: 0.48, plasticity: 0, swingLock: 0, effectRadius: 38, waveSpeed: 50, gravity: -35, globalDeform: 0.78, pokeForce: 1.1, restitution: 0.16, friction: 0.38, jellyWater: 25},
+  pudding       : {compressionResistance: 55, softness: 46, bounce: 50, stiffnessBalance: 58, dampingRatio: 0.62, plasticity: 0.04, swingLock: 0, effectRadius: 58, waveSpeed: 50, gravity: -35, globalDeform: 0.95, pokeForce: 1.25, restitution: 0.14, friction: 0.36, jellyWater: 44},
+  dough         : {compressionResistance: 60, softness: 48, bounce: 50, stiffnessBalance: 62, dampingRatio: 0.82, plasticity: 0.3, swingLock: 0, effectRadius: 48, waveSpeed: 50, gravity: -35, globalDeform: 0.92, pokeForce: 1.15, restitution: 0.04, friction: 0.62, jellyWater: 28},
+  rubberBall    : {compressionResistance: 88, softness: 18, bounce: 50, stiffnessBalance: 78, dampingRatio: 0.2, plasticity: 0, swingLock: 0, effectRadius: 76, waveSpeed: 50, gravity: -35, globalDeform: 0.75, pokeForce: 1.4, restitution: 0.64, friction: 0.28, jellyWater: 22},
+  waterBalloon  : {compressionResistance: 78, softness: 52, bounce: 50, stiffnessBalance: 58, dampingRatio: 0.5, plasticity: 0, swingLock: 0, effectRadius: 78, waveSpeed: 50, gravity: -35, globalDeform: 1, pokeForce: 1.3, restitution: 0.12, friction: 0.24, jellyWater: 55},
+  jellyfish     : {compressionResistance: 60, softness: 60, bounce: 50, stiffnessBalance: 54, dampingRatio: 0.62, plasticity: 0, swingLock: 0, effectRadius: 84, waveSpeed: 50, gravity: -30, globalDeform: 1.05, pokeForce: 1.2, restitution: 0.06, friction: 0.22, jellyWater: 60},
+  hardCandy     : {compressionResistance: 96, softness: 4, bounce: 50, stiffnessBalance: 96, dampingRatio: 0.74, plasticity: 0, swingLock: 0, effectRadius: 20, waveSpeed: 50, gravity: -35, globalDeform: 0.5, pokeForce: 0.55, restitution: 0.08, friction: 0.52, jellyWater: 8},
+  balloon       : {compressionResistance: 75, softness: 28, bounce: 50, stiffnessBalance: 70, dampingRatio: 0.26, plasticity: 0, swingLock: 0, effectRadius: 82, waveSpeed: 50, gravity: -20, globalDeform: 0.82, pokeForce: 1.3, restitution: 0.46, friction: 0.18, jellyWater: 28},
+  rigidStone    : {compressionResistance: 98, softness: 8, bounce: 50, stiffnessBalance: 92, dampingRatio: 0.86, plasticity: 0, swingLock: 0, effectRadius: 24, waveSpeed: 50, gravity: -35, globalDeform: 0.55, pokeForce: 0.6, restitution: 0.02, friction: 0.68, jellyWater: 10},
+  marshmallow   : {compressionResistance: 65, softness: 38, bounce: 50, stiffnessBalance: 68, dampingRatio: 0.78, plasticity: 0.08, swingLock: 0, effectRadius: 66, waveSpeed: 50, gravity: -25, globalDeform: 0.88, pokeForce: 1.1, restitution: 0.12, friction: 0.44, jellyWater: 28},
+  konpeito      : {compressionResistance: 92, softness: 14, bounce: 50, stiffnessBalance: 86, dampingRatio: 0.58, plasticity: 0.01, swingLock: 0, effectRadius: 30, waveSpeed: 50, gravity: -30, globalDeform: 0.65, pokeForce: 0.85, restitution: 0.12, friction: 0.48, jellyWater: 16},
+  konjac        : {compressionResistance: 74, softness: 34, bounce: 50, stiffnessBalance: 70, dampingRatio: 0.38, plasticity: 0.01, swingLock: 0, effectRadius: 54, waveSpeed: 50, gravity: -32, globalDeform: 0.85, pokeForce: 1.3, restitution: 0.32, friction: 0.3, jellyWater: 36},
+  jellyBean     : {compressionResistance: 84, softness: 20, bounce: 50, stiffnessBalance: 80, dampingRatio: 0.46, plasticity: 0, swingLock: 0, effectRadius: 52, waveSpeed: 50, gravity: -35, globalDeform: 0.76, pokeForce: 1.25, restitution: 0.38, friction: 0.36, jellyWater: 22},
+  mochi         : {compressionResistance: 52, softness: 56, bounce: 50, stiffnessBalance: 56, dampingRatio: 0.78, plasticity: 0.2, swingLock: 0, effectRadius: 70, waveSpeed: 50, gravity: -28, globalDeform: 1, pokeForce: 1.15, restitution: 0.08, friction: 0.58, jellyWater: 38},
+  soyPudding    : {compressionResistance: 50, softness: 48, bounce: 50, stiffnessBalance: 58, dampingRatio: 0.68, plasticity: 0.06, swingLock: 0, effectRadius: 56, waveSpeed: 50, gravity: -33, globalDeform: 0.95, pokeForce: 1.2, restitution: 0.12, friction: 0.4, jellyWater: 46},
+  agarJelly     : {compressionResistance: 85, softness: 24, bounce: 50, stiffnessBalance: 82, dampingRatio: 0.36, plasticity: 0, swingLock: 0, effectRadius: 44, waveSpeed: 50, gravity: -35, globalDeform: 0.74, pokeForce: 1.15, restitution: 0.28, friction: 0.32, jellyWater: 30}
+};
+
+const MaterialPresets = {
+  clearJelly: { transmission: 0.85, clearcoat: 0.6, roughness: 0.05, metalness: 0.0, ior: 1.33, thickness: 4.0, attenuationDistance: 2.0, attenuationColor: new THREE.Color('#ffe8ee'), iridescence: 0.0, iridescenceIOR: 1.3, sheen: 0.0, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5 },
+  milkPudding: { transmission: 0.15, clearcoat: 0.8, roughness: 0.25, metalness: 0.0, ior: 1.45, thickness: 2.0, attenuationDistance: 0.8, attenuationColor: new THREE.Color('#fff2e0'), iridescence: 0.0, iridescenceIOR: 1.3, sheen: 0.1, sheenColor: new THREE.Color('#fff5eb'), sheenRoughness: 0.6 },
+  caramel: { transmission: 0.3, clearcoat: 1.0, roughness: 0.15, metalness: 0.0, ior: 1.5, thickness: 3.0, attenuationDistance: 0.6, attenuationColor: new THREE.Color('#d4883a'), iridescence: 0.0, iridescenceIOR: 1.3, sheen: 0.0, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5 },
+  frostedJelly: { transmission: 0.6, clearcoat: 0.3, roughness: 0.45, metalness: 0.0, ior: 1.4, thickness: 3.5, attenuationDistance: 1.5, attenuationColor: new THREE.Color('#f0e8ff'), iridescence: 0.0, iridescenceIOR: 1.3, sheen: 0.0, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5 },
+  glass: { transmission: 1.0, clearcoat: 1.0, roughness: 0.02, metalness: 0.0, ior: 1.5, thickness: 0.3, attenuationDistance: 5.0, attenuationColor: new THREE.Color('#ffffff'), iridescence: 0.0, iridescenceIOR: 1.3, sheen: 0.0, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5 },
+  carPaint: { transmission: 0.0, clearcoat: 1.0, roughness: 0.35, metalness: 0.85, ior: 1.5, thickness: 1.0, attenuationDistance: 1.0, attenuationColor: new THREE.Color('#ffffff'), iridescence: 0.0, iridescenceIOR: 1.3, sheen: 0.0, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5 },
+  silk: { transmission: 0.0, clearcoat: 0.0, roughness: 0.6, metalness: 0.0, ior: 1.4, thickness: 1.0, attenuationDistance: 1.0, attenuationColor: new THREE.Color('#ffffff'), iridescence: 0.0, iridescenceIOR: 1.3, sheen: 1.0, sheenColor: new THREE.Color('#ffd9e8'), sheenRoughness: 0.35 },
+  iridescent: { transmission: 0.75, clearcoat: 0.5, roughness: 0.05, metalness: 0.0, ior: 1.35, thickness: 2.5, attenuationDistance: 2.0, attenuationColor: new THREE.Color('#c8e6ff'), iridescence: 1.0, iridescenceIOR: 1.3, sheen: 0.0, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5 },
+  rubber: { transmission: 0.0, clearcoat: 0.05, roughness: 0.75, metalness: 0.0, ior: 1.45, thickness: 1.0, attenuationDistance: 1.0, attenuationColor: new THREE.Color('#ffffff'), iridescence: 0.0, iridescenceIOR: 1.3, sheen: 0.0, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5 },
+  ceramic: { transmission: 0.0, clearcoat: 0.9, roughness: 0.1, metalness: 0.0, ior: 1.55, thickness: 1.5, attenuationDistance: 1.0, attenuationColor: new THREE.Color('#ffffff'), iridescence: 0.0, iridescenceIOR: 1.3, sheen: 0.0, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5 },
+  honeyJelly: { transmission: 0.7, clearcoat: 0.9, roughness: 0.08, metalness: 0.0, ior: 1.42, thickness: 5.0, attenuationDistance: 3.0, attenuationColor: new THREE.Color('#ffb84d'), iridescence: 0.0, iridescenceIOR: 1.3, sheen: 0.1, sheenColor: new THREE.Color('#ffe3a3'), sheenRoughness: 0.4 },
+  sakuraMochi: { transmission: 0.12, clearcoat: 0.4, roughness: 0.55, metalness: 0.0, ior: 1.4, thickness: 1.5, attenuationDistance: 1.0, attenuationColor: new THREE.Color('#ffd6e2'), iridescence: 0.0, iridescenceIOR: 1.3, sheen: 0.6, sheenColor: new THREE.Color('#ffc2d6'), sheenRoughness: 0.55 },
+  pearl: { transmission: 0.35, clearcoat: 1.0, roughness: 0.12, metalness: 0.15, ior: 1.6, thickness: 1.5, attenuationDistance: 1.2, attenuationColor: new THREE.Color('#f0e6ff'), iridescence: 0.75, iridescenceIOR: 1.45, sheen: 0.4, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.3 },
+  gummyBear: { transmission: 0.95, clearcoat: 0.42, roughness: 0.085, metalness: 0.0, ior: 1.35, thickness: 0.7, attenuationDistance: 0.55, attenuationColor: new THREE.Color('#ff8fb0'), iridescence: 0.0, iridescenceIOR: 1.3, sheen: 0.0, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5 },
+  iceCrystal: { transmission: 0.95, clearcoat: 0.8, roughness: 0.02, metalness: 0.0, ior: 1.31, thickness: 2.0, attenuationDistance: 4.0, attenuationColor: new THREE.Color('#dff0ff'), iridescence: 0.35, iridescenceIOR: 1.4, sheen: 0.0, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.5 }
+};
+
+const ColorPresets = {
+  strawberry: { colorBody: '#FFF0F3', colorTop: '#E5395D', colorEars: '#FFB6C1', attenuationColor: '#ff5b7f', gradientPos: 0.5, gradientRange: 0.3 },
+  blueberry: { colorBody: '#EDF2FF', colorTop: '#4455C8', colorEars: '#B8C4E8', attenuationColor: '#5c70d4', gradientPos: 0.5, gradientRange: 0.3 },
+  grape: { colorBody: '#F5EEFF', colorTop: '#7B3FA0', colorEars: '#D1C4E9', attenuationColor: '#9a55c8', gradientPos: 0.5, gradientRange: 0.3 },
+  lemon: { colorBody: '#FFFDE8', colorTop: '#F9C80E', colorEars: '#FFF59D', attenuationColor: '#ffd633', gradientPos: 0.55, gradientRange: 0.35 },
+  lime: { colorBody: '#F1FBE8', colorTop: '#7CB342', colorEars: '#C5E1A5', attenuationColor: '#95c94d', gradientPos: 0.5, gradientRange: 0.3 },
+  peach: { colorBody: '#FFF3EC', colorTop: '#FF8A65', colorEars: '#FFCCBC', attenuationColor: '#ff9f7f', gradientPos: 0.5, gradientRange: 0.32 },
+  watermelon: { colorBody: '#F0FFF4', colorTop: '#E8556D', colorEars: '#A5D6A7', attenuationColor: '#ff6d85', gradientPos: 0.65, gradientRange: 0.25 },
+  mango: { colorBody: '#FFF9E6', colorTop: '#F59E0B', colorEars: '#FFD54F', attenuationColor: '#ffb627', gradientPos: 0.5, gradientRange: 0.3 },
+  lychee: { colorBody: '#FFF5F7', colorTop: '#F48FB1', colorEars: '#F8BBD0', attenuationColor: '#f8a5c2', gradientPos: 0.5, gradientRange: 0.3 },
+  mint: { colorBody: '#EBFFF9', colorTop: '#26A69A', colorEars: '#B2DFDB', attenuationColor: '#4dd0b8', gradientPos: 0.5, gradientRange: 0.3 },
+  caramel: { colorBody: '#FFF4E0', colorTop: '#A0522D', colorEars: '#D2B48C', attenuationColor: '#c47a3d', gradientPos: 0.4, gradientRange: 0.4 },
+  coffee: { colorBody: '#EFE7DE', colorTop: '#4E342E', colorEars: '#A1887F', attenuationColor: '#6d4c41', gradientPos: 0.45, gradientRange: 0.35 },
+  chocolate: { colorBody: '#F0E4D0', colorTop: '#3E2723', colorEars: '#795548', attenuationColor: '#5d4037', gradientPos: 0.5, gradientRange: 0.3 },
+  cream: { colorBody: '#FFFDF5', colorTop: '#F5E6C8', colorEars: '#FFE0B2', attenuationColor: '#ffe8b8', gradientPos: 0.55, gradientRange: 0.4 },
+  matcha: { colorBody: '#F4F9EB', colorTop: '#689F38', colorEars: '#C5E1A5', attenuationColor: '#8bc34a', gradientPos: 0.5, gradientRange: 0.3 },
+  taro: { colorBody: '#F3EFFF', colorTop: '#9575CD', colorEars: '#D1C4E9', attenuationColor: '#b39ddb', gradientPos: 0.5, gradientRange: 0.3 },
+  sakura: { colorBody: '#FFF6F9', colorTop: '#F8A5C2', colorEars: '#FAD4E2', attenuationColor: '#fb9ec0', gradientPos: 0.55, gradientRange: 0.32 },
+  lavender: { colorBody: '#F7F3FF', colorTop: '#B8A6E8', colorEars: '#DCD0F5', attenuationColor: '#c4b2f0', gradientPos: 0.5, gradientRange: 0.3 },
+  sky: { colorBody: '#F1F8FF', colorTop: '#6EC1F0', colorEars: '#C3E5FA', attenuationColor: '#8ccdf5', gradientPos: 0.5, gradientRange: 0.3 },
+  honey: { colorBody: '#FFFAEB', colorTop: '#F2B134', colorEars: '#FFE7A8', attenuationColor: '#f7c657', gradientPos: 0.5, gradientRange: 0.32 },
+  rose: { colorBody: '#FFF2F4', colorTop: '#D9506E', colorEars: '#F0AFBD', attenuationColor: '#e48099', gradientPos: 0.5, gradientRange: 0.3 },
+  ocean: { colorBody: '#EFFBFB', colorTop: '#1799A6', colorEars: '#A8E5E9', attenuationColor: '#4bbfc8', gradientPos: 0.5, gradientRange: 0.3 },
+  cocoa: { colorBody: '#F6EFE6', colorTop: '#8D5A3B', colorEars: '#D5B79C', attenuationColor: '#a97450', gradientPos: 0.45, gradientRange: 0.36 },
+  milkTea: { colorBody: '#FBF4EA', colorTop: '#C69C6D', colorEars: '#E8D3B8', attenuationColor: '#d8b48b', gradientPos: 0.5, gradientRange: 0.34 }
+};
+
+// ==========================================
+// 场景初始化（WebGPU 优先，可回退 / 手动）
+// 
+//   · 渲染
+// = WebGPURenderer（three r187）：默认
+// WebGPU 后端
+// 浏览
+// / 显卡不支持时自动降级
+// WebGL2 后端；也可以在左上角下拉框里手动
+
+// ==========================================
+// 场景初始化（WebGPU 优先，可回退 / 手动切 WebGL2）
+//
+//   · 渲染器 = WebGPURenderer（three r187）：默认走 WebGPU 后端，
+//     浏览器 / 显卡不支持时自动降级到 WebGL2 后端；也可以在左上角下拉框里手动选 WebGL2
+//   · 材质全部换成 NodeMaterial（TSL 节点材质），两个后端共用同一套代码
+//   · init() 是异步的，必须先 await 再建资源
+// ==========================================
+const container = document.getElementById('threeContainer');
+const scene = new THREE.Scene();
+// 背景交给 CSS（.canvasWrap 的底色）：WebGPU 会把 clear color 一起过色调映射，
+// 直接画在画布里会让底色暗一截；透明画布 + CSS 底色能和原来完全一致。
+scene.background = null;
+
+const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 2000);
+camera.position.set(0, 6, 15);
+
+/** 用户是否在左上角下拉框里手动选了 WebGL2（记住上次选择） */
+const RENDERER_PREF = (() => {
+  try { return localStorage.getItem('pudding_renderer') || 'auto'; } catch (e) { return 'auto'; }
+})();
+
+const renderer = new THREE.WebGPURenderer({
+  antialias: true,
+  alpha: true,
+  forceWebGL: RENDERER_PREF === 'webgl',
+});
+renderer.setSize(container.clientWidth, container.clientHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+// Let transmissive materials tint and attenuate their shadow instead of casting
+// the same solid silhouette as an opaque prop.
+renderer.shadowMap.transmitted = true;
+// WebGPU 后端已移
+// PCFSoftShadowMap，统一
+// WebGPU 后端已移除 PCFSoftShadowMap，统一用 PCF
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+// 曝光：和 WebGL 版一致（1.3）。之前 WebGPU 版压到 1.25，配合更暗的灯光，
+// 果冻整体比 WebGL 版暗了一截 —— 这里恢复成原来的观感。
+renderer.toneMappingExposure = 1.3;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+container.appendChild(renderer.domElement);
+// 画布透明：底色由 CSS 的 .canvasWrap 提供
+renderer.setClearColor(0x000000, 0);
+
+// WebGPU 初始化是异步的：await 之后再建所有资源
+await renderer.init();
+
+/** 当前实际使用的渲染后端 */
+const GPU_BACKEND = {
+  isWebGPU: Boolean(renderer.backend && renderer.backend.isWebGPUBackend),
+  isWebGL: Boolean(renderer.backend && renderer.backend.isWebGLBackend),
+};
+window.__puddingRendererBackend = GPU_BACKEND;
+
+/** 当前后端名（右下角 HUD 的「渲染」一栏用） */
+function currentRendererLabel() {
+  if (GPU_BACKEND.isWebGPU) return 'WebGPU';
+  if (GPU_BACKEND.isWebGL) return RENDERER_PREF === 'webgl' ? 'WebGL2' : 'WebGL2 (回退)';
+  return '—';
+}
+{
+  const hudRenderer = document.getElementById('hudRenderer');
+  if (hudRenderer) hudRenderer.textContent = currentRendererLabel();
+
+  const tag = document.createElement('div');
+  tag.className = 'gpu-badge' + (GPU_BACKEND.isWebGPU ? ' is-webgpu' : ' is-webgl');
+  tag.id = 'gpuBadge';
+  tag.innerHTML = GPU_BACKEND.isWebGPU
+    ? '<i class="fa-solid fa-bolt"></i> WebGPU'
+    : '<i class="fa-solid fa-shield-halved"></i> WebGL2';
+  tag.title = GPU_BACKEND.isWebGPU
+    ? 'three.js WebGPURenderer · NodeMaterial'
+    : '当前使用 WebGL2 后端（NodeMaterial 仍生效）';
+  document.body.appendChild(tag);
+
+  const sel = document.getElementById('rendererSelect');
+  if (sel) {
+    sel.value = RENDERER_PREF === 'webgl' ? 'webgl' : 'auto';
+    sel.addEventListener('change', () => {
+      // 后端只能在初始化时决定 → 记住选择并刷新页面重建渲染器
+      try { localStorage.setItem('pudding_renderer', sel.value); } catch (e) { /* ignore */ }
+      location.reload();
+    });
+  }
+}
+
+/** 最大各向异性过滤（两个后端都支持，但必须 init 之后取） */
+function maxAnisotropy() {
+  try {
+    return Math.min(8, renderer.getMaxAnisotropy ? renderer.getMaxAnisotropy() : 8);
+  } catch (e) {
+    return 8;
+  }
+}
+
+
+
+/** 按容器的当前尺寸重算相机与画布（窗口缩放、抽屉让位都要走这里） */
+function resizeToContainer() {
+  const w = container.clientWidth, h = container.clientHeight;
+  if (!w || !h) return;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+
+window.addEventListener('resize', resizeToContainer);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+// 触屏：一指旋转 / 两指平移（缩放在下面自己实现）
+controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.PAN };
+renderer.domElement.style.touchAction = 'none';
+controls.enableDamping = true;
+controls.minDistance = 5;
+// 【第 65 轮·穿帮】maxDistance 50 → 15。
+//   房间半宽 9、墙高 12：相机拉到 50 的时候早就在盒子外面了，
+//   整间房缩成远处一小块、四周全是空白 —— 用户说的「缩放过小也会穿帮」。
+//   15 是「整间房刚好塞满取景框」的距离：再远一步就会看到盒子外面，
+//   再近一点又看不全盘子。min 5 保持不动（凑近看果冻细节用）。
+controls.maxDistance = 15;
+controls.zoomSpeed = 0.35;
+controls.enablePan = true;
+controls.panSpeed = 0.5;
+// 【第 65 轮·穿帮】相机必须被关进房间里。
+//   以前角度完全不设限：往下能转到盘子底面之下（看到果冻车削几何那圈
+//   平底的同心环，像一口井），往上能转到房间外面（一片白）。
+//   这里限制俯仰角：0.35π≈63°（略低于地平线，还能看到一点盘子底面边缘的倒影，
+//   但不会钻到盘子底下），0.52π≈94°（几乎正上方俯视，但会撞到天花板之前停下）。
+//   为什么不是 0 和 π：完全放开就是穿帮的根源；完全竖直又不好看。
+controls.minPolarAngle = Math.PI * 0.35;
+controls.maxPolarAngle = Math.PI * 0.52;
+// 滚轮缩放自己实现：OrbitControls 的 dolly 是按「固定比例」跳的，
+// 手感非常顿挫（只有两三档）。这里关掉它，改成正真的连续缩放。
+controls.enableZoom = false;
+
+// 灯光强度对齐 WebGL 版（主光 3.0 / 背光 4.0 / 底光 2.0）。
+// WebGPU 移植时这几个值被整体压暗了一半，结果果冻本体发暗、颜色发灰；
+// 调回原来的强度，果冻的果味色才回到正常观感。
+// 环境光 / 半球光略微压低（0.70 / 0.40），把「照亮房间」的活交给下面那盏吊灯：
+// 这样开 / 关房间灯真的看得出差别，而不是被平光抹平。
+scene.add(new THREE.AmbientLight(0xffffff, 0.70));
+// 房间里的漫反射：天花板偏粉白、地面偏奶油，让果冻底部也有一点环境光
+const roomHemi = new THREE.HemisphereLight(0xfff6fb, 0xffe4ec, 0.40);
+scene.add(roomHemi);
+const mainLight = new THREE.DirectionalLight(0xffffff, 2.30);
+mainLight.position.set(5, 10, 7);
+mainLight.castShadow = true;
+// Cover the room rather than Three.js's default small shadow camera. A lifted
+// body must not have its shadow clipped into a triangular patch at its edge.
+Object.assign(mainLight.shadow.camera, {
+  left: -18, right: 18, top: 18, bottom: -18, near: 0.5, far: 50,
+});
+mainLight.shadow.mapSize.set(2048, 2048);
+mainLight.shadow.bias = -0.00015;
+mainLight.shadow.normalBias = 0.035;
+mainLight.shadow.radius = 3;
+mainLight.shadow.camera.updateProjectionMatrix();
+scene.add(mainLight);
+const backLight = new THREE.DirectionalLight(0xffffff, 3.05);
+backLight.position.set(-5, 5, -10);
+scene.add(backLight);
+const bottomLight = new THREE.DirectionalLight(0xffe4e8, 1.55);
+bottomLight.position.set(0, -5, 5);
+scene.add(bottomLight);
+
+// 【参考图比例】盘面半径 4.5 时，果冻（半径 2.72 世界单位）只占盘直径的 60%，
+// 看起来像「一个大空盘里放了一颗小果冻」。参考图（ref2）里果冻几乎贴着盘沿，
+// 直径比约 0.82 —— 所以盘子收到 3.35，本体尺寸（3.8 高 / 3.2 半径）保持不变。
+// 只改盘子还有个好处：角色的世界高度、落地距离、相机取景全都不用动。
+const PLATE_RADIUS = 3.35;
+const plateGeo = new THREE.CylinderGeometry(PLATE_RADIUS, PLATE_RADIUS * 0.94, 0.2, 96);
+// 盘子材质：陶瓷（默认）。釉面高光 + 一点点透射，把果冻托在上面更有质感
+function makePlateMaterial(kind) {
+  if (kind === 'matte') {
+    // 哑光骨瓷：比纯白暗一档。焦散用相加混合，盘面必须留出「还能更亮」的余地，
+    // 纯白（0xFFFFFF）会让加光完全无处可去，光斑彻底消失在白里。
+    return new THREE.MeshStandardNodeMaterial({ color: 0xEDE4E6, roughness: 0.72, metalness: 0.0 });
+  }
+  if (kind === 'porcelain') {
+    return new THREE.MeshPhysicalNodeMaterial({
+      color: 0xF2EAEC, roughness: 0.10, metalness: 0.0,
+      clearcoat: 1.0, clearcoatRoughness: 0.05,
+      sheen: 0.0, specularIntensity: 1.0,
+    });
+  }
+  return new THREE.MeshPhysicalNodeMaterial({
+    // 釉面陶瓷：0xF8F3F0 已经接近纯白，压到 0xEFE6E4 才让焦散有可见的加法余量。
+    color: 0xEFE6E4, roughness: 0.26,
+    metalness: 0.0,
+    clearcoat: 0.85, clearcoatRoughness: 0.14,
+    transmission: 0.10, thickness: 0.6, ior: 1.46,
+    attenuationDistance: 1.2,
+    attenuationColor: new THREE.Color('#fff6f2'),
+    sheen: 0.15, sheenColor: new THREE.Color('#ffffff'), sheenRoughness: 0.4,
+  });
+}
+let plateMat = makePlateMaterial('ceramic');
+const plate = new THREE.Mesh(plateGeo, plateMat);
+plate.position.y = -1.6;
+plate.receiveShadow = true;
+scene.add(plate);
+
+// ---- 透光焦散（第 37 轮：改成真光路）----
+// 参考站（jelly.scottsun.io）的焦散是把光线真的射进果冻、在里面折射、
+// 出射后落在盘面上累加出来的，所以光斑的形状会随果冻变形而变。
+// 这里用同一套思路在 CPU 上跑：见 caustics.js。每帧 1400 条光路，
+// 按 Snell 折射进入果冻 → 内部步进出射面 → 再折射 → 落在盘面上。
+const causticPass = new CausticPass({
+  // 96 → 168：光斑是一圈「贴着果冻脚边」的窄带（3.5~4.0 世界单位），
+  // 96×96 时这条带子只有 5 个像素高，再怎么模糊也是一坨一坨的色块；
+  // 168 时带宽约 9 像素，才画得出一圈连着的光。
+  resolution: 168,
+  // 1400 → 2600：光斑现在是一条窄带，168×168 上带宽只有 9 像素，
+  // 1400 条光撒上去等于每隔一个像素才落一条 → 斑驳的粉点。
+  // 2600 条能把这圈填实（每帧只重算一次，隔帧跑，代价可接受）。
+  samples: 2600,
+  plateRadius: PLATE_RADIUS,
+});
+scene.add(causticPass.mesh);
+const _causticTint = new THREE.Color(0xffffff);
+const _lightWorld = new THREE.Vector3();
+
+/** 每帧更新焦散：光源位置取当前吊灯，透光色取当前配色的 attenuationColor */
+function updateCaustic(dt) {
+  const on = Config.transmission > 0.05 && plate.visible !== false && Boolean(currentBody)
+    && roomLampLight.intensity > 0;
+  if (!on) {
+    causticPass.mesh.visible = false;
+    return;
+  }
+  // The pass reuses exact static inputs and budgets only dynamic light tracing.
+  // Parameter edits bypass that cadence; XPBD still advances every frame.
+
+  roomLampLight.getWorldPosition(_lightWorld);
+  const plateTop = plate.position.y + (plate.geometry.parameters.height * plate.scale.y) / 2;
+  // 透光色：果冻吸收掉的那部分颜色反过来就是「透出来的光」的颜色
+  _causticTint.copy(Config.attenuationColor || new THREE.Color(0xffffff));
+  // 太暗的配色会把光斑压成黑点，这里抬一点亮度
+  _causticTint.lerp(new THREE.Color(0xffffff), 0.30);
+
+  // 【第 65 轮】表皮肌理（法线贴图）也会扰动光路：
+  //   把「肌理强度」换算成一个 0..1 的值交给焦散。
+  //   skinNormalScale 是 main.js 里按滑块算好的坡度系数，
+  //   这里不需要它的绝对值，只要一个「有没有 / 多强」的强度：
+  //   没有贴图 → 0（光斑是光滑的一圈）；有贴图 → 0.35~1。
+  //   0.06 以下的极弱肌理当作没有（否则光斑会无端开始发噪）。
+  const _ns = Config.skinTexture ? Math.abs(Config.skinNormalScale || 0) : 0;
+  causticPass.normalJitter = _ns < 0.06 ? 0 : Math.min(1, 0.35 + _ns * 0.9);
+
+  causticPass.update({
+    body: currentBody,
+    plate,
+    lightPos: _lightWorld,
+    tint: _causticTint,
+    transmission: Config.transmission,
+    ior: Config.ior,
+    absorbDistance: Config.attenuationDistance,
+    plateTop,
+    lightIntensity: roomLampLight.intensity / 165,
+    lightColor: roomLampLight.color,
+    minInterval: 0.05,
+    budgetFraction: 0.35,
+  });
+}
+
+
+// ---- 摇晃盘子（第 34 轮，第 37 轮改成「果冻粘在盘子上」）----
+// 盘子是真的在动（位置每帧写成一条正弦），所以盘上的道具会跟着一起晃
+// —— 道具侧的 getPlate() 读的就是 plate.position。
+// 果冻不是「被盘子蹭」：它粘在盘面上，盘子挪多少它就挪多少（整块平移），
+// 只有上半身因为惯性落在后面 —— 于是从下往上传出一层层摆动。
+// 所以这里除了返回盘面速度，还要返回「这一帧盘子挪了多远」，由果冻自己跟。
+const PlateShake = {
+  t: 0,        // 已经摇了多久（秒），用来算相位
+  oneShot: 0,  // 「摇一下」按钮剩下的时间（秒）
+  lastX: 0,
+  lastZ: 0,
+  reset() {
+    // 只清计时；盘子的归位交给 update() 用指数缓动做，
+    // 这样果冻是「跟着滑回去」而不是瞬间跳回原点。
+    this.t = 0;
+    this.oneShot = 0;
+  },
+  /**
+   * @returns {{dx:number, dz:number, vx:number, vz:number}|null}
+   *   盘子这一帧的位移与速度；完全没动时返回 null
+   */
+  update(dt) {
+    const on = Config.plateShake === true;
+    if (this.oneShot > 0) this.oneShot = Math.max(0, this.oneShot - dt);
+    const running = on || this.oneShot > 0;
+
+    let x = 0;
+    let z = 0;
+    if (running) {
+      this.t += dt;
+      const amp = Math.max(0, Config.plateShakeAmp == null ? 0.35 : Config.plateShakeAmp);
+      const freq = Math.max(0.2, Math.min(12, Config.plateShakeFreq == null ? 2.6 : Config.plateShakeFreq));
+      // 起振包络：0.18 秒内从 0 拉满，避免第一帧就猛推一下
+      let env = Math.min(1, this.t / 0.18);
+      // 一次性摇动：剩余时间不足 0.4 秒时收尾，幅度平滑回到 0
+      if (!on) env *= Math.min(1, this.oneShot / 0.4);
+      const w = Math.PI * 2 * freq;
+      // 主方向按正弦摆；z 方向给一个略快的、错开 90° 的小分量，
+      // 让晃动看起来不是一条直线（像手端着盘子轻微画圈）
+      x = amp * env * Math.sin(w * this.t);
+      z = amp * 0.5 * env * Math.sin(w * this.t * 1.37 + Math.PI / 2);
+    } else {
+      // 停了：指数缓动回到原点（果冻也跟着滑回正中）
+      const k = Math.exp(-14 * Math.max(0, dt));
+      x = this.lastX * k;
+      z = this.lastZ * k;
+      if (Math.abs(x) < 1e-4 && Math.abs(z) < 1e-4) { x = 0; z = 0; }
+    }
+
+    const dx = x - this.lastX;
+    const dz = z - this.lastZ;
+    if (Math.abs(dx) < 1e-6 && Math.abs(dz) < 1e-6) return null;
+
+    const vx = dt > 1e-5 ? dx / dt : 0;
+    const vz = dt > 1e-5 ? dz / dt : 0;
+    this.lastX = x;
+    this.lastZ = z;
+    plate.position.x = x;
+    plate.position.z = z;
+    return { dx, dz, vx, vz };
+  },
+};
+
+// ==========================================
+// 场景房间：地板 + 墙面（Texture/ 里的地砖贴图）
+// ==========================================
+const room = await buildRoom({ scene, renderer });
+
+// ==========================================
+// 房间灯光：天花板吊灯（暖色点光源，位置三轴可调）
+//   · 房间里真的挂一盏小吊灯，光从上面打下来，果冻不会再发暗
+//   · 亮度 / X / Y / Z 四个滑杆都能双向调（负坐标也允许）
+//   · 地板 / 墙面的贴图靠「压暗系数 + 灯光」共同保住色块，不会被吹白
+// ==========================================
+// 房间贴图压暗系数：灯光恢复后要跟着提亮，否则地板 / 墙面会一片死灰、纹理看不见。
+// （0.44 = 既保住贴图本来的色块与缝隙，又不会被灯光吹成纯白）
+room.setLightScale(0.44);   // 房间材质压暗一点，交给真实灯光去点亮
+
+const LIGHT_STATE = {
+  on: true,
+  x: 0,
+  y: 7.4,
+  z: 1.4,
+  intensity: 165,
+  color: '#ffeef6',
+};
+
+const roomLampGroup = new THREE.Group();
+roomLampGroup.name = 'roomLamp';
+scene.add(roomLampGroup);
+
+// 吊灯：细线 + 奶油色灯罩 + 发光小灯泡
+const lampCord = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.018, 0.018, 1, 6, 1, true),
+  new THREE.MeshStandardNodeMaterial({ color: 0xd9c7cf, roughness: 0.85 }),
+);
+lampCord.geometry.translate(0, 0.5, 0);   // 底部在原点，向 +y 延伸 1 单位
+lampCord.position.y = 0.22;
+roomLampGroup.add(lampCord);
+
+const lampShade = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.12, 0.62, 0.42, 24, 1, true),
+  new THREE.MeshStandardNodeMaterial({
+    color: 0xfff4f8, roughness: 0.45, metalness: 0.0,
+    emissive: new THREE.Color('#ffe7f2'), emissiveIntensity: 0.35,
+    side: THREE.DoubleSide,
+  }),
+);
+lampShade.position.y = 0.34;
+roomLampGroup.add(lampShade);
+
+const lampBulb = new THREE.Mesh(
+  new THREE.SphereGeometry(0.19, 18, 12),
+  new THREE.MeshStandardNodeMaterial({
+    color: 0xfff8ee, roughness: 0.2,
+    emissive: new THREE.Color('#fff1dc'), emissiveIntensity: 2.4,
+  }),
+);
+lampBulb.position.y = 0.14;
+roomLampGroup.add(lampBulb);
+
+// ==========================================
+// 吊灯作为「刚体障碍」参与软体碰撞
+//   · 灯罩是一个半径 0.62 的球（近似），果冻被挤到它下面会被推开
+//   · 果冻顶到灯时，灯也会被顶得晃一下（反作用力），随后自己荡回原位
+// ==========================================
+const LAMP_OBSTACLE = {
+  center: new THREE.Vector3(LIGHT_STATE.x, LIGHT_STATE.y + 0.20, LIGHT_STATE.z),
+  home: new THREE.Vector3(LIGHT_STATE.x, LIGHT_STATE.y + 0.20, LIGHT_STATE.z),
+  radius: 0.62,
+  push: { x: 0, y: 0, z: 0, n: 0 },
+};
+
+const roomLampLight = new THREE.PointLight(0xffeef6, LIGHT_STATE.intensity, 0, 2.0);
+roomLampLight.position.set(0, 7.4, 1.4);
+scene.add(roomLampLight);
+
+// 固定补光：从后上方打一圈柔光，果冻背面不至于死黑。
+// 强度跟着主灯走（约 23%），这样关灯时它也会一起暗下去，
+// 「房间灯开关」才是一个真正看得见的效果。
+const roomFillLight = new THREE.PointLight(0xffd9ec, 38, 0, 2.0);
+roomFillLight.position.set(-4.2, 5.6, -5.0);
+scene.add(roomFillLight);
+
+/** 把灯光状态写进场景（位置 / 亮度 / 颜色 / 开关） */
+const _lampHomePrev = new THREE.Vector3();
+function applyRoomLight() {
+  roomLampGroup.position.set(LIGHT_STATE.x, LIGHT_STATE.y, LIGHT_STATE.z);
+  roomLampGroup.visible = LIGHT_STATE.on && room.group.visible;
+  roomLampLight.position.copy(roomLampGroup.position);
+  roomLampLight.intensity = LIGHT_STATE.on && room.group.visible ? LIGHT_STATE.intensity : 0;
+  roomLampLight.color.set(LIGHT_STATE.color);
+  roomFillLight.intensity = LIGHT_STATE.on && room.group.visible ? LIGHT_STATE.intensity * 0.23 : 0;
+
+  // 障碍球跟着吊灯的「原始位置」走（home），被顶开的偏移叠加上去。
+  // 【第 60 轮修的一个真 bug】以前这里只改 home、不改 center，而渲染循环每帧都用
+  // center 覆盖灯的位置 —— 结果拖动灯位滑块时灯根本不动，只是把 home 挪了，
+  // 一碰果冻又被拉回老地方。现在 home 挪多少，center 就跟着挪多少（保留被顶开的偏移）。
+  _lampHomePrev.copy(LAMP_OBSTACLE.home);
+  LAMP_OBSTACLE.home.set(LIGHT_STATE.x, LIGHT_STATE.y + 0.20, LIGHT_STATE.z);
+  if (LAMP_OBSTACLE.center.lengthSq() === 0 && _lampHomePrev.lengthSq() === 0) {
+    LAMP_OBSTACLE.center.copy(LAMP_OBSTACLE.home);
+  } else {
+    // center 跟着 home 平移同样的位移，被顶开的那点偏移原样保留
+    LAMP_OBSTACLE.center.add(_lampHomePrev.subVectors(LAMP_OBSTACLE.home, _lampHomePrev));
+  }
+
+  // 吊线长度跟着灯和天花板之间的距离走
+  const ceilY = ROOM.floorY + ROOM.wallH;
+  const len = Math.max(0.05, ceilY - LIGHT_STATE.y);
+  lampCord.scale.y = len;
+  lampCord.position.y = 0.22;
+}
+applyRoomLight();
+
+const rangeRingGroup = new THREE.Group();
+const _ringMatOuter = new THREE.MeshBasicNodeMaterial({ color: 0xff7aa3, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+const rangeRingOuter = new THREE.Mesh(new THREE.RingGeometry(0.96, 1.0, 64), _ringMatOuter);
+rangeRingGroup.add(rangeRingOuter);
+const _ringMatInner = new THREE.MeshBasicNodeMaterial({ color: 0xffc4d6, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+const rangeRingInner = new THREE.Mesh(new THREE.RingGeometry(0.49, 0.52, 64), _ringMatInner);
+rangeRingGroup.add(rangeRingInner);
+rangeRingGroup.renderOrder = 999;
+rangeRingGroup.visible = false;
+scene.add(rangeRingGroup);
+
+const _ringNormal = new THREE.Vector3(0, 1, 0);
+const _ringQuat = new THREE.Quaternion();
+const _zAxis = new THREE.Vector3(0, 0, 1);
+
+let currentBody = null;
+
+// ==========================================
+// 软体物理类
+// ==========================================
+import { XpbdBody, setBodyEnv, BodyEnv } from './softbody.body.js';
+
+/**
+ * SoftBody —— 对外保留原来的 API，内部是纯 XPBD 顶点求解（XpbdBody）
+ */
+class SoftBody extends XpbdBody {
+  constructor(meshEntries, autoScale = 1.0, startPos = new THREE.Vector3(0, 0, 0), physicsCurve = null) {
+    super(meshEntries, autoScale, startPos, physicsCurve);
+  }
+}
+
+// XPBD 求解器需要的环境（避免模块循环依赖）
+setBodyEnv({
+  scene, plate, Config,
+  // 盘面半径（果冻的碰撞壁就在这条圆上）
+  plateRadius: PLATE_RADIUS,
+  // 房间地板高度（果冻掉到盘中以外时落在这上面）
+  roomFloorY: ROOM.floorY,
+  // 房间四面墙的可活动边界：果冻被推/被拖到边上会被墙挡住，不会穿出房间
+  roomBounds: ROOM_BOUNDS,
+  // 吊灯：球形刚体障碍，果冻撞上去会被挤开，同时把灯顶得晃一下
+  lampObstacle: LAMP_OBSTACLE,
+  // 落地 / 重摔：只出声响（果冻拍击），不叠角色音，免得一直唠嗑
+  onImpact: (strength, kind) => {
+    if (kind === 'land' && strength > 0.18) {
+      puddingAudio.ensure();
+      puddingAudio.playSlap(Math.min(1, 0.35 + strength * 0.9));
+      // 【第 65 轮】坠落自动切换表情：摔得够重才触发，轻轻磕一下不换脸。
+      //   0.35 这个门槛对应「从明显高度掉下来」，从盘沿滚下去那点动静不打扰。
+      if (strength > 0.35) triggerFaceReact(Math.min(1, 0.5 + strength * 0.5), 'fall');
+    }
+  },
+  // 外部碰撞（场景道具）在「求解之后、写回网格之前」插手
+  onPostSolve: (body, dt) => {
+    if (Config.propCollide && sceneProps && sceneProps.list.length && body.solver) {
+      sceneProps.collideBody(body, dt);
+    }
+  },
+});
+
+// ==========================================
+// 表情系统：程序化生成透明贴图
+// ==========================================
+// 【第 70 轮】表情设计稿从 512 提到 1024。
+//   512 时一行脸只占约 100 像素，眼罩边缘、汗滴轮廓在屏幕上被放大 2~3 倍，
+//   看着就是「装饰变模糊」。绘制代码全部用 100 单位坐标 + 画布尺寸缩放，
+//   所以改这个常量不需要动任何一处绘制逻辑。
+const FACE_CANVAS_SIZE = 1024;
+const faceCanvas = document.createElement('canvas');
+faceCanvas.width = FACE_CANVAS_SIZE;
+faceCanvas.height = FACE_CANVAS_SIZE;
+
+const faceTexture = new THREE.CanvasTexture(faceCanvas);
+faceTexture.colorSpace = THREE.SRGBColorSpace;
+faceTexture.anisotropy = maxAnisotropy();
+faceTexture.needsUpdate = true;
+
+// 装饰 / 特效独立层：单独一张透明贴图，只贴果冻正面，不碰耳朵
+const decoCanvas = document.createElement('canvas');
+decoCanvas.width = FACE_CANVAS_SIZE;
+decoCanvas.height = FACE_CANVAS_SIZE;
+const decoTexture = new THREE.CanvasTexture(decoCanvas);
+decoTexture.colorSpace = THREE.SRGBColorSpace;
+// 装饰层只覆盖「正面那块」：用 ClampToEdge，画面外的采样落在透明边上
+decoTexture.wrapS = THREE.ClampToEdgeWrapping;
+decoTexture.wrapT = THREE.ClampToEdgeWrapping;
+decoTexture.anisotropy = maxAnisotropy();
+decoTexture.needsUpdate = true;
+
+// ============================================================
+// 【第 71 轮 · 四层贴花】为什么表情要拆成四张图
+//
+// 用户提了两条互相矛盾的要求：
+//   ① 眼罩 / 创可贴 / 汗滴这类「贴上去的东西」必须盖住五官；
+//   ② 红晕这类「皮肤本身的血色」必须被五官盖住，
+//      而且道具和特效都不能盖住腮红。
+//
+// 一张图做不到：同一张图里谁在上谁在下，是由「谁后画」决定的，画完就压平了。
+// 所以拆成四张，各配一个 renderOrder（数字大的后画、盖在上面）：
+//   红晕带(9) → 五官(10) → 装饰 / 特效(11) → 腮红(12)
+//
+// 腮红排在装饰之上，是因为它就是皮肤上的红，不该被一块贴纸糊住。
+// ============================================================
+const bandCanvas = document.createElement('canvas');
+bandCanvas.width = FACE_CANVAS_SIZE;
+bandCanvas.height = FACE_CANVAS_SIZE;
+const bandTexture = new THREE.CanvasTexture(bandCanvas);
+bandTexture.colorSpace = THREE.SRGBColorSpace;
+bandTexture.wrapS = THREE.ClampToEdgeWrapping;
+bandTexture.wrapT = THREE.ClampToEdgeWrapping;
+bandTexture.anisotropy = maxAnisotropy();
+bandTexture.needsUpdate = true;
+
+const blushCanvas = document.createElement('canvas');
+blushCanvas.width = FACE_CANVAS_SIZE;
+blushCanvas.height = FACE_CANVAS_SIZE;
+const blushTexture = new THREE.CanvasTexture(blushCanvas);
+blushTexture.colorSpace = THREE.SRGBColorSpace;
+blushTexture.wrapS = THREE.ClampToEdgeWrapping;
+blushTexture.wrapT = THREE.ClampToEdgeWrapping;
+blushTexture.anisotropy = maxAnisotropy();
+blushTexture.needsUpdate = true;
+
+// 【第 71 轮 · 已移除「包裹贴图」】
+//   第 59 轮曾经把装饰稿按本体经纬度重采样进一张 2048×512 的画布（resampleDecalToWrap）。
+//   现在装饰层改用「在着色器里用局部坐标算 UV」的贴花（见 decowrap.js 的 attachSurfaceDecal），
+//   直接采 1024 的原稿 —— 没有中间图，分辨率就是原稿的分辨率，也就不再需要重采样。
+//   resampleDecalToWrap 仍保留在 decowrap.js 里（改造 / 导出用）。
+
+// 本体高度（手动摆特效时要把「表情画布坐标」换算回世界坐标，得知道果冻有多高）
+let decoWrapHeight = 3.8;
+// 本体车削 UV 的「v → (高度, 半径)」查表：手动摆特效时要用它在画布上算位置
+let decoWrapProfile = null;
+
+// 花纹：**全身包裹**用的一张可平铺贴图，贴在「印花层」上
+// （不再挂在主体材质的 map 上，也不再只贴在表情贴片那一块；
+//   前后左右 + 顶盖 + 底盘整圈都有花纹）
+//
+// 【第 34 轮】为什么不再当 map 用：
+//   以前这张图是「白底 + 花纹」，挂成 map 时等价于把本体颜色乘以图案 ——
+//   花纹默认是 16% 的白色，乘上去等于没乘，于是「选了花纹什么都没发生」。
+//   现在画布留透明，只把花纹当印花叠在果冻表面（见 patternOverlay 网格），
+//   颜色、浓淡、深浅都按画出来的样子显示，跟皮肤的印刷一样。
+const patternCanvas = document.createElement('canvas');
+patternCanvas.width = 512;
+patternCanvas.height = 512;
+const patternTexture = new THREE.CanvasTexture(patternCanvas);
+patternTexture.colorSpace = THREE.SRGBColorSpace;
+patternTexture.wrapS = THREE.RepeatWrapping;
+patternTexture.wrapT = THREE.RepeatWrapping;
+patternTexture.anisotropy = maxAnisotropy();
+patternTexture.needsUpdate = true;
+
+// 车削几何的 UV：u 绕身体一圈（≈20.7 个世界单位），v 只覆盖一条剖面
+// （≈9.06 个世界单位）。两者尺度差 2.3 倍，所以平铺时纵向要少铺一点，
+// 否则花纹会被拉成竖条。1 / 2.28 就是这两个值的比值。
+const PATTERN_ASPECT = 1 / 2.28;
+
+/**
+ * 把花纹密度（每圈铺几次）换算成贴图的 repeat。
+ * @param {number} density 1 = 整块果冻只有一枚花纹，4 = 绕一圈四枚
+ */
+function applyPatternDensity(density) {
+  const d = Math.max(0.25, Math.min(12, density || 4));
+  patternTexture.repeat.set(d, d * PATTERN_ASPECT);
+  // 装饰 / 特效只铺一次：绕身体一整圈正好是一份表情贴图
+  decoTexture.repeat.set(1, 1);
+  // 密度是贴图属性，改了不用重建管线，只要标记脏
+  patternTexture.needsUpdate = true;
+  decoTexture.needsUpdate = true;
+}
+
+// ============================================================
+// 表皮肌理（第 33 轮）
+// *导入**法线贴图，不再程序化生成
+//
+// 成品法线图放
+// Texture/ 里，
+// TextureLoader 直接读：
+//   Surface_GentleUndulations.jpg 柔和起伏（RMS 0.099）
+// Surface_LightUndulations.jpg  轻度起伏（RMS 0.171）
+// Surface_Smooth.jpg（RMS 0.066）
+// 3.8°）已经不用了：它的格子接缝被现算
+// 无缝噪声法线图取代（原因见下）
+// makeSeamlessNormalMap 的注释）
+// 原图挪到
+// old/assets/ 里留着备查
+// 
+// 为什么是法线贴图而不是高度贴图（bumpMap）：
+//   three r187
+// NodeMaterial（本项目
+// WebGPU 渲染路径）里没有任何 bumpMap
+//   的着色实现，
+// 0 拉到 20 画面上完全没有变化；同一张图挂成
+//   normalMap 立刻生效
+// 
+// 为什么必须平
+// + 调重复次数才「覆盖全部表面」：
+//   本体是车削几何（LatheGeometry），UV
+// u 绕周长一圈（世界长度
+// 20.7）
+// v 只覆盖一条剖面（）
+// 9.06），两者世界尺度差了约 2.3 倍。直
+
+// ============================================================
+// 表皮肌理（第 33 轮）：**导入**法线贴图，不再程序化生成
+//
+// 成品法线图放在 Texture/ 里，用 TextureLoader 直接读：
+//   Surface_GentleUndulations.jpg 柔和起伏（RMS 0.099 ≈ 5.6°）
+//   Surface_LightUndulations.jpg  轻度起伏（RMS 0.171 ≈ 9.7°）
+//   Surface_Smooth.jpg（RMS 0.066 ≈ 3.8°）已经不用了：它的格子接缝被现算的
+//   无缝噪声法线图取代（原因见下面 makeSeamlessNormalMap 的注释），
+//   原图挪到了 old/assets/ 里留着备查。
+//
+// 为什么是法线贴图而不是高度贴图（bumpMap）：
+//   three r187 的 NodeMaterial（本项目的 WebGPU 渲染路径）里没有任何 bumpMap
+//   的着色实现，把 bumpScale 从 0 拉到 20 画面上完全没有变化；同一张图挂成
+//   normalMap 立刻生效。
+//
+// 为什么必须平铺 + 调重复次数才「覆盖全部表面」：
+//   本体是车削几何（LatheGeometry），UV 的 u 绕周长一圈（世界长度 ≈ 20.7）、
+//   v 只覆盖一条剖面（≈ 9.06），两者世界尺度差了约 2.3 倍。直接 repeat(1,1)
+//   会把贴图拉成细长条，看起来像被拉丝的糖稀。这里按「一个瓦片 ≈ 5 个世界单位」
+//   折算：u 方向 4 次（每格 5.18）、v 方向 1.8 次（每格 5.03），两个方向上的
+//   颗粒才是圆的而不是被拉成竖条。具体取值见下面 SKIN_REPEAT。
+//   耳朵等附加几何跟着一起合并进同一个材质，所以耳尖也有同样的肌理。
+// ============================================================
+const SKIN_NORMAL_FILES = {
+  // smooth 不再读图：那张图平铺后会露出方格，改成程序化无缝图（见下面
+  // makeSeamlessNormalMap 的说明）。
+  gentle: 'Surface_GentleUndulations.jpg',
+  light: 'Surface_LightUndulations.jpg',
+};
+
+// 每张图一个基准强度：坡度越大（越「皱」）的图，基准值越小，
+// 换肌理时观感落差不会变成「突然糊上一层砂纸」。
+// 数值标定：三张图本身都是「微起伏」级（实测 RMS 坡度 Smooth 3.8° · Gentle 5.6°
+// · Light 9.7°），挂 normalScale = 1 时在果冻这种高光泽乳透材质上几乎看不出来
+// （实测开 / 关两张截图平均只差 0.5/255）。乘上 2.2~3.4 之后才真正读得出
+// 「表皮有起伏」，同时仍远低于把高光拆碎的临界点。
+const SKIN_NORMAL_BASE = {
+  // smooth 是自生成图，坡度已经在 makeSeamlessNormalMap 里归一化到「目标坡度」，
+  // 所以基准值直接就是 1.0 量级（不再需要过去那样乘 5 去放大）。
+  smooth: 1.6,
+  gentle: 4.2,
+  light: 2.6,
+};
+
+// UV 平铺次数（见上面「为什么必须平铺」）
+//   本体：绕赤道一
+// 20.7 个世界单位，沿剖
+// 9.06 个世界单位（h = 3.8、R = 3.2 时）
+//
+
+// UV 平铺次数（见上面「为什么必须平铺」）
+//   本体：绕赤道一圈 ≈ 20.7 个世界单位，沿剖面 ≈ 9.06 个世界单位（h = 3.8、R = 3.2 时）
+//   取 repeat = (4, 1.8) → 横向每格 5.18、纵向每格 5.03，两个方向几乎相等，
+//   贴图的颗粒才是圆的而不是被拉成竖条。
+//   u 取整数 4：u 在接缝处首尾相接，只有整数次平铺才不会在背后拉出一条竖缝。
+const SKIN_REPEAT = { x: 4, y: 1.8 };
+
+const skinNormalTextures = {};
+{
+  const loader = new THREE.TextureLoader();
+  for (const kind of Object.keys(SKIN_NORMAL_FILES)) {
+    const tex = loader.load(
+      './Texture/' + SKIN_NORMAL_FILES[kind],
+      // 图到位后重新同步一次：此时才真正有像素可上传
+      () => { if (currentBody) applySkinToCurrent(); },
+    );
+    // 法线贴图是「数据」不是「颜色」，不要走 sRGB 转换
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(SKIN_REPEAT.x, SKIN_REPEAT.y);
+    tex.anisotropy = maxAnisotropy();
+    tex.generateMipmaps = true;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    skinNormalTextures[kind] = tex;
+  }
+}
+
+/**
+ * 现算一张「无缝」法线贴图：周期性的值噪声高度场 → 差分出法线。
+ *
+ * 【为什么需要它】原来那张 Surface_Smooth.jpg（现已挪到 old/assets/）是拿实拍 /
+ * 拼贴的材质做的，
+ * 它的边缘不是周期接缝，平铺到车削面上会读出一格一格的方格（用 client 截图
+ * 能直接看到 4×1.8 的格线）。而「细腻平滑」这档恰恰要的是「看不出纹理」，
+ * 所以这档不再读图，直接生成一张在 u/v 两个方向都首尾相接的噪声法线图 ——
+ * 平铺多少次都不会有接缝，也不会有格子。
+ *
+ * @param {number} size        像素边长
+ * @param {number} cells       最粗一层的格点数（越大颗粒越细）
+ * @param {number} seed        随机种子
+ * @param {number} targetSlope 目标坡度（RMS，tanθ；0.05 ≈ 3°，肉眼刚好「不平」）
+ *
+ * 【第 35 轮：不再用手调 bump】原来第四参数直接乘在梯度上，而噪声的梯度
+ * 与格点数、倍频权重强相关 —— 调一次 gridDetail 或换一组权重，整张贴图就从
+ * 「几乎看不出」变成「满身沙子」。实测旧参数（cells 32 · bump 6）出来的法线
+ * 倾角 RMS ≈ 42°，比导入的 Surface_Smooth（3.8°）大了 11 倍，所以「细腻平滑」
+ * 看起来像磨砂。现在改成：先统计高度场的梯度 RMS，再按目标坡度自动归一化，
+ * 参数就是「这张图该有多皱」，与格点数无关。
+ */
+function makeSeamlessNormalMap(size, cells, seed, targetSlope) {
+  let s = seed >>> 0 || 1;
+  const rnd = () => {
+    // xorshift32：够随机、无分配
+    s ^= s << 13; s >>>= 0;
+    s ^= s >> 17;
+    s ^= s << 5; s >>>= 0;
+    return s / 4294967296;
+  };
+  const height = new Float32Array(size * size);
+
+  const addOctave = (count, amp) => {
+    const lat = new Float32Array(count * count);
+    for (let i = 0; i < lat.length; i++) lat[i] = rnd();
+    const step = size / count;
+    for (let y = 0; y < size; y++) {
+      const fy = y / step;
+      const y0f = Math.floor(fy);
+      const ty = fy - y0f;
+      const sy = ty * ty * (3 - 2 * ty);
+      const y0 = ((y0f % count) + count) % count;
+      const y1 = (y0 + 1) % count;
+      for (let x = 0; x < size; x++) {
+        const fx = x / step;
+        const x0f = Math.floor(fx);
+        const tx = fx - x0f;
+        const sx = tx * tx * (3 - 2 * tx);
+        const x0 = ((x0f % count) + count) % count;
+        const x1 = (x0 + 1) % count;
+        const a = lat[y0 * count + x0], b = lat[y0 * count + x1];
+        const c = lat[y1 * count + x0], d = lat[y1 * count + x1];
+        const top = a + (b - a) * sx;
+        const bot = c + (d - c) * sx;
+        height[y * size + x] += (top + (bot - top) * sy) * amp;
+      }
+    }
+  };
+  addOctave(cells, 1.0);
+  addOctave(cells * 2, 0.40);
+  addOctave(cells * 4, 0.16);
+
+  // 先量这张高度场「本身有多陡」，再缩放到目标坡度：
+  //   gx = (h[x+1] - h[x-1]) / 2   ← 每个像素的高度差（周期差分）
+  //   rms = sqrt(mean(gx² + gy²))  ← 整张图的 RMS 坡度
+  //   k   = targetSlope / rms      ← 让它恰好等于目标坡度
+  let sumG = 0;
+  for (let y = 0; y < size; y++) {
+    const yUp = ((y - 1) + size) % size;
+    const yDn = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xL = ((x - 1) + size) % size;
+      const xR = ((x + 1) + size) % size;
+      const gx = (height[y * size + xR] - height[y * size + xL]) * 0.5;
+      const gy = (height[yDn * size + x] - height[yUp * size + x]) * 0.5;
+      sumG += gx * gx + gy * gy;
+    }
+  }
+  const rmsGrad = Math.sqrt(sumG / (size * size)) || 1e-6;
+  // clamp 一下，避免极端参数把坡度推到离谱值
+  const k = Math.max(0.2, Math.min(6, targetSlope / rmsGrad));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  for (let y = 0; y < size; y++) {
+    const yUp = ((y - 1) + size) % size;
+    const yDn = (y + 1) % size;
+    for (let x = 0; x < size; x++) {
+      const xL = ((x - 1) + size) % size;
+      const xR = (x + 1) % size;
+      // 高度差 → 法线（周期差分，所以接缝处也是连续的）
+      const dhx = (height[y * size + xR] - height[y * size + xL]) * 0.5;
+      const dhy = (height[yDn * size + x] - height[yUp * size + x]) * 0.5;
+      let nx = -dhx * k;
+      let ny = -dhy * k;
+      const nz = 1.0;
+      const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+      nx /= len; ny /= len;
+      const o = (y * size + x) * 4;
+      data[o] = (nx * 0.5 + 0.5) * 255;
+      data[o + 1] = (ny * 0.5 + 0.5) * 255;
+      data[o + 2] = (nz / len * 0.5 + 0.5) * 255;
+      data[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(SKIN_REPEAT.x, SKIN_REPEAT.y);
+  tex.anisotropy = maxAnisotropy();
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// 「细腻平滑」不再用会露出格子的导入图，改成现算的无缝图：
+// 24 格（颗粒比过去 32 格略大、更「块状」而不是「砂粒」），目标坡度 0.05（≈3°）。
+skinNormalTextures.smooth = makeSeamlessNormalMap(512, 24, 0x9e3779b9, 0.05);
+
+const FACE_EYE_CLOSED = CLOSED_EYES;
+
+const FaceState = {
+  presetId: DEFAULT_FACE_STATE.presetId,
+  eyeStyle: null,
+  mouthStyle: null,
+  browStyle: null,
+  lineColor: DEFAULT_FACE_STATE.lineColor,
+  eyeColor: DEFAULT_FACE_STATE.eyeColor,
+  highlightColor: DEFAULT_FACE_STATE.highlightColor,
+  highlightOn: DEFAULT_FACE_STATE.highlightOn,
+  highlightScale: DEFAULT_FACE_STATE.highlightScale,
+  highlightStyle: 'eight',
+  lashStyle: 'none',
+  patternStyle: 'none',
+  // 【第 34 轮】默认不再是纯白：花纹现在是叠在果冻上的印花层，
+  // 纯白 + 低浓淡在浅色果冻上等于看不见（这也是「选了花纹没反应」的原因之一）。
+  patternColor: '#F2B8C6',
+  patternAlpha: 0.30,
+  // 花纹密度 = 绕身体一圈铺几枚花纹（1 = 整块一枚大花纹）
+  patternScale: 4.0,
+  // 表皮肌理（第 33 轮）：直接选一张导入的法线贴图
+  //   'none' 光滑 ｜ 'smooth' 细腻 ｜ 'gentle' 柔和起伏 ｜ 'light' 轻度起伏
+  // smooth 是程序的现算图（导入那张平铺会露方格），其余两张在 Texture/Surface_*.jpg。
+  skinTexture: 'none',
+  // 肌理强度（0..1）：乘在上面 SKIN_NORMAL_BASE 的基准坡度上
+  skinStrength: 0.6,
+  blushSize: 1.0,
+  accX: 0, accY: 0, accScale: 1.0,
+  accInstances: [],
+  fxInstances: [],
+  fxFollow: true,
+  accSeq: 0,
+  fxSeq: 0,
+  fxScale: 1.0,
+  heteroRight: DEFAULT_FACE_STATE.heteroRight,
+  heteroOn: DEFAULT_FACE_STATE.heteroOn,
+  tongueColor: DEFAULT_FACE_STATE.tongueColor,
+  mouthColor: DEFAULT_FACE_STATE.mouthColor,
+  blushColor: DEFAULT_FACE_STATE.blushColor,
+  tearColor: DEFAULT_FACE_STATE.tearColor,
+  angerColor: DEFAULT_FACE_STATE.angerColor,
+  glassesColor: DEFAULT_FACE_STATE.glassesColor,
+  glasses: DEFAULT_FACE_STATE.glasses,
+  glassesStyle: DEFAULT_FACE_STATE.glassesStyle,
+  blushStyle: DEFAULT_FACE_STATE.blushStyle,
+  exprCategory: 'all',
+  grabMode: 'area',
+  grabRadius: 0.95,
+  pokePresetId: 'surprised',
+  // 【第 65 轮】坠落自动切换表情：开着时，果冻从空中摔下来会临时换成这套脸
+  fallReact: true,
+  fallPresetId: 'dumbfounded',
+  // 【第 65 轮】勺子拍打：开启后点按 = 拿勺背拍一整块区域（不是戳一个点）
+  smackMode: 'on',
+  smackRadius: 1.0,
+  blushScale: 1.0,
+  source: 'generated',   // generated | upload
+  autoBlink: true,
+  pokeReact: true,
+  // 【本轮】戳击表情停留：满力度时这张脸保留多少秒（0.1~3.0，滑块可调）
+  pokeHold: 0.5,
+  blinkValue: 0,
+  blinkTimer: -1,
+  blinkWait: 2.6 + Math.random() * 3.0,
+  reactTimer: 0,
+  reactKind: 'poke'   // poke | fall —— 反应期该套用哪一套预设
+};
+
+function getFacePreset() {
+  return EXPRESSION_PRESETS.find(p => p.id === FaceState.presetId) || EXPRESSION_PRESETS[0];
+}
+
+/**
+ * 反应期（戳击 / 坠落）该用哪套预设的 id。
+ * 戳击走「戳击变成」，坠落走「坠落变成」，两者互不覆盖。
+ */
+function reactPresetId() {
+  return FaceState.reactKind === 'fall' ? FaceState.fallPresetId : FaceState.pokePresetId;
+}
+
+/** 当前生效的眼型（含戳击 / 坠落反应覆盖） */
+function effectiveEyeStyle() {
+  if (FaceState.reactTimer > 0) return getPreset(reactPresetId()).eyes;
+  return FaceState.eyeStyle || getFacePreset().eyes;
+}
+
+function currentFaceParams() {
+  const st = {
+    presetId: FaceState.presetId,
+    eyeStyle: FaceState.eyeStyle,
+    mouthStyle: FaceState.mouthStyle,
+    browStyle: FaceState.browStyle,
+    lineColor: FaceState.lineColor,
+    eyeColor: FaceState.eyeColor,
+    highlightColor: FaceState.highlightColor,
+    highlightOn: FaceState.highlightOn,
+    highlightScale: FaceState.highlightScale,
+    highlightStyle: FaceState.highlightStyle,
+    lashStyle: FaceState.lashStyle,
+    patternStyle: FaceState.patternStyle,
+    patternColor: FaceState.patternColor,
+    patternAlpha: FaceState.patternAlpha,
+    blushSize: FaceState.blushSize,
+    accX: FaceState.accX,
+    accY: FaceState.accY,
+    accScale: FaceState.accScale,
+    fxScale: FaceState.fxScale,
+    heteroRight: FaceState.heteroRight,
+    heteroOn: FaceState.heteroOn,
+    tongueColor: FaceState.tongueColor,
+    mouthColor: FaceState.mouthColor,
+    blushColor: FaceState.blushColor,
+    tearColor: FaceState.tearColor,
+    angerColor: FaceState.angerColor,
+    glassesColor: FaceState.glassesColor,
+    glasses: FaceState.glasses,
+    glassesStyle: FaceState.glassesStyle,
+    blushStyle: FaceState.blushStyle,
+    accessories: visibleAccInstances(),
+    extras: visibleFxInstances(),
+    blushScale: FaceState.blushScale
+  };
+  if (FaceState.reactTimer > 0) {
+    // 戳击 / 坠落反应：整张脸临时换成用户选的那套预设
+    const rp = getPreset(reactPresetId());
+    st.presetId = rp.id;
+    st.eyeStyle = null;
+    st.mouthStyle = null;
+    st.browStyle = null;
+    st.extras = presetFxLayout(rp.extras || [], 'PK');
+  }
+  return st;
+}
+
+/** 重新绘制生成贴图：表情本体 / 全身花纹 / 装饰层分开三张 */
+function redrawFace(opts = {}) {
+  if (FaceState.source !== 'generated') return;
+  const params = currentFaceParams();
+  // 四张图分别承担不同的「上下关系」（详见上面四层贴花的说明）：
+  //   ① 五官    —— 最底层贴花
+  //   ② 红晕带  —— 皮肤血色，画在五官**之下**
+  //   ③ 装饰/特效 —— 贴上去的东西，画在五官**之上**
+  //   ④ 腮红    —— 皮肤血色，画在装饰**之上**
+  renderFace(faceCanvas, params, { blink: opts.blink || 0, layer: 'face', patternInFace: false });
+  faceTexture.needsUpdate = true;
+  renderFace(bandCanvas, params, { layer: 'band' });
+  bandTexture.needsUpdate = true;
+  renderFace(decoCanvas, params, { layer: 'deco', patternInDeco: false });
+  decoTexture.needsUpdate = true;
+  renderFace(blushCanvas, params, { layer: 'blush' });
+  blushTexture.needsUpdate = true;
+
+  // 空图层就别画了：整块果冻的三角形对着一张全透明的图过一遍，纯属浪费。
+  // 红晕层只在真的挂了 flush / blushy 时才有内容；腮红层看预设的红晕强度。
+  const presetNow = getPreset(params.presetId);
+  const bandOn = (params.extras || []).some(it => it && (it.sid === 'flush' || it.sid === 'blushy'));
+  const blushAmt = (presetNow.blush || 0) * (params.blushScale == null ? 1 : params.blushScale);
+  if (currentBody && currentBody.bandMesh) currentBody.bandMesh.visible = bandOn;
+  if (currentBody && currentBody.blushMesh) currentBody.blushMesh.visible = blushAmt > 0.01;
+
+  // 花纹：全身印花（和本体共用几何，铺一整圈）
+  applyPatternDensity(FaceState.patternScale == null ? 4 : FaceState.patternScale);
+  // 全身花纹：透明底的印花层，铺在果冻表面（前后左右 + 顶盖 + 底盘都有）
+  drawWrapPattern(patternCanvas, {
+    style: FaceState.patternStyle || 'none',
+    color: FaceState.patternColor || '#FFFFFF',
+    alpha: FaceState.patternAlpha,
+    scale: 1,
+    // 透明模式：花纹自己带 alpha，叠在果冻上，不再靠「白色相乘」
+    transparent: true,
+  });
+  applyPatternDensity(FaceState.patternScale == null ? 4 : FaceState.patternScale);
+  patternTexture.needsUpdate = true;
+  decoTexture.needsUpdate = true;
+
+  if (currentBody && currentBody.patternOverlay) {
+    const styleNow = FaceState.patternStyle || 'none';
+    currentBody.patternOverlay.visible = styleNow !== 'none' && FaceState.patternAlpha > 0.001;
+    const om = currentBody.patternOverlay.material;
+    if (om) om.roughness = Config.roughness;
+  }
+  if (currentBody && currentBody.decoMesh) {
+    currentBody.decoMesh.visible = FaceState.source === 'generated';
+  }
+
+
+  // ---- 表皮肌理（第 33 轮）：导入的法线贴图 ----
+  // 这里不再生成任何像素，只决定「挂哪张图 + 挂多强」：
+  //   skinKind 选一张 Texture/Surface_*.jpg
+  //   normalScale = 该图的基准坡度 × 肌理强度滑块（0.10~1.00）
+  // 贴图本身的 repeat 已在加载时设好（覆盖全部表面），这里只动强度。
+  const skinKind = FaceState.skinTexture || 'none';
+  if (skinKind !== 'none' && skinNormalTextures[skinKind]) {
+    Config.skinTexture = skinNormalTextures[skinKind];
+    const strength = FaceState.skinStrength == null ? 0.6 : FaceState.skinStrength;
+    const base = SKIN_NORMAL_BASE[skinKind] == null ? 1.0 : SKIN_NORMAL_BASE[skinKind];
+    // 0.10 是下限：滑块拉到最左也保留一丝可见起伏，避免「选了却像没选」
+    Config.skinNormalScale = base * (0.10 + 0.90 * Math.max(0, Math.min(1, strength)));
+  } else {
+    Config.skinTexture = null;
+    Config.skinNormalScale = 0;
+  }
+  // 肌理是材质属性，变化后要同步到已经建好的本体上（换色 / 换肌理都不用重建模型）
+  if (currentBody) applySkinToCurrent();
+  // 表情变了 → 立刻替换对应的声学参数（正在响的那句也会被实时调整）
+  syncVoiceProfile();
+  // 外观参数变化：先静置一小段再继续解算，避免画面立刻抖一下。
+  // 自动眨眼 / 戳击反应这类「动画帧」要传 settle:false，否则每眨一次眼
+  // 都会把物理冻结 1.2 秒，果冻看起来像一直在发呆。
+  if (opts.settle !== false && currentBody && currentBody.settle) currentBody.settle(1.2);
+}
+
+/** 自定义法线贴图的行只有在选了「自定义」时才显示（绑定在 UI 初始化时赋值） */
+let syncSkinCustomRows = () => {};
+
+/** 肌理强度滑块只在选了肌理时才显示 */
+function syncSkinStrengthRow() {
+  const row = document.getElementById('skinStrengthRow');
+  if (!row) return;
+  const on = (FaceState.skinTexture || 'none') !== 'none';
+  row.style.display = on ? '' : 'none';
+}
+
+/** 把表皮肌理（normalMap）同步到已经建好的本体材质上 */
+function applySkinToCurrent() {
+  if (!currentBody) return;
+  const tex = Config.skinTexture || null;
+  const ns = tex ? (Config.skinNormalScale == null ? 1 : Config.skinNormalScale) : 0;
+  currentBody.physicsData.forEach(data => {
+    const m = data.mesh.material;
+    if (!m) return;
+    // 贴片（表情 / 装饰）不吃肌理，只有本体有
+    if (data.isFace) return;
+
+    // ---- 为什么不再每次都给 needsUpdate ----
+    // 给材质置 needsUpdate 会让渲染器把这套材质重新编译一条 WebGPU 渲染管线。
+    // 拖一次「肌理强度」滑块 = 几十次赋值 = 几十条管线（实测一次滑动 +24 条），
+    // 管线缓存一路涨，最后 GPU 设备被拖坏（画面上出现
+    // 「createBuffer failed … mappedAtCreation == true」的红条，之后就不出画面了）。
+    // 实测同一个材质的 normalScale 直接改 x / y 是**实时生效**的
+    // （0 条新管线，画面确实变了），所以只有「换图」（null ↔ 贴图，会改变着色器）
+    // 才需要 needsUpdate；强度只是改一个 uniform，原地改就行。
+    const mapChanged = m.normalMap !== tex;
+    m.normalMap = tex;
+    if (!m.normalScale || typeof m.normalScale !== 'object') {
+      m.normalScale = { x: ns, y: ns };
+    } else {
+      m.normalScale.x = ns;
+      m.normalScale.y = ns;
+    }
+    if (mapChanged) m.needsUpdate = true;
+  });
+}
+
+/**
+ * 戳击 / 拍打 / 落地时的表情联动
+ * @param {number} strength 0..1 以上，越大反应越久
+ * @param {'poke'|'fall'} kind 决定临时换成哪套预设（戳击变成 / 坠落变成）
+ */
+function triggerFaceReact(strength = 1, kind = 'poke') {
+  if (FaceState.source !== 'generated') return;
+  // 坠落反应受开关控制：关掉就完全不触发（m08911）
+  if (kind === 'fall' && !FaceState.fallReact) return;
+  FaceState.reactKind = kind;
+  // 【时长】pokes 受「表情停留」滑块控制：满力度时正好是这个秒数，
+  // 力度小的戳按 0.68 倍起算，长按拍打（strength>1）最多到 1.3 倍。
+  // fall 仍用原来的固定公式，不受这个滑块影响。
+  FaceState.reactTimer = kind === 'poke'
+    ? Math.max(0.1, Math.min(6, FaceState.pokeHold * (0.68 + 0.32 * Math.min(1.3, strength))))
+    : Math.min(0.7, 0.34 + 0.16 * strength);
+  // 反应开始 → 立刻换成对应那套预设的声线
+  syncVoiceProfile();
+  FaceState.blinkTimer = -1;
+  FaceState.blinkValue = 0;
+  redrawFace({ blink: 0, settle: false });
+}
+
+/** 每帧：自动眨眼 + 戳击反应恢复 */
+function updateFaceAnimation(dt) {
+  if (FaceState.source !== 'generated') return;
+
+  if (FaceState.reactTimer > 0) {
+    FaceState.reactTimer -= dt;
+    if (FaceState.reactTimer <= 0) {
+      FaceState.reactTimer = 0;
+      redrawFace({ blink: 0, settle: false });
+      // 反应结束 → 声线回到当前表情
+      syncVoiceProfile();
+    }
+    return;
+  }
+
+  if (!FaceState.autoBlink || FACE_EYE_CLOSED.has(effectiveEyeStyle())) return;
+
+  const dur = 0.24;
+  if (FaceState.blinkTimer >= 0) {
+    FaceState.blinkTimer += dt;
+    const u = FaceState.blinkTimer / dur;
+    if (u >= 1) {
+      FaceState.blinkTimer = -1;
+      FaceState.blinkValue = 0;
+      FaceState.blinkWait = 1.8 + Math.random() * 4.0;
+      redrawFace({ blink: 0, settle: false });
+      return;
+    }
+    const v = Math.min(1, Math.sin(Math.PI * u) * 1.7);
+    if (Math.abs(v - FaceState.blinkValue) > 0.06) {
+      FaceState.blinkValue = v;
+      redrawFace({ blink: v, settle: false });
+    }
+  } else {
+    FaceState.blinkWait -= dt;
+    if (FaceState.blinkWait <= 0) {
+      FaceState.blinkTimer = 0;
+      FaceState.blinkValue = 0;
+    }
+  }
+}
+
+/** 把上传的图片装进同一张画布（等比缩放居中，保留透明底） */
+function applyUploadedImage(img) {
+  const w = img.width || img.naturalWidth || 1;
+  const h = img.height || img.naturalHeight || 1;
+  const ctx = faceCanvas.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, FACE_CANVAS_SIZE, FACE_CANVAS_SIZE);
+  const scale = Math.min(FACE_CANVAS_SIZE / w, FACE_CANVAS_SIZE / h);
+  const dw = w * scale, dh = h * scale;
+  ctx.drawImage(img, (FACE_CANVAS_SIZE - dw) / 2, (FACE_CANVAS_SIZE - dh) / 2, dw, dh);
+  FaceState.source = 'upload';
+  faceTexture.needsUpdate = true;
+  if (currentBody && currentBody.decoMesh) currentBody.decoMesh.visible = false;
+}
+function restoreGeneratedFace() {
+  FaceState.source = 'generated';
+  FaceState.blinkTimer = -1;
+  FaceState.blinkValue = 0;
+  redrawFace({ blink: 0 });
+}
+
+Config.faceTexture = faceTexture;
+Config.decoTexture = decoTexture;
+Config.patternTexture = patternTexture;
+
+// 表皮肌理默认光滑：不挂任何法线图
+Config.skinTexture = null;
+Config.skinNormalScale = 0;
+redrawFace({ blink: 0 });
+
+let faceUIReady = false;
+let faceStatusEl = null;
+let expressionGridEl = null;
+let eyeStyleSelect = null;
+let mouthStyleSelect = null;
+let browStyleSelect = null;
+
+function getMaterial(colorHex = null, isToon = false) {
+  if (isToon) {
+    return new THREE.MeshToonNodeMaterial({
+      color: colorHex || 0xffffff,
+      vertexColors: !colorHex,
+      clipShadows: true
+    });
+  } else {
+    return new THREE.MeshPhysicalNodeMaterial({
+      color: colorHex || 0xffffff,
+      vertexColors: !colorHex,
+      roughness: Config.roughness,
+      metalness: Config.metalness,
+      clearcoat: Config.clearcoat,
+      clearcoatRoughness: 0.05,
+      transmission: Config.transmission,
+      thickness: Config.thickness,
+      ior: Config.ior,
+      // 色散：光穿过果冻时不同波长折射角不同，边缘会析出一圈彩虹。
+      // 参考站（jelly.scottsun.io）的果冻材质里有 dispersion，这里补上。
+      dispersion: Config.dispersion == null ? 0.03 : Config.dispersion,
+      attenuationDistance: Config.attenuationDistance,
+      attenuationColor: Config.attenuationColor.clone(),
+      iridescence: Config.iridescence,
+      iridescenceIOR: Config.iridescenceIOR,
+      sheen: Config.sheen,
+      sheenColor: Config.sheenColor.clone(),
+      sheenRoughness: Config.sheenRoughness,
+      side: THREE.FrontSide,
+      clipShadows: true,
+      specularIntensity: 0.85,
+      // 环境反射强度：参考站给的是 1.05，果冻边缘会因此吃到一圈环境光的高光，
+      // 「透 + 亮」的观感有一半来自这里。
+      envMapIntensity: Config.envMapIntensity == null ? 1.05 : Config.envMapIntensity,
+      // 【第 34 轮】这里不再挂花纹贴图。
+      // 花纹改由「印花层」（patternOverlay，见 buildAnimal）叠在本体表面：
+      // 作为 map 用时，白色底 + 16% 花纹乘上去几乎看不出变化，颜色也会被拉淡。
+      // 挂 null 之后本体只保留顶点色渐变，花纹由叠加层按画出来的颜色显示。
+      // ---- 表皮肌理（第 28 轮）：真正的表面起伏 ----
+      // 用 normalMap 而不是 map：map 只能把颜色乘暗（顶点色 × 贴图），
+      // 画不出「凹下去的软褶」和「鼓起来的棱线」——两种肌理都要靠光照区分高低。
+      // 也不用 bumpMap：three r187 的 NodeMaterial 渲染路径里根本没有它的实现。
+      normalMap: Config.skinTexture || null,
+      normalScale: new THREE.Vector2(
+        Config.skinTexture ? (Config.skinNormalScale == null ? 1 : Config.skinNormalScale) : 1,
+        Config.skinTexture ? (Config.skinNormalScale == null ? 1 : Config.skinNormalScale) : 1
+      ),
+    });
+  }
+}
+
+function buildAnimal(type) {
+  let allGeos = [];
+  // 【第 79 轮 · 静置轮廓**不改**，理由是被碰撞约束反推出来的】
+  //   试过把车削曲线改成「窄底 + 鼓肚」并把 R:h 从 3.2:3.8 收到 2.9:4.4，
+  //   静置 h/w 确实从 0.56 抬到 0.75、更接近参考图。但实测代价是
+  //   本体半宽 / 盘半径 从 0.96 掉到 0.597 —— 果冻只占盘子中央六成，
+  //   而且 world 高度被 autoScale 钉在 3.0 之后，想让半宽重新顶到盘沿 3.35
+  //   就必须 R/h ≥ 1.12，也就是 h/w ≤ 0.45 的一张大饼。
+  //   也就是说「填满盘子」和「像参考图那样瘦高」在静置态是互斥的：
+  //   参考图 15236... / 70c65... 拍的是**被拎起来的水滴**，不是坐在盘子里的样子。
+  //   而 m03054 的硬约束是「果冻边缘贴盘子内壁挤压形变」，
+  //   这一条只有在静置时填满盘子才成立。所以静置保持宽圆顶，瘦高形体只在拉扯时出现。
+  const h = 3.8 * Config.heightScale;
+  const R = 3.2;
+  const isToon = Config.styleType === 'toon';
+
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(R, 0, 0),
+    new THREE.Vector3(R + 0.25, 0.1, 0),
+    new THREE.Vector3(R + 0.1, 0.3, 0),
+    new THREE.Vector3(R * 0.95, h * 0.4, 0),
+    new THREE.Vector3(R * 0.75, h * 0.75, 0),
+    new THREE.Vector3(R * 0.35, h * 0.96, 0),
+    new THREE.Vector3(0, h, 0)
+  ]);
+
+  // The center-to-rim base is planar. Catmull-Rom overshoot below zero
+  // otherwise becomes a false pinched waist when converted to a height profile.
+  let bodyGeo = new THREE.LatheGeometry(curve.getPoints(128).map(v => new THREE.Vector2(v.x, Math.max(0, v.y))), 128);
+  const pos = bodyGeo.attributes.position;
+  const bodyCols = [];
+
+  for (let i = 0; i < pos.count; i++) {
+    let y = pos.getY(i);
+    let t = Math.max(0, Math.min(1, y / h));
+    let mixStart = Config.gradientPos - Config.gradientRange / 2;
+    let mixEnd = Config.gradientPos + Config.gradientRange / 2;
+    let range = mixEnd - mixStart;
+    if (range < 0.01) range = 0.01;
+
+    let mixT = (t - mixStart) / range;
+    mixT = Math.max(0, Math.min(1, mixT));
+    let smoothMixT = mixT * mixT * (3 - 2 * mixT);
+
+    let c = new THREE.Color();
+    c.lerpColors(Config.colorBody, Config.colorTop, smoothMixT);
+    bodyCols.push(c.r, c.g, c.b);
+  }
+  bodyGeo.setAttribute('color', new THREE.Float32BufferAttribute(bodyCols, 3));
+  allGeos.push(bodyGeo);
+  // 本体几何单独留一份：贴图投影只打在本体上，耳朵永远不被装饰 / 表情层覆盖
+  const bodyOnlyGeo = bodyGeo.clone();
+
+  // ============================================================
+  // 耳朵：统一由 ears.js 生成（外耳壳 / 内耳分开着色）
+  //   · 外耳 = 「耳朵颜色」，内耳 = 「耳朵内侧颜色」，两色独立可调
+  //   · 每只耳朵都是规整拓扑，合并后照常参与 XPBD 形变
+  // ============================================================
+  const earParts = buildEars(type, h);
+  const setEarColor = (geo, col) => {
+    const count = geo.attributes.position.count;
+    const cols = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      cols[i * 3] = col.r;
+      cols[i * 3 + 1] = col.g;
+      cols[i * 3 + 2] = col.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    return geo;
+  };
+  earParts.outer.forEach(g => {
+    const gg = g.clone();
+    setEarColor(gg, Config.colorEars);
+    allGeos.push(gg);
+  });
+  earParts.inner.forEach(g => {
+    const gg = g.clone();
+    setEarColor(gg, Config.colorEarInner || Config.colorEars);
+    allGeos.push(gg);
+  });
+
+
+  const normalizedGeos = allGeos.map(geo => {
+    let g = geo.clone();
+    // 花纹是本体材质上的 map → 本体必须保留 UV（车削几何自带「绕一圈 / 沿轮廓」的 UV）；
+    // 耳朵 / 角等附加几何不该有花纹：UV 全部指到花纹贴图左上角的「纯白采样区」。
+    if (!g.attributes.uv) {
+      const count = g.attributes.position.count;
+      const uv = new Float32Array(count * 2);
+      const WHITE_U = 2 / 512;
+      for (let i = 0; i < count; i++) { uv[i * 2] = WHITE_U; uv[i * 2 + 1] = WHITE_U; }
+      g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    }
+    g.deleteAttribute('normal');
+    if (!g.attributes.color) {
+      const count = g.attributes.position.count;
+      const cols = new Float32Array(count * 3).fill(1.0);
+      g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    }
+    // ---- 标出「哪些顶点属于车削本体」----
+    // 合并之后本体的顶点和耳朵 / 角的顶点在同一个 BufferGeometry 里，
+    // 物理层分不出谁是谁。但有一处非常需要知道：单点揪起时的「轴对称恢复」
+    // （softbody.body.js 的 _enforceAxisymmetry）只对本体成立 ——
+    // 本体是旋成体，耳朵不是。不分青红皂白地按圈抹平，会把耳朵揉成一团皱褶
+    // （正是用户截图里那片「披在脖子上的褶皱披肩」）。
+    // 所以在这里给每个几何写一个 0/1 标记，合并后按标记判断。
+    {
+      const count = g.attributes.position.count;
+      const mark = new Float32Array(count).fill(geo === bodyGeo ? 1 : 0);
+      g.setAttribute('isBody', new THREE.BufferAttribute(mark, 1));
+    }
+    g = g.toNonIndexed();
+    return g;
+  });
+
+  let mergedGeo = mergeGeometries(normalizedGeos);
+  if (!mergedGeo) return null;
+  
+  mergedGeo = mergeVertices(mergedGeo, 0.01); 
+  mergedGeo.computeVertexNormals();
+
+  let meshEntries = [];
+  const bodyMat = getMaterial(null, isToon);
+  // ============================================================
+  // 物理轮廓：从**本体几何的真实顶点**统计「高度 → 最大半径」，
+  // 不再用曲线采样，也不再用一条假的椭球公式。
+  //
+  // 为什么不能用曲线采样：
+  //   车削曲线是从「底面圆心 (0,0)」开始的，紧跟着就是外沿 (3.2, 0)，
+  //   曲线采样表里 y≈0 的半径会是 0 —— 物理网格的底盘会被算成一个点，
+  //   一解算就塌。几何顶点的「每个高度的最大半径」才是真正的轮廓。
+  //
+  // 为什么不能用假椭球：
+  //   以前 softbody.body.js 写的是 radiusAt(y)=3.2·√(1-t²)+0.16，
+  //   底部比真实轮廓大 5%、顶部还有 0.71 的半径（真实是收成一点的）。
+  //   物理形状 ≠ 渲染形状 → 顶点绑定天生偏 → 揪起来时外表会被拉成怪形。
+  // ============================================================
+  const bodyProfile = (() => {
+    const attr = bodyGeo.attributes.position;
+    // Each lathe ring already has an exact shared height. Preserve those heights
+    // instead of quantizing them into bins and extending empty bins into steps.
+    const radiusByY = new Map();
+    for (let i = 0; i < attr.count; i++) {
+      const y = attr.getY(i);
+      const r = Math.hypot(attr.getX(i), attr.getZ(i));
+      // The bottom center shares a height with rim samples: keep the outer radius.
+      radiusByY.set(y, Math.max(radiusByY.get(y) || 0, r));
+    }
+    const samples = Array.from(radiusByY, ([y, r]) => ({ y, r }))
+      .sort((a, b) => a.y - b.y);
+    return {
+      samples,
+      height: samples[samples.length - 1].y - samples[0].y,
+      maxRadius: Math.max(...samples.map(s => s.r)),
+    };
+  })();
+  meshEntries.push({ geo: mergedGeo, mat: bodyMat, isFace: false, profile: bodyProfile });
+
+  // ============================================================
+  // 表情层 / 装饰层：**直接画在皮肤上**（第 70 轮）
+  //
+  // 为什么不再用「投影贴片」：
+  //   以前表情是一块独立的平面网格，用射线打到果冻上再沿法线抬 0.035。
+  //   它始终浮在皮肤外侧的半空中 —— 果冻一扭、一揪，那块网格不会跟着弯曲，
+  //   于是脸上的五官和皮肤之间出现一条缝，看起来就是「缩裹悬浮在果冻上的贴纸」。
+  //
+  //   现在改成：网格和本体**共用同一份 BufferGeometry**（物理每帧往那一份里写顶点），
+  //   材质里用片元自己的局部坐标 (x, y) 反算贴图坐标。这样贴花是「长在皮肤上的」，
+  //   随形变一起弯，不存在悬浮，也不需要抬升量。
+  //
+  // 图层顺序（从后往前，数字是 renderOrder）：
+  //   本体 → 花纹印花(1) → 红晕带(9) → 五官(10) → 装饰 / 特效(11) → 腮红(12)
+  //   详见下方「四层贴花」那一段：谁盖谁完全由这个顺序决定。
+  // ============================================================
+
+  const decoOn = Boolean(Config.decoTexture || decoTexture);
+  const decoTex = Config.decoTexture || decoTexture;
+  // 量出「车削 UV 的 v → (高度, 半径)」查表：2D 设计稿要按它换算到身体上
+  // （v 不是高度：LatheGeometry 按剖面弧长分配 v）。
+  decoWrapProfile = decoOn ? buildLatheProfile(bodyOnlyGeo, 256) : null;
+
+  let box = new THREE.Box3();
+  meshEntries.forEach(e => { e.geo.computeBoundingBox(); box.union(e.geo.boundingBox); });
+  const size = new THREE.Vector3(); box.getSize(size);
+  // 缩放基准只取「果冻本体高度」（不带耳朵）：
+  // 否则耳朵一长，整体包围盒变高 → 本体被等比缩小，耳朵看起来反而更短
+  const autoScale = 3.0 / (h || 1);
+  // 重采样要把表情画布坐标换算回世界坐标，这里把本体高度存下来
+  decoWrapHeight = h || 3.8;
+
+  let body = new SoftBody(meshEntries, autoScale, new THREE.Vector3(0, 0, 0), curve);
+  body.stretchScale = Config.stretchScale == null ? 0.75 : Config.stretchScale;
+  body.grabMode = FaceState.grabMode || 'area';
+  body.grabRadius = FaceState.grabRadius == null ? 0.95 : FaceState.grabRadius;
+  if (body.setWireframe) body.setWireframe(Config.showMeshWire === true);
+  // ---- 花纹印花层：把图案「印」在本体表面 ----
+  // 和本体共用同一份 BufferGeometry：物理每帧把顶点写回去，印花自然跟着一起
+  // 拉伸 / 回弹，不会和本体错位，也不用多存一份顶点数据。
+  // 用透明混合而不是当 map 用，花纹颜色才不会被本体颜色冲淡。
+  {
+    const bodyEntry = body.physicsData.find(d => !d.isFace && !d.isDeco);
+    if (bodyEntry && bodyEntry.mesh) {
+      const overlayMat = new THREE.MeshPhysicalNodeMaterial({
+        color: 0xffffff, map: patternTexture, transparent: true, depthWrite: false,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+        side: THREE.FrontSide, roughness: Config.roughness, metalness: 0,
+        clearcoat: 1.0, clearcoatRoughness: 0.08, transmission: 0, clipShadows: false,
+      });
+      const overlay = new THREE.Mesh(bodyEntry.mesh.geometry, overlayMat);
+      overlay.raycast = () => {};
+      overlay.frustumCulled = false;
+      overlay.renderOrder = 1;
+      const styleNow = FaceState.patternStyle || 'none';
+      overlay.visible = styleNow !== 'none' && FaceState.patternAlpha > 0.001;
+      bodyEntry.mesh.add(overlay);
+      body.patternOverlay = overlay;
+    } else {
+      body.patternOverlay = null;
+    }
+  }
+
+  // ---- 贴花的坐标换算 ----
+  // SoftBody 构造器把几何整体平移了 −center（让原点落在果冻中心），
+  // 贴花材质是在着色器里用**局部坐标**算 UV 的，所以原点也要减掉 center。
+  // 100 单位表情坐标 = 2×faceScale 个世界单位；表情原点在世界里是 (faceX×1.5, h×0.45 + faceY×1.5)。
+  const decalOpts = {
+    fw: 2.0 * Config.faceScale,
+    ux0: Config.faceX * 1.5 - (body.center ? body.center.x : 0),
+    uy0: h * 0.45 + Config.faceY * 1.5 - (body.center ? body.center.y : 0),
+  };
+
+  // ---- 四层贴花：红晕(9) → 五官(10) → 装饰/特效(11) → 腮红(12) ----
+  // 四张网格共用本体的同一份 BufferGeometry，物理每帧写顶点，所以都随形变一起弯。
+  // 谁盖谁完全由 renderOrder 决定（数字大的后画）：
+  //   红晕是皮肤血色 → 压在五官下面；
+  //   眼罩 / 创可贴 / 汗滴是贴上去的东西 → 压在五官上面；
+  //   腮红也是皮肤血色，但它必须是最后的 —— 用户要求道具和特效都不能盖住它。
+  body.faceMesh = null;
+  body.decoMesh = null;
+  body.bandMesh = null;
+  body.blushMesh = null;
+  body.decoWrapProfile = decoWrapProfile;
+  {
+    const bodyEntry = body.physicsData.find(d => !d.isFace && !d.isDeco);
+    const faceTex = Config.faceTexture || faceTexture;
+    if (bodyEntry && bodyEntry.mesh) {
+      const mk = (tex, order, key) => {
+        const sheet = attachSurfaceDecal(bodyEntry.mesh, tex, {
+          ...decalOpts,
+          renderOrder: order,
+        });
+        if (!sheet) return null;
+        sheet.material.needsUpdate = true;
+        sheet.userData.decal = { ...decalOpts, key };
+        return sheet;
+      };
+      if (faceTex) body.faceMesh = mk(faceTex, 10, 'face');
+      // 红晕带：只有真的有 flush / blushy 时才显示，否则整张空图也占一次绘制
+      body.bandMesh = mk(bandTexture, 9, 'band');
+      body.blushMesh = mk(blushTexture, 12, 'blush');
+      if (decoOn && decoTex) {
+        body.decoMesh = mk(decoTex, 11, 'deco');
+        if (body.decoMesh) body.decoMesh.visible = FaceState.source === 'generated';
+      }
+    }
+  }
+
+  if (isToon) {
+    body.physicsData.forEach(data => {
+      if (!data.mesh.material.map) {
+        const outlineMat = new THREE.MeshBasicNodeMaterial({ color: Config.colorOutline, side: THREE.BackSide });
+        const outlineMesh = new THREE.Mesh(data.mesh.geometry, outlineMat);
+        const s = 1.0 + (Config.outlineThickness / 100);
+        outlineMesh.scale.set(s, s, s);
+        outlineMesh.visible = Config.outlineEnabled;
+        outlineMesh.raycast = () => {};
+        outlineMesh.userData.isOutline = true;
+        data.mesh.add(outlineMesh);
+      }
+    });
+  }
+  return body;
+}
+
+function updateOutline() {
+  if (!currentBody) return;
+  currentBody.physicsData.forEach(data => {
+    data.mesh.children.forEach(child => {
+      if (child.userData.isOutline) {
+        child.visible = Config.outlineEnabled && Config.styleType === 'toon';
+        if (child.material) {
+          child.material.color.copy(Config.colorOutline);
+        }
+        const s = 1.0 + (Config.outlineThickness / 100);
+        child.scale.set(s, s, s);
+      }
+    });
+  });
+}
+
+function clearBody() {
+  if (currentBody) {
+    scene.remove(currentBody.group);
+    currentBody.group.traverse(c => { if (c.geometry) c.geometry.dispose(); });
+    currentBody = null;
+  }
+}
+
+function loadAnimal(type) {
+  clearBody();
+  let b = buildAnimal(type);
+  if (b) currentBody = b;
+}
+
+function syncSlider(sliderId, valId, value) {
+  const slider = document.getElementById(sliderId);
+  const label = document.getElementById(valId);
+  if (slider) slider.value = value;
+  if (label) label.innerText = value;
+}
+
+function syncAllPhysicsUI() {
+  syncSlider('sliderSoftness', 'valSoftness', Config.softness);
+  syncSlider('sliderFriction', 'valFriction', Math.round((Config.friction == null ? 0.22 : Config.friction) * 100));
+  syncSlider('sliderJellyWater', 'valJellyWater', Math.round(Config.jellyWater == null ? 50 : Config.jellyWater));
+  syncSlider('sliderBounce', 'valBounce', Config.bounce);
+  syncSlider('sliderStiffnessBalance', 'valStiffnessBalance', Config.stiffnessBalance);
+  syncSlider('sliderCompressionResistance', 'valCompressionResistance', Config.compressionResistance ?? 65);
+  syncSlider('sliderRadius', 'valRadius', Config.effectRadius);
+  syncSlider('sliderPokeForce', 'valPokeForce', Math.round(Config.pokeForce * 100));
+  syncSlider('sliderWaveSpeed', 'valWaveSpeed', Config.waveSpeed);
+  syncSlider('sliderGlobalDeform', 'valGlobalDeform', Math.round(Config.globalDeform * 100));
+  syncSlider('sliderGravity', 'valGravity', Math.round(-Config.gravity));
+  syncSlider('sliderDampingRatio', 'valDampingRatio', Math.round(Config.dampingRatio * 100));
+  syncSlider('sliderPlasticity', 'valPlasticity', Math.round(Config.plasticity * 100));
+  syncSlider('sliderSwingLock', 'valSwingLock', Math.round(Config.swingLock * 100));
+  syncSlider('sliderSoftLayerAmount', 'valSoftLayerAmount', Math.round((Config.softLayerAmount == null ? 0.55 : Config.softLayerAmount) * 100));
+  syncSlider('sliderSoftLayerFraction', 'valSoftLayerFraction', Math.round((Config.softLayerFraction == null ? 0.70 : Config.softLayerFraction) * 100));
+}
+
+function syncAllMaterialUI() {
+  syncSlider('sliderTransmission', 'valTransmission', Math.round(Config.transmission * 100));
+  syncSlider('sliderClearcoat', 'valClearcoat', Math.round(Config.clearcoat * 100));
+  syncSlider('sliderRoughness', 'valRoughness', Math.round(Config.roughness * 100));
+  syncSlider('sliderMetalness', 'valMetalness', Math.round(Config.metalness * 100));
+  syncSlider('sliderIOR', 'valIOR', Math.round(Config.ior * 100));
+  syncSlider('sliderThickness', 'valThickness', Math.round(Config.thickness * 10));
+  syncSlider('sliderAttenuationDist', 'valAttenuationDist', Math.round(Config.attenuationDistance * 10));
+  syncSlider('sliderIridescence', 'valIridescence', Math.round(Config.iridescence * 100));
+  syncSlider('sliderIridescenceIOR', 'valIridescenceIOR', Math.round(Config.iridescenceIOR * 100));
+  syncSlider('sliderSheen', 'valSheen', Math.round(Config.sheen * 100));
+  syncSlider('sliderSheenRoughness', 'valSheenRoughness', Math.round(Config.sheenRoughness * 100));
+  const ca = document.getElementById('colorAttenuation');
+  if (ca) ca.value = '#' + Config.attenuationColor.getHexString();
+  const cs = document.getElementById('colorSheen');
+  if (cs) cs.value = '#' + Config.sheenColor.getHexString();
+}
+
+function syncAllColorUI() {
+  const cb = document.getElementById('colorAnimalBody');
+  if (cb) cb.value = '#' + Config.colorBody.getHexString();
+  const ct = document.getElementById('colorAnimalTop');
+  if (ct) ct.value = '#' + Config.colorTop.getHexString();
+  const ce = document.getElementById('colorAnimalEars');
+  if (ce) ce.value = '#' + Config.colorEars.getHexString();
+  const ca = document.getElementById('colorAttenuation');
+  if (ca) ca.value = '#' + Config.attenuationColor.getHexString();
+  syncSlider('sliderGradientPos', 'valGradientPos', Math.round(Config.gradientPos * 100));
+  syncSlider('sliderGradientRange', 'valGradientRange', Math.round(Config.gradientRange * 100));
+}
+
+function applyPhysicsPreset(key) {
+  const p = PhysicsPresets[key];
+  if (!p) return;
+  Config.softness = p.softness;
+  Config.bounce = p.bounce;
+  Config.stiffnessBalance = p.stiffnessBalance;
+  Config.compressionResistance = p.compressionResistance ?? 65;
+  Config.dampingRatio = p.dampingRatio;
+  Config.plasticity = p.plasticity;
+  Config.swingLock = p.swingLock;
+  Config.effectRadius = p.effectRadius;
+  Config.pokeForce = p.pokeForce !== undefined ? p.pokeForce : 1.6;
+  Config.waveSpeed = p.waveSpeed;
+  Config.gravity = p.gravity;
+  if (p.globalDeform !== undefined) Config.globalDeform = p.globalDeform;
+  if (p.restitution !== undefined) Config.restitution = p.restitution;
+  if (p.friction !== undefined) Config.friction = p.friction;
+  // 果冻水含量（第 33 轮）：预设里每套都给了自己的稀稠，切预设时一起带过来
+  if (p.jellyWater !== undefined) Config.jellyWater = p.jellyWater;
+  syncAllPhysicsUI();
+  // 预设切换后把果冻唤醒并重置一次，手感立刻生效
+  if (currentBody) currentBody.wake();
+}
+
+function applyMaterialToCurrent() {
+  if (!currentBody) return;
+  currentBody.physicsData.forEach(data => {
+    const m = data.mesh.material;
+    if (m && (m.isMeshPhysicalNodeMaterial || m.isMeshPhysicalMaterial)) {
+      m.roughness = Config.roughness;
+      m.metalness = Config.metalness;
+      m.clearcoat = Config.clearcoat;
+      m.transmission = Config.transmission;
+      m.ior = Config.ior;
+      m.thickness = Config.thickness;
+      m.attenuationDistance = Config.attenuationDistance;
+      m.attenuationColor.copy(Config.attenuationColor);
+      m.iridescence = Config.iridescence;
+      m.iridescenceIOR = Config.iridescenceIOR;
+      m.sheen = Config.sheen;
+      m.sheenColor.copy(Config.sheenColor);
+      m.sheenRoughness = Config.sheenRoughness;
+      m.needsUpdate = true;
+    }
+  });
+}
+
+function applyMaterialPreset(key) {
+  const m = MaterialPresets[key];
+  if (!m) return;
+  Config.transmission = m.transmission;
+  Config.clearcoat = m.clearcoat;
+  Config.roughness = m.roughness;
+  Config.metalness = m.metalness;
+  Config.ior = m.ior;
+  Config.thickness = m.thickness;
+  Config.attenuationDistance = m.attenuationDistance;
+  Config.attenuationColor.copy(m.attenuationColor);
+  Config.iridescence = m.iridescence || 0.0;
+  Config.iridescenceIOR = m.iridescenceIOR || 1.3;
+  Config.sheen = m.sheen || 0.0;
+  if (m.sheenColor) Config.sheenColor.copy(m.sheenColor);
+  Config.sheenRoughness = m.sheenRoughness !== undefined ? m.sheenRoughness : 0.5;
+  syncAllMaterialUI();
+  applyMaterialToCurrent();
+}
+
+function applyColorPreset(key) {
+  const p = ColorPresets[key];
+  if (!p) return;
+  Config.colorBody.set(p.colorBody);
+  Config.colorTop.set(p.colorTop);
+  Config.colorEars.set(p.colorEars);
+  Config.attenuationColor.set(p.attenuationColor);
+  Config.gradientPos = p.gradientPos;
+  Config.gradientRange = p.gradientRange;
+
+  syncAllColorUI();
+  loadAnimal(document.getElementById('modelSelect').value);
+  applyMaterialToCurrent();
+}
+
+function bindSlider(id, valId, configKey, isRebuild = false, transform = (v) => v) {
+  const slider = document.getElementById(id);
+  const valLabel = document.getElementById(valId);
+  if (!slider) return;
+  slider.addEventListener('input', (e) => {
+    const val = parseInt(e.target.value);
+    if (valLabel) valLabel.innerText = val;
+    Config[configKey] = transform(val);
+    const livePhysicsKeys = ['softness', 'jellyWater', 'stiffnessBalance', 'compressionResistance',
+      'dampingRatio', 'plasticity', 'globalDeform', 'waveSpeed', 'gravity', 'softLayerAmount', 'softLayerFraction'];
+    if (currentBody && livePhysicsKeys.includes(configKey)) currentBody.wakeByContact();
+
+    if (configKey === 'puddingScale' || configKey === 'plateScale') {
+      if (configKey === 'plateScale') plate.scale.set(val / 100, 1, val / 100);
+      if (currentBody) {
+        currentBody.applyScaleAndHeight();
+        // 尺寸变化 → 先静置 1.2 秒再解算（和装饰 / 表情的规则一致）
+        if (configKey === 'puddingScale' && currentBody.settle) currentBody.settle(1.2);
+      }
+    } else if (isRebuild && currentBody) {
+      loadAnimal(document.getElementById('modelSelect').value);
+    }
+  });
+}
+
+function bindMaterialSlider(id, valId, matKey, transform = v => v) {
+  const slider = document.getElementById(id);
+  const valLabel = document.getElementById(valId);
+  if (!slider) return;
+  slider.addEventListener('input', (e) => {
+    const val = parseInt(e.target.value);
+    if (valLabel) valLabel.innerText = val;
+    Config[matKey] = transform(val);
+    applyMaterialToCurrent();
+  });
+}
+
+bindSlider('sliderPuddingScale', 'valPuddingScale', 'puddingScale', false, v => v / 100);
+bindSlider('sliderHeightScale', 'valHeightScale', 'heightScale', true, v => v / 100);
+bindSlider('sliderPlateScale', 'valPlateScale', 'plateScale', false, v => v / 100);
+
+// 盘子高度：直接上下移动盘子，果冻会重新贴上去（果冻随后静置再解算）
+document.getElementById('sliderPlateHeight').addEventListener('input', (e) => {
+  const v = parseInt(e.target.value, 10);
+  const lab = document.getElementById('valPlateHeight');
+  if (lab) lab.innerText = v;
+  Config.plateHeight = v / 20;           // -3 .. +6 世界单位
+  plate.position.y = -1.6 + Config.plateHeight;
+  if (currentBody) {
+    currentBody.applyScaleAndHeight();
+    if (currentBody.settle) currentBody.settle(1.2);
+  }
+});
+
+// 盘子材质
+document.getElementById('plateMaterialSelect').addEventListener('change', (e) => {
+  Config.plateMaterial = e.target.value;
+  const old = plate.material;
+  plateMat = makePlateMaterial(Config.plateMaterial);
+  plate.material = plateMat;
+  if (old && old.dispose) old.dispose();
+});
+
+// ---- 摇晃盘子（第 34 轮）----
+// 三条滑块都只改 Config，摇动本身每帧从 Config 读参数，所以拖动时立刻生效。
+{
+  const chk = document.getElementById('chkPlateShake');
+  if (chk) {
+    chk.checked = Config.plateShake === true;
+    chk.addEventListener('change', (e) => {
+      Config.plateShake = e.target.checked;
+      if (!Config.plateShake) PlateShake.reset();
+    });
+  }
+  const bindShake = (id, valId, apply, toLabel) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      apply(v);
+      const lab = document.getElementById(valId);
+      if (lab) lab.innerText = toLabel ? toLabel(v) : String(v);
+    });
+  };
+  // 振幅：0..100 → 0..0.9 世界单位（果冻半径约 3.2，0.9 已经算搂得挺狠）
+  bindShake('sliderPlateShakeAmp', 'valPlateShakeAmp', v => { Config.plateShakeAmp = v / 100 * 0.9; }, v => String(v));
+  // 频率：2..100 → 0.2..10 Hz
+  bindShake('sliderPlateShakeFreq', 'valPlateShakeFreq', v => { Config.plateShakeFreq = v / 10; }, v => String(v));
+  // 时长：3..100 → 0.3..10 秒
+  bindShake('sliderPlateShakeDur', 'valPlateShakeDur', v => { Config.plateShakeDur = v / 10; }, v => String(v));
+  // 「摇一下」：不管开关状态，摇一
+  // 「摇一下」：不管开关状态，摇一次 Config.plateShakeDur 秒
+  const btn = document.getElementById('btnPlateShake');
+  if (btn) {
+    btn.addEventListener('click', () => {
+      PlateShake.t = Math.min(PlateShake.t, 0.18);
+      PlateShake.oneShot = Math.max(0.3, Config.plateShakeDur || 2.5);
+      if (currentBody && currentBody.settle && currentBody.sleeping) currentBody.settle(0.35);
+    });
+  }
+}
+
+bindSlider('sliderSoftness', 'valSoftness', 'softness');
+// 果冻水含量（第 33 轮）：拖动时只改 Config，求解器每帧从 Config 读，
+// 所以不需要重建网格，也不需要额外同步。
+bindSlider('sliderJellyWater', 'valJellyWater', 'jellyWater');
+bindSlider('sliderStiffnessBalance', 'valStiffnessBalance', 'stiffnessBalance');
+bindSlider('sliderCompressionResistance', 'valCompressionResistance', 'compressionResistance');
+bindSlider('sliderRadius', 'valRadius', 'effectRadius');
+// 戳击范围指示环（第 65 轮）：默认关闭。以前这条环跟着鼠标一直挂在果冻表面，
+// 每次戳之前都先亮一圈粉圈，看着像「画蛇添足的准星」，所以做成可选开关。
+{
+  const chk = document.getElementById('chkPokeRange');
+  if (chk) {
+    chk.checked = Config.showPokeRange === true;
+    chk.addEventListener('change', (e) => {
+      Config.showPokeRange = e.target.checked;
+      // 关掉的瞬间就藏，不用等下一帧的鼠标移动
+      if (!Config.showPokeRange) rangeRingGroup.visible = false;
+    });
+  }
+}
+bindSlider('sliderPokeForce', 'valPokeForce', 'pokeForce', false, v => v / 100); // 新增绑定
+bindSlider('sliderBounce', 'valBounce', 'bounce');
+// 「回弹弹性」滑块以前只Config.bounce，而求解器真正用的落地回弹系数
+// 「回弹弹性」滑块以前只改 Config.bounce，而求解器真正用的落地回弹系数是
+// Config.restitution（默认 0.34，被预设固定住）—— 拖这条滑块物理手感一点不变。
+// 现在把它和真实回弹系数绑在一起：弹性 0 → 0.02（闷），100 → 0.80（像橡胶球）。
+// 预设里已经显式给了 restitution，所以选预设时仍然以预设为准；
+// 一旦用户自己拖这条滑块，就以滑块为准。
+{
+  const el = document.getElementById('sliderBounce');
+  if (el) el.addEventListener('input', (e) => {
+    const v = Math.max(0, Math.min(100, parseInt(e.target.value) || 0));
+    Config.restitution = 0.02 + (v / 100) * 0.78;
+  });
+}
+bindSlider('sliderDampingRatio', 'valDampingRatio', 'dampingRatio', false, v => v / 100);
+bindSlider('sliderWaveSpeed', 'valWaveSpeed', 'waveSpeed');
+bindSlider('sliderGlobalDeform', 'valGlobalDeform', 'globalDeform', false, v => v / 100);
+bindSlider('sliderGravity', 'valGravity', 'gravity', false, v => -v);
+bindSlider('sliderPlasticity', 'valPlasticity', 'plasticity', false, v => v / 100);
+bindSlider('sliderSwingLock', 'valSwingLock', 'swingLock', false, v => v / 100);
+// 软硬层次感（第 28 轮新增）：拖动时实时同步进求解器，
+// 不需要重建网格 —— 求解器内部会按 nodeDepth 重算每个节点的柔度倍率。
+bindSlider('sliderSoftLayerAmount', 'valSoftLayerAmount', 'softLayerAmount', false, v => v / 100);
+bindSlider('sliderSoftLayerFraction', 'valSoftLayerFraction', 'softLayerFraction', false, v => v / 100);
+for (const id of ['sliderSoftLayerAmount', 'sliderSoftLayerFraction']) {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('input', () => {
+    if (currentBody && currentBody.solver && currentBody.solver.setLayering) {
+      currentBody.solver.setLayering(Config.softLayerAmount, Config.softLayerFraction);
+    }
+  });
+}
+
+bindSlider('sliderGradientPos', 'valGradientPos', 'gradientPos', true, v => v / 100);
+bindSlider('sliderGradientRange', 'valGradientRange', 'gradientRange', true, v => v / 100);
+bindSlider('sliderFaceScale', 'valFaceScale', 'faceScale', true, v => v / 100);
+bindSlider('sliderFaceX', 'valFaceX', 'faceX', true, v => v / 100);
+bindSlider('sliderFaceY', 'valFaceY', 'faceY', true, v => v / 100);
+
+bindMaterialSlider('sliderTransmission', 'valTransmission', 'transmission', v => v / 100);
+bindMaterialSlider('sliderClearcoat', 'valClearcoat', 'clearcoat', v => v / 100);
+bindMaterialSlider('sliderRoughness', 'valRoughness', 'roughness', v => v / 100);
+bindMaterialSlider('sliderMetalness', 'valMetalness', 'metalness', v => v / 100);
+bindMaterialSlider('sliderIOR', 'valIOR', 'ior', v => v / 100);
+bindMaterialSlider('sliderThickness', 'valThickness', 'thickness', v => v / 10);
+bindMaterialSlider('sliderAttenuationDist', 'valAttenuationDist', 'attenuationDistance', v => v / 10);
+bindMaterialSlider('sliderIridescence', 'valIridescence', 'iridescence', v => v / 100);
+bindMaterialSlider('sliderIridescenceIOR', 'valIridescenceIOR', 'iridescenceIOR', v => v / 100);
+bindMaterialSlider('sliderSheen', 'valSheen', 'sheen', v => v / 100);
+bindMaterialSlider('sliderSheenRoughness', 'valSheenRoughness', 'sheenRoughness', v => v / 100);
+
+document.getElementById('colorAttenuation').addEventListener('input', (e) => {
+  Config.attenuationColor.set(e.target.value);
+  applyMaterialToCurrent();
+});
+document.getElementById('colorSheen').addEventListener('input', (e) => {
+  Config.sheenColor.set(e.target.value);
+  applyMaterialToCurrent();
+});
+
+document.getElementById('toggleOutline').addEventListener('change', (e) => {
+  Config.outlineEnabled = e.target.checked;
+  updateOutline();
+});
+
+document.getElementById('colorOutline').addEventListener('input', (e) => {
+  Config.colorOutline.set(e.target.value);
+  updateOutline();
+});
+
+document.getElementById('sliderOutlineThickness').addEventListener('input', (e) => {
+  const val = parseInt(e.target.value);
+  document.getElementById('valOutlineThickness').innerText = val;
+  Config.outlineThickness = val;
+  updateOutline();
+});
+
+document.getElementById('modelSelect').addEventListener('change', (e) => loadAnimal(e.target.value));
+
+// 重置果冻形状与位置
+document.getElementById('resetJellyBtn').addEventListener('click', () => {
+  if (!currentBody) return;
+  currentBody.resetShape();
+  if (FaceState.pokeReact) triggerFaceReact(0.4);
+});
+
+// 网格精细度：松手时真的重建物理网格（改完先静置 1.2 秒再解算）
+document.getElementById('sliderGridDetail').addEventListener('input', (e) => {
+  const v = parseInt(e.target.value, 10);
+  const lab = document.getElementById('valGridDetail');
+  if (lab) lab.innerText = v;
+  Config.gridDetail = v / 100;
+});
+document.getElementById('sliderGridDetail').addEventListener('change', () => {
+  if (!currentBody || !currentBody.rebuildPhysics) return;
+  currentBody.rebuildPhysics(Config.gridDetail);
+  if (currentBody.setWireframe) currentBody.setWireframe(Config.showMeshWire === true);
+});
+
+// ==========================================
+// 音效 UI
+// ==========================================
+function syncSfxUI() {
+  const setT = (id, on) => { const el = document.getElementById(id); if (el) el.checked = Boolean(on); };
+  const setV = (id, vid, v) => {
+    const el = document.getElementById(id);
+    if (el) el.value = Math.round(v * 100);
+    const lb = document.getElementById(vid);
+    if (lb) lb.innerText = Math.round(v * 100);
+  };
+  setT('toggleSfxMaster', Config.sfxMaster);
+  setT('toggleSfxSlap', Config.sfxSlap);
+  setT('toggleSfxVoice', Config.sfxVoice);
+  setT('toggleSfxIdle', Config.sfxIdle);
+  setV('sliderSfxSlapVol', 'valSfxSlapVol', Config.sfxSlapVol);
+  setV('sliderSfxVoiceVol', 'valSfxVoiceVol', Config.sfxVoiceVol);
+  setV('sliderSfxIdleVol', 'valSfxIdleVol', Config.sfxIdleVol);
+  setV('sliderSfxPitch', 'valSfxPitch', (Config.sfxPitch - 1.0) / 2.0);
+  setV('sliderSfxVoiceDelay', 'valSfxVoiceDelay', Config.sfxVoiceDelay / 0.5);
+  // ---- 待机音频 / 台词气泡 ----
+  setV('sliderSfxIdleRate', 'valSfxIdleRate', Config.sfxIdleRate);
+  setT('toggleSpeech', Config.speechOn);
+  setV('sliderSpeechRate', 'valSpeechRate', Config.speechRate);
+  setV('sliderSpeechHold', 'valSpeechHold', Config.speechHold);
+}
+
+function applySfxSettings() {
+  puddingAudio.setEnabled('master', Config.sfxMaster);
+  puddingAudio.setEnabled('slap', Config.sfxSlap);
+  puddingAudio.setEnabled('voice', Config.sfxVoice);
+  puddingAudio.setEnabled('idle', Config.sfxIdle);
+  puddingAudio.setVolume('slap', Config.sfxSlapVol);
+  puddingAudio.setVolume('voice', Config.sfxVoiceVol);
+  puddingAudio.setVolume('idle', Config.sfxIdleVol);
+  puddingAudio.setPitch(Config.sfxPitch);
+  puddingAudio.setVoiceDelay(Config.sfxVoiceDelay);
+  puddingAudio.setIdleRate(Config.sfxIdleRate);
+}
+
+function initSfxUI() {
+  const bindToggle = (id, key) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.checked = Boolean(Config[key]);
+    el.addEventListener('change', () => {
+      Config[key] = el.checked;
+      if (el.checked) puddingAudio.ensure();   // 用户在点开关 = 手势，可以解锁音频
+      applySfxSettings();
+      // 打开时立刻试听一下，让人知道开关有没有生效
+      if (el.checked && Config.sfxMaster) {
+        if (key === 'sfxSlap') puddingAudio.playSlap(0.8);
+        else if (key === 'sfxVoice') puddingAudio.playVoice(voiceProfileNow(), 0.6);
+        else if (key === 'sfxIdle') puddingAudio.updateIdle(-100, { busy: false });
+      }
+    });
+  };
+  bindToggle('toggleSfxMaster', 'sfxMaster');
+  bindToggle('toggleSfxSlap', 'sfxSlap');
+  bindToggle('toggleSfxVoice', 'sfxVoice');
+  bindToggle('toggleSfxIdle', 'sfxIdle');
+
+  const bindVol = (id, vid, key) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', () => {
+      const v = parseInt(el.value, 10);
+      const lb = document.getElementById(vid);
+      if (lb) lb.innerText = v;
+      Config[key] = v / 100;
+      applySfxSettings();
+    });
+  };
+  bindVol('sliderSfxSlapVol', 'valSfxSlapVol', 'sfxSlapVol');
+  bindVol('sliderSfxVoiceVol', 'valSfxVoiceVol', 'sfxVoiceVol');
+  bindVol('sliderSfxIdleVol', 'valSfxIdleVol', 'sfxIdleVol');
+
+  // ---- 待机音频率：往左更安静，最左＝完全不叫 ----
+  const irEl = document.getElementById('sliderSfxIdleRate');
+  if (irEl) {
+    irEl.addEventListener('input', () => {
+      const v = parseInt(irEl.value, 10);
+      const lb = document.getElementById('valSfxIdleRate');
+      if (lb) lb.innerText = v;
+      Config.sfxIdleRate = v / 100;
+      // 已经在待机中的话，把下一次发声时间也一起拉短
+      puddingAudio.setIdleRate(Config.sfxIdleRate);
+    });
+    irEl.addEventListener('change', () => {
+      puddingAudio.ensure();
+      puddingAudio.setIdleRate(Config.sfxIdleRate);
+      if (Config.sfxIdleRate > 0.02 && Config.sfxIdle && Config.sfxMaster) {
+        puddingAudio.updateIdle(-100, { busy: false });
+      }
+    });
+  }
+
+  // ---- 台词气泡 ----
+  const spT = document.getElementById('toggleSpeech');
+  if (spT) {
+    spT.checked = Boolean(Config.speechOn);
+    spT.addEventListener('change', () => {
+      Config.speechOn = spT.checked;
+      puddingAudio.ensure();
+      if (spT.checked) {
+        // 打开就立刻说一句，立刻能看到效果
+        speechState.cooldown = 0;
+        sayLine('idle', true);
+      } else {
+        hideSpeechBubble();
+      }
+    });
+  }
+  const spR = document.getElementById('sliderSpeechRate');
+  if (spR) {
+    spR.addEventListener('input', () => {
+      const v = parseInt(spR.value, 10);
+      const lb = document.getElementById('valSpeechRate');
+      if (lb) lb.innerText = v;
+      Config.speechRate = v / 100;
+    });
+  }
+  const spH = document.getElementById('sliderSpeechHold');
+  if (spH) {
+    spH.addEventListener('input', () => {
+      const v = parseInt(spH.value, 10);
+      const lb = document.getElementById('valSpeechHold');
+      if (lb) lb.innerText = v;
+      Config.speechHold = v / 100;
+    });
+  }
+
+  const dEl = document.getElementById('sliderSfxVoiceDelay');
+  if (dEl) {
+    dEl.addEventListener('input', () => {
+      const v = parseInt(dEl.value, 10);   // 0..100 → 0..0.5 秒
+      const lb = document.getElementById('valSfxVoiceDelay');
+      if (lb) lb.innerText = v;
+      Config.sfxVoiceDelay = (v / 100) * 0.5;
+      applySfxSettings();
+    });
+    // 松手时试听一次，直接听出「啪 … 唔」的间隔
+    dEl.addEventListener('change', () => {
+      puddingAudio.ensure();
+      syncVoiceProfile();
+      const t0 = puddingAudio.now();
+      puddingAudio.playSlap(0.85);
+      puddingAudio.playVoice(voiceProfileNow(), 0.7, 'open', t0);
+    });
+  }
+
+  const pEl = document.getElementById('sliderSfxPitch');
+  if (pEl) {
+    pEl.addEventListener('input', () => {
+      const v = parseInt(pEl.value, 10);   // 0..100 → 0.05x..3.0x（±100% 相对基准 1.0）
+      const lb = document.getElementById('valSfxPitch');
+      if (lb) lb.innerText = v;
+      Config.sfxPitch = 0.05 + (v / 100) * 2.95;
+      applySfxSettings();
+    });
+  }
+
+  syncSfxUI();
+  applySfxSettings();
+}
+
+// 显示物理网格线框（直观看到当前拓扑）
+const toggleMeshWire = document.getElementById('toggleMeshWire');
+if (toggleMeshWire) {
+  toggleMeshWire.addEventListener('change', (e) => {
+    Config.showMeshWire = e.target.checked;
+    if (currentBody && currentBody.setWireframe) currentBody.setWireframe(Config.showMeshWire);
+  });
+}
+
+// 全身 Delaunay 网格开关：切换物理拓扑（极坐标环 ↔ 全身 3D Delaunay 四面体）
+// 重建物理网格后需要重新绑定渲染网格，所以直接重建整个身体（保持外观参数不变）。
+const toggleDelaunayMesh = document.getElementById('toggleDelaunayMesh');
+if (toggleDelaunayMesh) {
+  toggleDelaunayMesh.checked = Config.meshTopology === 'delaunay';
+  toggleDelaunayMesh.addEventListener('change', (e) => {
+    Config.meshTopology = e.target.checked ? 'delaunay' : 'grid';
+    // 重建本体：保持模型 / 配色 / 表情不变，只换物理网格
+    const model = document.getElementById('modelSelect');
+    loadAnimal(model ? model.value : 'codeBear');
+    if (currentBody && currentBody.setWireframe) currentBody.setWireframe(Config.showMeshWire === true);
+  });
+}
+
+// 显示房间 / 盘子（房间是地板 + 墙，盘子可单独隐藏）
+const toggleRoomEl = document.getElementById('toggleRoom');
+if (toggleRoomEl) {
+  toggleRoomEl.addEventListener('change', (e) => {
+    if (room && room.group) room.group.visible = e.target.checked;
+    applyRoomLight();
+  });
+}
+const togglePlateEl = document.getElementById('togglePlate');
+if (togglePlateEl) {
+  togglePlateEl.addEventListener('change', (e) => {
+    plate.visible = e.target.checked;
+    if (currentBody) currentBody.applyScaleAndHeight();
+  });
+}
+
+// 盘子 / 地板摩擦力：直接改 Config.friction，求解器每个子步现读，拖动即生效。
+// Slider units are 100 × Coulomb coefficient; 500 permits high-grip contact (mu=5).
+const FRICTION_MAX = 500;
+document.getElementById('sliderFriction').addEventListener('input', (e) => {
+  const v = parseInt(e.target.value, 10);
+  const lab = document.getElementById('valFriction');
+  if (lab) lab.innerText = v;
+  Config.friction = v / 100;
+  // 切到自定义预设，避免滑块和预设标签对不上
+  const presetSel = document.getElementById('physicsPreset');
+  if (presetSel) presetSel.value = '';
+});
+
+// 拉扯形变程度
+document.getElementById('sliderStretch').addEventListener('input', (e) => {
+  const v = parseInt(e.target.value, 10);
+  const lab = document.getElementById('valStretch');
+  if (lab) lab.innerText = v;
+  Config.stretchScale = v / 100;
+  if (currentBody) currentBody.stretchScale = v / 100;
+});
+
+// 拖拽抓取方式 / 范围
+document.getElementById('grabModeSelect').addEventListener('change', (e) => {
+  const mode = e.target.value;
+  FaceState.grabMode = mode;
+  if (currentBody) currentBody.grabMode = mode;
+  const row = document.getElementById('grabRadiusRow');
+  if (row) row.style.display = mode === 'area' ? '' : 'none';
+});
+document.getElementById('sliderGrabRadius').addEventListener('input', (e) => {
+  const v = parseInt(e.target.value, 10);
+  const lab = document.getElementById('valGrabRadius');
+  if (lab) lab.innerText = v;
+  FaceState.grabRadius = v / 100;
+  if (currentBody) currentBody.grabRadius = v / 100;
+});
+
+document.getElementById('presetPhysicsState').addEventListener('change', (e) => {
+  Config.isFixed = (e.target.value === 'fixed');
+  if (currentBody) currentBody.zeroVelocity();
+});
+
+// 【第 65 轮】勺子拍打：开启后点按 = 拿勺背拍一整块区域
+const smackModeEl = document.getElementById('smackModeSelect');
+if (smackModeEl) {
+  smackModeEl.value = FaceState.smackMode;
+  smackModeEl.addEventListener('change', (e) => {
+    FaceState.smackMode = e.target.value === 'on' ? 'on' : 'off';
+    const row = document.getElementById('smackRadiusRow');
+    if (row) row.style.display = FaceState.smackMode === 'on' ? '' : 'none';
+  });
+  const row = document.getElementById('smackRadiusRow');
+  if (row) row.style.display = FaceState.smackMode === 'on' ? '' : 'none';
+}
+const smackRadiusEl = document.getElementById('sliderSmackRadius');
+if (smackRadiusEl) {
+  smackRadiusEl.addEventListener('input', (e) => {
+    const v = parseInt(e.target.value, 10);
+    const lab = document.getElementById('valSmackRadius');
+    if (lab) lab.innerText = v;
+    FaceState.smackRadius = v / 100;
+  });
+}
+
+document.getElementById('presetStyle').addEventListener('change', (e) => {
+  Config.styleType = e.target.value;
+  loadAnimal(document.getElementById('modelSelect').value);
+});
+
+document.getElementById('physicsPreset').addEventListener('change', (e) => {
+  if (e.target.value) applyPhysicsPreset(e.target.value);
+});
+
+document.getElementById('materialPreset').addEventListener('change', (e) => {
+  if (e.target.value) applyMaterialPreset(e.target.value);
+});
+
+document.getElementById('colorPreset').addEventListener('change', (e) => {
+  if (e.target.value) applyColorPreset(e.target.value);
+});
+
+document.getElementById('colorAnimalBody').addEventListener('input', (e) => {
+  Config.colorBody.set(e.target.value);
+  loadAnimal(document.getElementById('modelSelect').value);
+});
+document.getElementById('colorAnimalTop').addEventListener('input', (e) => {
+  Config.colorTop.set(e.target.value);
+  loadAnimal(document.getElementById('modelSelect').value);
+});
+document.getElementById('colorAnimalEars').addEventListener('input', (e) => {
+  Config.colorEars.set(e.target.value);
+  loadAnimal(document.getElementById('modelSelect').value);
+});
+document.getElementById('colorAnimalEarsInner').addEventListener('input', (e) => {
+  Config.colorEarInner.set(e.target.value);
+  loadAnimal(document.getElementById('modelSelect').value);
+});
+
+// ==========================================
+// 表情系统 UI 绑定
+// ==========================================
+const THUMB_SIZE = 200;
+const thumbCache = new Map();
+
+function faceThumbnail(presetId) {
+  const key = [presetId, FaceState.lineColor, FaceState.eyeColor, FaceState.highlightColor,
+               FaceState.highlightOn ? 1 : 0, FaceState.highlightScale, FaceState.highlightStyle,
+               FaceState.heteroRight, FaceState.heteroOn ? 1 : 0, FaceState.tongueColor, FaceState.mouthColor,
+               FaceState.blushColor, FaceState.tearColor, FaceState.angerColor,
+               FaceState.glassesStyle || (FaceState.glasses ? 'round' : ''), FaceState.blushStyle, instSignature('acc'), FaceState.blushScale, FaceState.blushSize, FaceState.lashStyle, FaceState.patternStyle, FaceState.patternAlpha, FaceState.accScale, FaceState.accX, FaceState.accY, FaceState.fxScale,
+               instSignature('fx')].join('|');
+  const cached = thumbCache.get(key);
+  if (cached) return cached;
+  const c = document.createElement('canvas');
+  c.width = THUMB_SIZE;
+  c.height = THUMB_SIZE;
+  const full = document.createElement('canvas');
+  full.width = THUMB_SIZE;
+  full.height = THUMB_SIZE;
+  renderFace(full, {
+    presetId,
+    lineColor: FaceState.lineColor,
+    eyeColor: FaceState.eyeColor,
+    highlightColor: FaceState.highlightColor,
+    highlightOn: FaceState.highlightOn,
+    highlightScale: FaceState.highlightScale,
+    highlightStyle: FaceState.highlightStyle,
+    lashStyle: FaceState.lashStyle,
+    patternStyle: FaceState.patternStyle,
+    patternColor: FaceState.patternColor,
+    patternAlpha: FaceState.patternAlpha,
+    blushSize: FaceState.blushSize,
+    accX: FaceState.accX,
+    accY: FaceState.accY,
+    accScale: FaceState.accScale,
+    fxScale: FaceState.fxScale,
+    heteroRight: FaceState.heteroRight,
+    heteroOn: FaceState.heteroOn,
+    tongueColor: FaceState.tongueColor,
+    mouthColor: FaceState.mouthColor,
+    blushColor: FaceState.blushColor,
+    tearColor: FaceState.tearColor,
+    angerColor: FaceState.angerColor,
+    glassesColor: FaceState.glassesColor,
+    glasses: FaceState.glasses,
+    glassesStyle: FaceState.glassesStyle,
+    blushStyle: FaceState.blushStyle,
+    accessories: visibleAccInstances(),
+    blushScale: FaceState.blushScale,
+    extras: visibleFxInstances()
+  }, { layer: 'all' });
+  // 裁切到表情本体范围，缩略图里不会显得太小
+  // 关键：按原始宽高比缩放（放不下就留白），不再把裁切区拉成正方形
+  const cp = FACE_THUMB_CROP;
+  const sx = (cp.x0 / 100) * THUMB_SIZE;
+  const sy = (cp.y0 / 100) * THUMB_SIZE;
+  const sw = ((cp.x1 - cp.x0) / 100) * THUMB_SIZE;
+  const sh = ((cp.y1 - cp.y0) / 100) * THUMB_SIZE;
+  const ctx = c.getContext('2d');
+  const scale = Math.min(THUMB_SIZE / sw, THUMB_SIZE / sh);
+  const dw = sw * scale, dh = sh * scale;
+  ctx.drawImage(full, sx, sy, sw, sh, (THUMB_SIZE - dw) / 2, (THUMB_SIZE - dh) / 2, dw, dh);
+  const url = c.toDataURL('image/png');
+  thumbCache.set(key, url);
+  if (thumbCache.size > 160) thumbCache.delete(thumbCache.keys().next().value);
+  return url;
+}
+
+function updateFaceStatus() {
+  if (!faceStatusEl) return;
+  if (FaceState.source === 'upload') {
+    dynamicFaceStatusKey = 'face_status_local';
+    faceStatusEl.textContent = t(dynamicFaceStatusKey);
+  } else {
+    faceStatusEl.textContent = t('face_status_preset') + ' · ' + localized(getFacePreset().names, currentLang);
+  }
+}
+
+function markActivePreset() {
+  if (!expressionGridEl) return;
+  expressionGridEl.querySelectorAll('.expr-chip').forEach(chip => {
+    chip.classList.toggle('active', chip.dataset.preset === FaceState.presetId);
+  });
+}
+
+function buildExpressionGrid() {
+  if (!expressionGridEl) return;
+  expressionGridEl.innerHTML = '';
+
+  const makeChip = (p) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'expr-chip';
+    chip.dataset.preset = p.id;
+    chip.title = localized(p.names, currentLang);
+    const img = document.createElement('img');
+    img.alt = localized(p.names, currentLang);
+    img.src = faceThumbnail(p.id);
+    const label = document.createElement('span');
+    label.textContent = localized(p.names, currentLang);
+    chip.append(img, label);
+    chip.addEventListener('click', () => {
+      ensureGeneratedFace();
+      FaceState.presetId = p.id;
+      FaceState.eyeStyle = null;
+      FaceState.mouthStyle = null;
+      FaceState.browStyle = null;
+      FaceState.fxFollow = true;
+      syncVoiceProfile();
+      faceStyleSelectsSync();
+      markActivePreset();
+      syncEffectGrid();
+      applyFaceChange({ blink: 0 });
+    });
+    return chip;
+  };
+
+  // 分类标签页
+  //
+  // 【第 65 轮】分类按钮以前被裁掉、点不到，根因是它和预设格子挤在同一个
+  // 滚动容器 `.expr-holder` 里：那个容器 max-height:268px、overflow-y:auto，
+  // 标签栏作为它的第一个子元素，一旦内容变多就被整体往上顶出可视区，
+  // 而标签栏自己又是 nowrap + overflow-x:auto —— 两头互相挤压，
+  // 最终「全部 / 基础 / 开心…」这一排有一半在抽屉外面，鼠标点不到。
+  // 现在把标签栏从滚动容器里拿出来，单独包一层固定的顶栏，
+  // 让滚动只作用在它下面的预设格子上。
+  const tabBar = document.createElement('div');
+  tabBar.className = 'expr-tabs';
+  tabBar.style.width = '100%';
+  tabBar.style.minWidth = '0';
+  const catRow = document.createElement('div');
+  catRow.className = 'expr-grid';
+
+  // 装格子的内层滚动区：只有它具备 max-height + overflow-y
+  const gridScroll = document.createElement('div');
+  gridScroll.className = 'expr-grid-scroll';
+  gridScroll.appendChild(catRow);
+
+  const groups = {};
+  EXPRESSION_PRESETS.forEach(p => {
+    const key = p.cat || 'basic';
+    (groups[key] = groups[key] || []).push(p);
+  });
+
+  let active = FaceState.exprCategory || 'all';
+  const cats = [{ id: 'all', names: { 'zh-CN': '全部', 'zh-TW': '全部', en: 'All' } }, ...EXPRESSION_CATEGORIES];
+
+  const render = () => {
+    catRow.innerHTML = '';
+    const list = active === 'all' ? EXPRESSION_PRESETS : (groups[active] || []);
+    list.forEach(p => catRow.appendChild(makeChip(p)));
+    tabBar.querySelectorAll('.expr-tab').forEach(b => b.classList.toggle('active', b.dataset.cat === active));
+    markActivePreset();
+  };
+
+  cats.forEach(c => {
+    if (!groups[c.id] && c.id !== 'all') return;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'expr-tab';
+    b.dataset.cat = c.id;
+    b.textContent = localized(c.names, currentLang);
+    b.addEventListener('click', () => {
+      active = c.id;
+      FaceState.exprCategory = c.id;
+      render();
+    });
+    tabBar.appendChild(b);
+  });
+
+  expressionGridEl.append(tabBar, gridScroll);
+  render();
+  return;
+
+  EXPRESSION_PRESETS.forEach(p => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'expr-chip';
+    chip.dataset.preset = p.id;
+    chip.title = localized(p.names, currentLang);
+    const img = document.createElement('img');
+    img.alt = localized(p.names, currentLang);
+    img.src = faceThumbnail(p.id);
+    const label = document.createElement('span');
+    label.textContent = localized(p.names, currentLang);
+    chip.append(img, label);
+    chip.addEventListener('click', () => {
+      ensureGeneratedFace();
+      FaceState.presetId = p.id;
+      FaceState.eyeStyle = null;
+      FaceState.mouthStyle = null;
+      FaceState.browStyle = null;
+      FaceState.fxFollow = true;
+      faceStyleSelectsSync();
+      markActivePreset();
+      syncEffectGrid();
+      applyFaceChange({ blink: 0 });
+    });
+    expressionGridEl.appendChild(chip);
+  });
+  markActivePreset();
+}
+
+/** 用户手动改表情参数时，自动从上传贴图切回自生成表情 */
+function ensureGeneratedFace() {
+  if (FaceState.source !== 'generated') {
+    FaceState.source = 'generated';
+    FaceState.blinkTimer = -1;
+    FaceState.blinkValue = 0;
+    if (currentBody && currentBody.decoMesh) currentBody.decoMesh.visible = true;
+  }
+}
+
+/** 颜色变化后刷新缩略图 */
+function refreshExpressionThumbs() {
+  if (!expressionGridEl) return;
+  thumbCache.clear();
+  expressionGridEl.querySelectorAll('.expr-chip').forEach(chip => {
+    const img = chip.querySelector('img');
+    if (img) img.src = faceThumbnail(chip.dataset.preset);
+  });
+}
+
+function fillStyleSelect(selectEl, styles, autoKey) {
+  if (!selectEl) return;
+  const current = selectEl.value;
+  selectEl.innerHTML = '';
+  const autoOpt = document.createElement('option');
+  autoOpt.value = '';
+  autoOpt.dataset.i18n = autoKey;
+  autoOpt.textContent = t(autoKey);
+  selectEl.appendChild(autoOpt);
+  styles.forEach(s => {
+    const opt = document.createElement('option');
+    opt.value = s.id;
+    opt.textContent = localized(s.names, currentLang);
+    selectEl.appendChild(opt);
+  });
+  if (current) selectEl.value = current;
+}
+
+function faceStyleSelectsSync() {
+  if (eyeStyleSelect) eyeStyleSelect.value = FaceState.eyeStyle || '';
+  if (mouthStyleSelect) mouthStyleSelect.value = FaceState.mouthStyle || '';
+  if (browStyleSelect) browStyleSelect.value = FaceState.browStyle || '';
+}
+
+/** 只刷新表情状态文案（贴图内容变化不需要重建模型） */
+function refreshFaceUI() {
+  updateFaceStatus();
+}
+
+/** 表情贴图变化后：贴图与模型的 UV 不变，只需重绘 + 刷新文案 */
+function applyFaceChange(opts = {}) {
+  redrawFace(opts);
+  refreshFaceUI();
+}
+
+function initGlassesAndEffectUI() {
+  const glassesStyleSelect = document.getElementById('glassesStyleSelect');
+  if (glassesStyleSelect) {
+    glassesStyleSelect.innerHTML = '';
+    const none = document.createElement('option');
+    none.value = '';
+    none.textContent = t('expr_glasses_none');
+    glassesStyleSelect.appendChild(none);
+    GLASSES_STYLES.forEach(g => {
+      const opt = document.createElement('option');
+      opt.value = g.id;
+      opt.textContent = localized(g.names, currentLang);
+      glassesStyleSelect.appendChild(opt);
+    });
+    glassesStyleSelect.value = FaceState.glassesStyle || (FaceState.glasses ? 'round' : '');
+  }
+
+  const blushStyleSelect = document.getElementById('blushStyleSelect');
+  if (blushStyleSelect) {
+    blushStyleSelect.innerHTML = '';
+    BLUSH_STYLES.forEach(b => {
+      const opt = document.createElement('option');
+      opt.value = b.id;
+      opt.textContent = localized(b.names, currentLang);
+      blushStyleSelect.appendChild(opt);
+    });
+    blushStyleSelect.value = FaceState.blushStyle || 'soft';
+  }
+
+  const lashStyleSelect = document.getElementById('lashStyleSelect');
+  if (lashStyleSelect) {
+    lashStyleSelect.innerHTML = '';
+    LASH_STYLES.forEach(l => {
+      const opt = document.createElement('option');
+      opt.value = l.id;
+      opt.textContent = localized(l.names, currentLang);
+      lashStyleSelect.appendChild(opt);
+    });
+    lashStyleSelect.value = FaceState.lashStyle || 'none';
+  }
+
+  const patternSelect = document.getElementById('patternStyleSelect');
+  if (patternSelect) {
+    patternSelect.innerHTML = '';
+    // 这里要用 pattern.wrap.js 的完整列表（含第 28 轮新增的两种「表皮肌理」），
+    // 以前用的是 emotion.js 里的那份短清单（只有 10 项），新增的肌理会选不出来。
+    PATTERN_LIST.forEach(p2 => {
+      const opt = document.createElement('option');
+      opt.value = p2.id;
+      opt.textContent = localized(p2.names, currentLang);
+      patternSelect.appendChild(opt);
+    });
+    patternSelect.value = FaceState.patternStyle || 'none';
+  }
+
+  const hlStyleSelect = document.getElementById('highlightStyleSelect');
+  if (hlStyleSelect) {
+    hlStyleSelect.innerHTML = '';
+    HIGHLIGHT_STYLES.forEach(h => {
+      const opt = document.createElement('option');
+      opt.value = h.id;
+      opt.textContent = localized(h.names, currentLang);
+      hlStyleSelect.appendChild(opt);
+    });
+    hlStyleSelect.value = FaceState.highlightStyle || 'eight';
+  }
+
+  const bindSelect = (id, key, fallback) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('change', (e) => {
+      ensureGeneratedFace();
+      FaceState[key] = e.target.value || fallback;
+      redrawFace({ blink: FaceState.blinkValue });
+      refreshExpressionThumbs();
+    });
+  };
+  bindSelect('lashStyleSelect', 'lashStyle', 'none');
+  bindSelect('patternStyleSelect', 'patternStyle', 'none');
+
+  const bindRange = (id, valId, apply) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', (e) => {
+      const v = parseInt(e.target.value, 10);
+      if (valId) { const lab = document.getElementById(valId); if (lab) lab.innerText = v; }
+      ensureGeneratedFace();
+      apply(v);
+      redrawFace({ blink: FaceState.blinkValue });
+      refreshExpressionThumbs();
+    });
+  };
+  bindRange('sliderBlushSize', 'valBlushSize', v => { FaceState.blushSize = v / 100; });
+  bindRange('sliderPatternAlpha', 'valPatternAlpha', v => { FaceState.patternAlpha = v / 100; });
+  // 花纹密度：只改贴图 repeat，不需要重画贴图 / 不需要让果冻静置，
+  // 所以不走 bindRange（那条路会整张重画并冻结物理 1.2 秒）
+  {
+    const dens = document.getElementById('sliderPatternDensity');
+    const densLab = document.getElementById('valPatternDensity');
+    if (dens) {
+      dens.value = String(FaceState.patternScale == null ? 4 : FaceState.patternScale);
+      if (densLab) densLab.innerText = String(Math.round(FaceState.patternScale || 4));
+      dens.addEventListener('input', (e) => {
+        const v = parseFloat(e.target.value) || 4;
+        FaceState.patternScale = v;
+        if (densLab) densLab.innerText = String(Math.round(v));
+        ensureGeneratedFace();
+        applyPatternDensity(v);
+        redrawFace();
+      });
+    }
+  }
+  bindRange('sliderSkinStrength', 'valSkinStrength', v => { FaceState.skinStrength = v / 100; });
+
+  // 表皮肌理选择（第 33 轮）：四个选项对应 Texture/ 里的三张成品法线图（外加「无」）
+  const skinSel = document.getElementById('skinTextureSelect');
+  if (skinSel) {
+    skinSel.value = FaceState.skinTexture || 'none';
+    skinSel.addEventListener('change', (e) => {
+      FaceState.skinTexture = e.target.value || 'none';
+      syncSkinStrengthRow();
+      redrawFace({ blink: FaceState.blinkValue });
+      refreshExpressionThumbs();
+    });
+  }
+
+  // ---- 自定义法线贴图（上传本地图片）----
+  // 内置的几档肌理都是程序化/预置图；这里让用户上传自己的法线图。
+  // 图片只在浏览器内解码成一张 Texture，不会发往任何服务器。
+  // 换图会改变着色器（null ↔ texture），所以由 applySkinToCurrent 负责 needsUpdate；
+  // 强度和「贴图平铺」只改 uniform / repeat，不重编译管线。
+  let customSkinFileName = '';
+  // 切换语言会重跑 initExpressionUI：已经建过就只同步一次显隐，
+  // 否则下拉里会多出一条「自定义」、控件也会被插两遍。
+  if (skinSel && document.getElementById('skinCustomWrap')) {
+    syncSkinCustomRows();
+  } else if (skinSel) {
+    const customOption = document.createElement('option');
+    customOption.value = 'custom';
+    customOption.setAttribute('data-i18n', 'skin_custom');
+    customOption.textContent = t('skin_custom');
+    skinSel.appendChild(customOption);
+    skinSel.value = FaceState.skinTexture || 'none';
+
+    const anchor = document.getElementById('skinStrengthRow');
+    const host = anchor ? anchor.parentNode : null;
+    const wrap = document.createElement('div');
+    wrap.id = 'skinCustomWrap';
+    wrap.innerHTML = `
+      <div class="ctrl" id="skinCustomRow">
+        <label data-i18n="expr_skin_custom">${t('expr_skin_custom')}</label>
+        <div class="skin-custom-actions">
+          <button type="button" id="skinCustomPick" class="mini-btn" data-i18n="skin_custom_pick">${t('skin_custom_pick')}</button>
+          <button type="button" id="skinCustomReset" class="mini-btn" data-i18n="skin_custom_reset">${t('skin_custom_reset')}</button>
+        </div>
+        <input type="file" id="skinCustomFile" accept="image/*" hidden>
+        <small id="skinCustomName" class="skin-custom-name">${t('skin_custom_none')}</small>
+      </div>
+      <div class="ctrl" id="skinCustomScaleRow">
+        <label data-i18n="expr_skin_scale">${t('expr_skin_scale')}</label>
+        <span id="valSkinScale">1</span>
+        <input type="range" id="sliderSkinScale" min="1" max="4" step="0.5" value="1">
+      </div>`;
+    if (host) host.insertBefore(wrap, anchor.nextSibling);
+
+    const fileInput = wrap.querySelector('#skinCustomFile');
+    const nameEl = wrap.querySelector('#skinCustomName');
+    const scaleEl = wrap.querySelector('#sliderSkinScale');
+    const scaleVal = wrap.querySelector('#valSkinScale');
+
+    const skinScaleValue = () => (FaceState.skinScale == null ? 1 : FaceState.skinScale);
+    const applyScale = () => {
+      const tex = skinNormalTextures.custom;
+      if (!tex) return;
+      const s = skinScaleValue();
+      tex.repeat.set(SKIN_REPEAT.x * s, SKIN_REPEAT.y * s);
+      tex.needsUpdate = true;
+    };
+    const syncCustomRows = () => {
+      const on = (FaceState.skinTexture || 'none') === 'custom';
+      wrap.style.display = on ? '' : 'none';
+      const scaleRow = wrap.querySelector('#skinCustomScaleRow');
+      if (scaleRow) scaleRow.style.display = skinNormalTextures.custom ? '' : 'none';
+    };
+    syncSkinCustomRows = syncCustomRows;
+
+    const installCustomTexture = (image) => {
+      const tex = new THREE.Texture(image);
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.anisotropy = maxAnisotropy();
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.needsUpdate = true;
+      skinNormalTextures.custom?.dispose();
+      skinNormalTextures.custom = tex;
+      SKIN_NORMAL_BASE.custom = 1.0;
+      applyScale();
+      FaceState.skinTexture = 'custom';
+      if (skinSel) skinSel.value = 'custom';
+      syncSkinStrengthRow();
+      syncCustomRows();
+      redrawFace({ blink: FaceState.blinkValue });
+      refreshExpressionThumbs();
+    };
+
+    wrap.querySelector('#skinCustomPick').addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      customSkinFileName = file.name || '';
+      nameEl.textContent = customSkinFileName || t('skin_custom_none');
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => installCustomTexture(img);
+        img.onerror = () => { nameEl.textContent = t('skin_custom_none'); };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+      fileInput.value = '';
+    });
+    wrap.querySelector('#skinCustomReset').addEventListener('click', () => {
+      skinNormalTextures.custom?.dispose();
+      delete skinNormalTextures.custom;
+      customSkinFileName = '';
+      nameEl.textContent = t('skin_custom_none');
+      if ((FaceState.skinTexture || 'none') === 'custom') {
+        FaceState.skinTexture = 'none';
+        if (skinSel) skinSel.value = 'none';
+      }
+      syncSkinStrengthRow();
+      syncCustomRows();
+      redrawFace({ blink: FaceState.blinkValue });
+      refreshExpressionThumbs();
+    });
+    scaleEl.addEventListener('input', (e) => {
+      FaceState.skinScale = Math.max(1, Math.min(4, parseFloat(e.target.value) || 1));
+      scaleVal.textContent = String(FaceState.skinScale);
+      applyScale();
+    });
+    scaleVal.textContent = String(skinScaleValue());
+    scaleEl.value = String(skinScaleValue());
+    skinSel.addEventListener('change', () => {
+      syncCustomRows();
+      // 选了「自定义」但还没传图：直接把文件选择器递到用户手上
+      if ((FaceState.skinTexture || 'none') === 'custom' && !skinNormalTextures.custom) fileInput.click();
+    });
+    syncCustomRows();
+  }
+
+  // 花纹颜色（花纹是本体材质上的一层，天然位于表情下方，颜色可单独调）
+  const patternColorEl = document.getElementById('colorPattern');
+  if (patternColorEl) {
+    patternColorEl.value = FaceState.patternColor || '#FFFFFF';
+    patternColorEl.addEventListener('input', (e) => {
+      ensureGeneratedFace();
+      FaceState.patternColor = e.target.value;
+      redrawFace({ blink: FaceState.blinkValue });
+    });
+  }
+
+  const pokePresetSelect = document.getElementById('pokePresetSelect');
+  if (pokePresetSelect) {
+    pokePresetSelect.innerHTML = '';
+    EXPRESSION_PRESETS.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = localized(p.names, currentLang);
+      pokePresetSelect.appendChild(opt);
+    });
+    pokePresetSelect.value = FaceState.pokePresetId;
+  }
+
+  // 表情停留滑块：初值写回 UI（换了语言 / 重开面板时保持上次的值）
+  const pokeHoldSliderInit = document.getElementById('sliderPokeHold');
+  if (pokeHoldSliderInit) {
+    pokeHoldSliderInit.value = String(Math.round(FaceState.pokeHold * 100));
+    const lb = document.getElementById('valPokeHold');
+    if (lb) lb.innerText = FaceState.pokeHold.toFixed(2);
+  }
+
+  // 坠落变成：和「戳击变成」同一张预设表
+  const fallPresetSelect = document.getElementById('fallPresetSelect');
+  if (fallPresetSelect) {
+    fallPresetSelect.innerHTML = '';
+    EXPRESSION_PRESETS.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = localized(p.names, currentLang);
+      fallPresetSelect.appendChild(opt);
+    });
+    fallPresetSelect.value = FaceState.fallPresetId;
+  }
+
+  buildEffectGrid();
+  buildAccessoryGrid();
+  syncSkinStrengthRow();
+}
+
+// ==========================================
+// 配饰 / 特效：每个实例一个 ID，一个 ID 一组滑块
+// ==========================================
+const ACC_STYLE_MAP = new Map(ACCESSORY_STYLES.map(a => [a.id, a]));
+const FX_STYLE_MAP = new Map(EXTRA_STYLES.map(e => [e.id, e]));
+
+/** 该配饰 / 特效可以用颜色改写调色板上的哪些位置 */
+const ITEM_TINT_KEYS = {
+  bow: ['blush'], flower: ['blush', 'mouth'], star: ['eye', 'highlight'],
+  drop: ['tear'], sprout: ['blush'], cherry: ['blush'], ribbon: ['blush'],
+  eyepatch: ['eye'],
+  anger: ['anger'], sweat: ['tear'], tears: ['tear'], sparkles: ['highlight'],
+  hearts: ['mouth'], zzz: ['ink'], question: ['ink'], flush: ['blush'],
+  notes: ['mouth'], dizzy: ['highlight'], exclaim: ['anger'], dots3: ['ink'],
+  blushy: ['blush'], steam: ['blush'], shine: ['highlight'],
+};
+
+function styleName(kind, sid) {
+  const it = kind === 'acc' ? ACC_STYLE_MAP.get(sid) : FX_STYLE_MAP.get(sid);
+  return it ? localized(it.names, currentLang) : sid;
+}
+
+function instanceStore(kind) {
+  return kind === 'acc' ? FaceState.accInstances : FaceState.fxInstances;
+}
+
+/** 创建一个带唯一 ID 的实例（A1 / A2 … F1 / F2 …） */
+function createInstance(kind, sid, seed) {
+  const seqKey = kind === 'acc' ? 'accSeq' : 'fxSeq';
+  FaceState[seqKey] = (FaceState[seqKey] || 0) + 1;
+  return Object.assign({
+    uid: (kind === 'acc' ? 'A' : 'F') + FaceState[seqKey],
+    sid,
+    on: true,
+    x: 0, y: 0, scale: 1, rot: 0, color: null,
+  }, seed || {});
+}
+
+/** 真正画出来的实例（关掉的跳过） */
+function visibleAccInstances() {
+  return FaceState.accInstances.filter(it => it.on);
+}
+
+/** 特效：默认跟随表情预设，一旦自定义就用实例列表 */
+function visibleFxInstances() {
+  if (FaceState.fxFollow) {
+    return presetFxLayout(getFacePreset().extras || [], 'P');
+  }
+  return FaceState.fxInstances.filter(it => it.on);
+}
+
+/**
+ * 预设自带的特效怎么摆：
+ *   以前所有特效都堆在表情中心，选到「5 个特效」的预设时它们正好叠成一坨；
+ *   只沿圆弧摊又会让图标飘出脸外（贴图边界之外就看不见了）。
+ *   现在用固定插槽：1 个放正上方，2 个左右分，
+ *   3 个排成浅拱，4 个再摊宽一点。
+ *   flush / blushy 是横贯整张脸的红晕条，本身就该居中，因此固定在中心，
+ *   同时把其它图标整体上移一档，避免压到条子上。
+ * 这些坐标已逐一核算过：不压眼睛、不压嘴、不出画布、预设里现存的组合也互不重叠。
+ *
+ * 用函数声明而不是 const 箭头函数：模块加载早期（第一帧之前）就会重画一次表情，
+ * 那时 const 还没初始化，调用会撞上「暂时性死区」报错。
+ */
+function presetFxLayout(extras, prefix) {
+  // 每个特效的固定位置。
+  //
+  // 【第 69 轮 · 按「身体可达区域」重排】
+  //   用 __diag_reach.html 把 resampleDecalToWrap 的映射反过来跑，得到果冻表面
+  //   在表情画布上真正占据的范围：y∈[15,79]，且顶部收窄
+  //   （y=16 只剩 x 33..66；y=24 → 17..82；y=32 → 8..91；y≥44 才铺满全宽）。
+  //   y<15、y>79 没有任何面片，画在那里 3D 里直接消失。
+  //   旧表把 steam / hearts / notes / dots3 放在 y≈68~71，落进下巴以下的白色下腹，
+  //   看着像贴在下半身 —— 这就是用户说的「摆放位置不妥当」。
+  //   新表：头顶一行 / 太阳穴一行 / 眼侧一行 / 颧骨上方一行 / 下颚两角 / 正中下方，
+  //   逐行错开、横向间距 ≥14，并整体避开眼睛框与腮红带。
+  //   ★ 这份表与 emotion.js 的 presetFxLayoutLocal 里的 FX_POS 必须逐项一致，
+  //     改一处必须同时改另一处，否则「画脸」和「摆位置」会各说各话。
+  const FX_POS = {
+    // ---- 右上偏内（另带缩放 / 旋转，见 FX_EXTRA）----
+    exclaim:  [21, -21],
+    zzz:      [12, -13],
+    // ---- 左上 ----
+    dizzy:    [-26, -18],
+    // ---- 右太阳穴 / 左太阳穴 ----
+    question: [33, -11],     // 右
+    anger:    [-33, -11],    // 左
+    // ---- 右脸外侧 / 左脸外侧 ----
+    sweat:    [38, -1],      // 右
+    tears:    [-38, -1],     // 左
+    // ---- 右脸偏上 ----
+    shine:    [28, -19],
+    // ---- 左脸偏下 ----
+    sparkles: [-34, 7],      // 左
+    // ---- 右 / 左 ----
+    steam:    [26, -16],     // 右
+    dots3:    [-26, -13],    // 左
+    // ---- 左 / 右 ----
+    hearts:   [-24, -15],    // 左
+    notes:    [24, -15],     // 右
+  };
+  // Zzz 缩小到 0.72 并逆时针转 0.28 弧度后整串落在右太阳穴内侧，耳朵盖不住。
+  const FX_EXTRA = {
+    zzz: { scale: 0.72, rot: -16 },
+  };
+  const placed = [];
+  return extras.map((sid, k) => {
+    // 红晕条横贯整张脸，固定在中心；其余绕脸外圈摊开
+    const band = sid === 'flush' || sid === 'blushy';
+    const ex = FX_EXTRA[sid];
+    let x = 0, y = 0;
+    if (!band) {
+      const spot = FX_POS[sid] || [0, 22];
+      x = spot[0]; y = spot[1];
+      // 【第 70 轮 · 自动避让】同一侧的两个图标（如「闪亮 + 爱心」、「汗滴 + 晕圈」）
+      //   挤在一起会糊成一团。这里量一下与已摆好的图标的间距，小于 13 就水平翻到
+      //   另一侧；翻过去仍然太近就往上挪一格。
+      let guard = 0;
+      while (guard++ < 8) {
+        const near = placed.find(p2 => Math.hypot(p2.x - x, p2.y - y) < 13);
+        if (!near) break;
+        const flipped = -x;
+        if (flipped !== x && Math.abs(flipped) <= 34
+            && !placed.some(p2 => Math.hypot(p2.x - flipped, p2.y - y) < 13)) {
+          x = flipped;
+        } else {
+          y -= 8;
+        }
+      }
+      placed.push({ x, y });
+    }
+    return {
+      uid: prefix + (k + 1), sid, on: true,
+      x, y,
+      scale: ex ? ex.scale : 1,
+      rot: ex ? ex.rot : 0,
+      color: null, centered: true,
+    };
+  });
+}
+
+/** 把当前预设特效「接管」成可编辑实例 */
+function ownEffects() {
+  if (!FaceState.fxFollow) return;
+  FaceState.fxFollow = false;
+  const keep = new Map(FaceState.fxInstances.map(it => [it.sid, it]));
+  // 接管时沿用预设的分散布局，否则所有特效会一起塌到中心重叠成一坨
+  const layout = presetFxLayout(getFacePreset().extras || [], 'F');
+  FaceState.fxInstances = layout.map(it => {
+    const old = keep.get(it.sid);
+    if (old) { old.on = true; return old; }
+    // uid 交给 createInstance 生成，只借用预设的位置 / 缩放
+    return createInstance('fx', it.sid, { x: it.x, y: it.y, scale: it.scale, centered: true });
+  });
+  const maxSeq = FaceState.fxInstances.reduce((m, it) => {
+    const num = parseInt(String(it.uid).replace(/\D/g, ''), 10);
+    return Number.isFinite(num) ? Math.max(m, num) : m;
+  }, 0);
+  FaceState.fxSeq = Math.max(FaceState.fxSeq || 0, maxSeq);
+}
+
+/** 加一个同类实例；返回新实例 */
+function addInstance(kind, sid) {
+  if (kind === 'fx') ownEffects();
+  const it = createInstance(kind, sid);
+  instanceStore(kind).push(it);
+  selectedUid[kind] = it.uid;
+  return it;
+}
+
+function findInstance(kind, uid) {
+  return instanceStore(kind).find(it => it.uid === uid) || null;
+}
+
+function removeInstance(kind, uid) {
+  const store = instanceStore(kind);
+  const k = store.findIndex(it => it.uid === uid);
+  if (k >= 0) store.splice(k, 1);
+  if (selectedUid[kind] === uid) selectedUid[kind] = store.length ? store[0].uid : null;
+}
+
+function clearInstances(kind) {
+  if (kind === 'fx') {
+    FaceState.fxInstances = [];
+    FaceState.fxFollow = false;
+  } else {
+    FaceState.accInstances = [];
+  }
+  selectedUid[kind] = null;
+}
+
+function countByStyle(kind, sid) {
+  if (kind === 'fx' && FaceState.fxFollow) {
+    return (getFacePreset().extras || []).filter(x => x === sid).length;
+  }
+  return instanceStore(kind).filter(it => it.on && it.sid === sid).length;
+}
+
+/** 缩略图缓存用的签名 */
+function instSignature(kind) {
+  const list = kind === 'acc' ? visibleAccInstances() : visibleFxInstances();
+  return list.map(it => [it.sid, it.x, it.y, it.scale, it.rot || 0, it.color || ''].join(':')).join('+') || '-';
+}
+
+const ACC_TINT_COLORS = ['#F7A8C0', '#F6C9A8', '#F7E7A0', '#A8DCC0', '#A8C6F7', '#C9A8F7', '#FFFFFF'];
+
+let accDrawerTab = 'acc';
+const selectedUid = { acc: null, fx: null };
+
+function refreshFaceAfterItemChange() {
+  ensureGeneratedFace();
+  redrawFace({ blink: FaceState.blinkValue });
+  refreshExpressionThumbs();
+}
+
+/** 音符特效出现时哼一段随机曲调（只在用户手动添加音符时触发一次） */
+let lastHumAt = 0;
+function maybeHumWithNotes() {
+  const visible = visibleFxInstances().filter(it => it.on && it.sid === 'notes');
+  if (!visible.length) return;
+  const now = performance.now();
+  if (now - lastHumAt < 2600) return;
+  lastHumAt = now;
+  puddingAudio.ensure();
+  if (!puddingAudio.enabled.voice) return;
+  puddingAudio.setProfile(voiceProfileNow());
+  puddingAudio.playHumm(voiceProfileNow());
+}
+
+/** 抽屉：上半是「已创建实例的 ID 列表」，下半是选中 ID 的编辑卡 */
+function renderAccDrawer() {
+  const body = document.getElementById('accDrawerBody');
+  if (!body) return;
+  body.innerHTML = '';
+  const kind = accDrawerTab;
+  const isAcc = kind === 'acc';
+
+  // 跟随预设时的说明条
+  if (!isAcc && FaceState.fxFollow) {
+    const note = document.createElement('div');
+    note.className = 'drawer-note';
+    const txt = document.createElement('span');
+    txt.textContent = t('expr_fx_follow');
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'drawer-mini-btn';
+    btn.textContent = t('expr_fx_takeover');
+    btn.addEventListener('click', () => {
+      ownEffects();
+      redrawFace({ blink: FaceState.blinkValue });
+      renderAccDrawer();
+      syncEffectGrid();
+    });
+    note.append(txt, btn);
+    body.appendChild(note);
+  }
+
+  const store = instanceStore(kind);
+  const list = isAcc ? visibleAccInstances() : (FaceState.fxFollow ? visibleFxInstances() : store.filter(it => it.on));
+
+  if (!list.length) {
+    selectedUid[kind] = null;
+  } else if (!list.some(it => it.uid === selectedUid[kind])) {
+    selectedUid[kind] = list[0].uid;
+  }
+
+  // ---- ID 列表 ----
+  const idRow = document.createElement('div');
+  idRow.className = 'drawer-ids';
+  if (!list.length && !(kind === 'fx' && FaceState.fxFollow)) {
+    const empty = document.createElement('span');
+    empty.className = 'drawer-empty';
+    empty.textContent = t('expr_no_item');
+    idRow.appendChild(empty);
+  }
+  list.forEach(it => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'drawer-id' + (selectedUid[kind] === it.uid ? ' active' : '');
+    chip.textContent = '#' + it.uid;
+    chip.title = styleName(kind, it.sid);
+    chip.addEventListener('click', () => {
+      selectedUid[kind] = it.uid;
+      renderAccDrawer();
+    });
+    idRow.appendChild(chip);
+  });
+  body.appendChild(idRow);
+
+  // ---- 跟随预设时只展示 ID，不提供编辑（点上面按钮可接管） ----
+  if (!isAcc && FaceState.fxFollow) {
+    if (!list.length) {
+      const hint = document.createElement('div');
+      hint.className = 'drawer-empty';
+      hint.textContent = t('expr_fx_follow_empty');
+      body.appendChild(hint);
+    }
+    renderClearRow(body, kind);
+    return;
+  }
+
+  // ---- 选中实例的编辑卡 ----
+  const sel = findInstance(kind, selectedUid[kind]);
+  if (!sel) { renderClearRow(body, kind); return; }
+
+  const card = document.createElement('div');
+  card.className = 'drawer-card';
+
+  const head = document.createElement('div');
+  head.className = 'drawer-card-head';
+  const dotEl = document.createElement('i');
+  dotEl.className = 'fa-solid fa-wand-magic-sparkles';
+  const title = document.createElement('span');
+  title.textContent = `${t('expr_editing')} #${sel.uid} · ${styleName(kind, sel.sid)}`;
+  head.append(dotEl, title);
+  card.appendChild(head);
+
+  // 类型
+  card.appendChild(makeSelectRow(t('expr_type'), isAcc ? ACCESSORY_STYLES : EXTRA_STYLES, sel.sid, (v) => {
+    sel.sid = v;
+    sel.color = null;
+    refreshFaceAfterItemChange();
+    renderAccDrawer();
+    if (isAcc) buildAccessoryGrid(); else syncEffectGrid();
+  }));
+
+  // 一组滑块：大小 / 左右 / 上下
+  const sliders = document.createElement('div');
+  sliders.className = 'drawer-sliders';
+  sliders.appendChild(makeSliderRow(t('expr_slot_size'), sel.scale * 100, 20, 300, 5,
+    (v) => { sel.scale = v / 100; refreshFaceAfterItemChange(); }, (v) => v));
+  // 上下左右可调范围放大 150%：±1500 → ±3750（±15 → ±37.5 单位）
+  sliders.appendChild(makeSliderRow(t('expr_slot_x'), Math.round(sel.x * 100), -3750, 3750, 25,
+    (v) => { sel.x = v / 100; refreshFaceAfterItemChange(); }, (v) => v));
+  sliders.appendChild(makeSliderRow(t('expr_slot_y'), Math.round(sel.y * 100), -3750, 3750, 25,
+    (v) => { sel.y = v / 100; refreshFaceAfterItemChange(); }, (v) => v));
+  // 以图案中心为轴心的旋转角度（-180 ~ 180 度）
+  sliders.appendChild(makeSliderRow(t('expr_slot_rot'), Math.round(sel.rot || 0), -180, 180, 1,
+    (v) => { sel.rot = v; refreshFaceAfterItemChange(); }, (v) => v + '°'));
+  card.appendChild(sliders);
+
+  // 颜色
+  if (ITEM_TINT_KEYS[sel.sid]) {
+    const row = document.createElement('div');
+    row.className = 'drawer-row';
+    const lb = document.createElement('label');
+    lb.textContent = t('expr_slot_color');
+    const wrap = document.createElement('div');
+    wrap.className = 'drawer-swatches';
+    const mkSw = (col, isAuto) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'drawer-sw' + ((isAuto ? !sel.color : sel.color === col) ? ' active' : '');
+      if (isAuto) {
+        b.classList.add('auto');
+        b.textContent = 'A';
+        b.title = t('expr_color_auto');
+      } else {
+        b.style.background = col;
+      }
+      b.addEventListener('click', () => {
+        sel.color = isAuto ? null : col;
+        refreshFaceAfterItemChange();
+        renderAccDrawer();
+      });
+      return b;
+    };
+    wrap.appendChild(mkSw(null, true));
+    ACC_TINT_COLORS.forEach(col => wrap.appendChild(mkSw(col, false)));
+    row.append(lb, wrap);
+    card.appendChild(row);
+  }
+
+  // 删除该装饰
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'drawer-del';
+  del.innerHTML = `<i class="fa-solid fa-trash-can"></i> ${t('expr_del_item')}`;
+  del.addEventListener('click', () => {
+    if (FaceState.fxFollow && !isAcc) ownEffects();
+    removeInstance(kind, sel.uid);
+    refreshFaceAfterItemChange();
+    renderAccDrawer();
+    if (isAcc) buildAccessoryGrid(); else syncEffectGrid();
+  });
+  card.appendChild(del);
+  body.appendChild(card);
+  renderClearRow(body, kind);
+}
+
+function renderClearRow(body, kind) {
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.className = 'drawer-clear';
+  clear.textContent = t('expr_clear_all');
+  clear.addEventListener('click', () => {
+    clearInstances(kind);
+    refreshFaceAfterItemChange();
+    renderAccDrawer();
+    if (kind === 'acc') buildAccessoryGrid(); else syncEffectGrid();
+  });
+  body.appendChild(clear);
+}
+
+function makeSelectRow(labelText, catalog, value, onChange) {
+  const row = document.createElement('div');
+  row.className = 'drawer-row';
+  const lb = document.createElement('label');
+  lb.textContent = labelText;
+  const se = document.createElement('select');
+  catalog.forEach(c => {
+    const opt = document.createElement('option');
+    opt.value = c.id;
+    opt.textContent = localized(c.names, currentLang);
+    se.appendChild(opt);
+  });
+  se.value = value;
+  se.addEventListener('change', () => onChange(se.value));
+  row.append(lb, se);
+  return row;
+}
+
+function makeSliderRow(labelText, value, min, max, step, onInput, fmt) {
+  const row = document.createElement('div');
+  row.className = 'drawer-row';
+  const lb = document.createElement('label');
+  lb.textContent = labelText;
+  const rg = document.createElement('input');
+  rg.type = 'range';
+  rg.min = min; rg.max = max; rg.step = step; rg.value = value;
+  const vv = document.createElement('span');
+  vv.className = 'drawer-val';
+  const show = (v) => { vv.textContent = fmt ? fmt(v) : String(v); };
+  show(parseFloat(rg.value));
+  rg.addEventListener('input', () => {
+    const v = parseFloat(rg.value);
+    show(v);
+    onInput(v);
+  });
+  row.append(lb, rg, vv);
+  return row;
+}
+
+function initAccDrawer() {
+  const btn = document.getElementById('accDrawerBtn');
+  const drawer = document.getElementById('accDrawer');
+  const close = document.getElementById('accDrawerClose');
+  if (!btn || !drawer) return;
+
+  // 【第 65 轮】抽屉改成「左侧停靠」：原来它浮在视口正中，
+  // 一打开就正对果冻，边调参数边看效果等于看不见。
+  // 现在靠左停靠，右侧的预览区同步向右让位（见 style.css 的 .wrap.drawer-open）。
+  const layoutEl = document.querySelector('.wrap');
+  const open = () => {
+    renderAccDrawer();
+    drawer.classList.add('docked', 'open');
+    if (layoutEl) layoutEl.classList.add('drawer-open');
+    resizeToContainer();
+  };
+  const shut = () => {
+    drawer.classList.remove('open');
+    if (layoutEl) layoutEl.classList.remove('drawer-open');
+    // 等 CSS 过渡（0.22s）跑完再量一次尺寸，否则量到的是「还没让位」的旧宽度
+    window.setTimeout(resizeToContainer, 260);
+  };
+
+  // 抽屉是 position:fixed，但面板里有 transform 祖先会把它变成「相对面板」，
+  // 直接挂到 body 上才能真正居中在视口里
+  if (drawer.parentElement !== document.body) document.body.appendChild(drawer);
+
+  btn.addEventListener('click', open);
+  if (close) close.addEventListener('click', shut);
+  drawer.addEventListener('click', (e) => { if (e.target === drawer) shut(); });
+
+  drawer.querySelectorAll('.drawer-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      accDrawerTab = tab.dataset.tab;
+      drawer.querySelectorAll('.drawer-tab').forEach(x => x.classList.toggle('active', x === tab));
+      renderAccDrawer();
+    });
+  });
+}
+
+/** 配饰面板：点一下 = 新建一个带 ID 的实例 */
+function buildAccessoryGrid() {
+  const host = document.getElementById('accessoryGrid');
+  if (!host) return;
+  host.innerHTML = '';
+  ACCESSORY_STYLES.forEach(ac => {
+    const n = countByStyle('acc', ac.id);
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'expr-chip expr-chip-mini' + (n > 0 ? ' active' : '');
+    chip.title = localized(ac.names, currentLang);
+    chip.dataset.accessory = ac.id;
+    const label = document.createElement('span');
+    label.textContent = localized(ac.names, currentLang) + (n > 0 ? ` ×${n}` : '');
+    chip.append(label);
+    chip.addEventListener('click', () => {
+      ensureGeneratedFace();
+      addInstance('acc', ac.id);
+      buildAccessoryGrid();
+      redrawFace({ blink: FaceState.blinkValue });
+      refreshExpressionThumbs();
+      if (document.getElementById('accDrawer')?.classList.contains('open')) renderAccDrawer();
+    });
+    host.appendChild(chip);
+  });
+}
+
+function buildEffectGrid() {
+  const host = document.getElementById('effectGrid');
+  if (!host) return;
+  host.innerHTML = '';
+  EXTRA_STYLES.forEach(ex => {
+    const n = countByStyle('fx', ex.id);
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'expr-chip expr-chip-mini' + (n > 0 ? ' active' : '');
+    chip.title = localized(ex.names, currentLang);
+    chip.dataset.effect = ex.id;
+    const label = document.createElement('span');
+    label.textContent = localized(ex.names, currentLang) + (n > 0 ? ` ×${n}` : '');
+    chip.append(label);
+    chip.addEventListener('click', () => {
+      ensureGeneratedFace();
+      addInstance('fx', ex.id);
+      buildEffectGrid();
+      if (ex.id === 'notes') maybeHumWithNotes();
+      redrawFace({ blink: FaceState.blinkValue });
+      refreshExpressionThumbs();
+      if (document.getElementById('accDrawer')?.classList.contains('open')) renderAccDrawer();
+    });
+    host.appendChild(chip);
+  });
+}
+
+/** 切换预设后，特效恢复「跟随预设」并刷新高亮 */
+function syncEffectGrid() {
+  const host = document.getElementById('effectGrid');
+  if (!host) return;
+  host.querySelectorAll('.expr-chip-mini').forEach(chip => {
+    const n = countByStyle('fx', chip.dataset.effect);
+    const label = chip.querySelector('span');
+    const ex = EXTRA_STYLES.find(x => x.id === chip.dataset.effect);
+    if (label && ex) label.textContent = localized(ex.names, currentLang) + (n > 0 ? ` ×${n}` : '');
+    chip.classList.toggle('active', n > 0);
+  });
+}
+
+function initExpressionUI() {
+  expressionGridEl = document.getElementById('expressionGrid');
+  eyeStyleSelect = document.getElementById('eyeStyleSelect');
+  mouthStyleSelect = document.getElementById('mouthStyleSelect');
+  browStyleSelect = document.getElementById('browStyleSelect');
+  faceStatusEl = document.getElementById('faceUploadStatus');
+
+  fillStyleSelect(eyeStyleSelect, EYE_STYLES, 'expr_auto_eye');
+  fillStyleSelect(mouthStyleSelect, MOUTH_STYLES, 'expr_auto_mouth');
+  fillStyleSelect(browStyleSelect, BROW_STYLES, 'expr_auto_brow');
+  initGlassesAndEffectUI();
+  initAccDrawer();
+  faceStyleSelectsSync();
+  buildExpressionGrid();
+  faceUIReady = true;
+
+  if (eyeStyleSelect) eyeStyleSelect.addEventListener('change', (e) => {
+    ensureGeneratedFace();
+    FaceState.eyeStyle = e.target.value || null;
+    applyFaceChange({ blink: 0 });
+  });
+  if (mouthStyleSelect) mouthStyleSelect.addEventListener('change', (e) => {
+    ensureGeneratedFace();
+    FaceState.mouthStyle = e.target.value || null;
+    applyFaceChange({ blink: 0 });
+  });
+  if (browStyleSelect) browStyleSelect.addEventListener('change', (e) => {
+    ensureGeneratedFace();
+    FaceState.browStyle = e.target.value || null;
+    applyFaceChange({ blink: 0 });
+  });
+
+  const randomBtn = document.getElementById('randomExpressionBtn');
+  if (randomBtn) randomBtn.addEventListener('click', () => {
+    ensureGeneratedFace();
+    const p = EXPRESSION_PRESETS[Math.floor(Math.random() * EXPRESSION_PRESETS.length)];
+    FaceState.presetId = p.id;
+    FaceState.eyeStyle = null;
+    FaceState.mouthStyle = null;
+    FaceState.browStyle = null;
+    FaceState.fxFollow = true;
+    faceStyleSelectsSync();
+    markActivePreset();
+    syncEffectGrid();
+    applyFaceChange({ blink: 0 });
+  });
+
+  const bindFaceColor = (id, key) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('input', (e) => {
+      ensureGeneratedFace();
+      FaceState[key] = e.target.value;
+      redrawFace({ blink: FaceState.blinkValue });
+      refreshExpressionThumbs();
+      refreshFaceUI();
+    });
+  };
+  bindFaceColor('colorFaceLine', 'lineColor');
+  bindFaceColor('colorFaceEye', 'eyeColor');
+  bindFaceColor('colorFaceHighlight', 'highlightColor');
+  bindFaceColor('colorFaceTongue', 'tongueColor');
+  bindFaceColor('colorFaceHeteroR', 'heteroRight');
+
+  const heteroToggle = document.getElementById('toggleHetero');
+  if (heteroToggle) heteroToggle.addEventListener('change', (e) => {
+    ensureGeneratedFace();
+    FaceState.heteroOn = e.target.checked;
+    redrawFace({ blink: FaceState.blinkValue });
+    refreshExpressionThumbs();
+  });
+  bindFaceColor('colorFaceMouth', 'mouthColor');
+  bindFaceColor('colorFaceBlush', 'blushColor');
+  bindFaceColor('colorFaceGlasses', 'glassesColor');
+  bindFaceColor('colorFaceTear', 'tearColor');
+  bindFaceColor('colorFaceAnger', 'angerColor');
+
+  const hlToggle = document.getElementById('toggleHighlight');
+  if (hlToggle) hlToggle.addEventListener('change', (e) => {
+    ensureGeneratedFace();
+    FaceState.highlightOn = e.target.checked;
+    redrawFace({ blink: FaceState.blinkValue });
+    refreshExpressionThumbs();
+    refreshFaceUI();
+  });
+
+  const hlSlider = document.getElementById('sliderHighlightScale');
+  if (hlSlider) hlSlider.addEventListener('input', (e) => {
+    const val = parseInt(e.target.value);
+    const label = document.getElementById('valHighlightScale');
+    if (label) label.innerText = val;
+    ensureGeneratedFace();
+    FaceState.highlightScale = val / 100;
+    redrawFace({ blink: FaceState.blinkValue });
+    refreshExpressionThumbs();
+  });
+
+  const glassesStyleSelect = document.getElementById('glassesStyleSelect');
+  if (glassesStyleSelect) glassesStyleSelect.addEventListener('change', (e) => {
+    ensureGeneratedFace();
+    FaceState.glassesStyle = e.target.value || null;
+    FaceState.glasses = Boolean(FaceState.glassesStyle);
+    redrawFace({ blink: FaceState.blinkValue });
+    refreshExpressionThumbs();
+    refreshFaceUI();
+  });
+
+  const blushStyleSelect = document.getElementById('blushStyleSelect');
+  if (blushStyleSelect) {
+    blushStyleSelect.innerHTML = '';
+    BLUSH_STYLES.forEach(b => {
+      const opt = document.createElement('option');
+      opt.value = b.id;
+      opt.textContent = localized(b.names, currentLang);
+      blushStyleSelect.appendChild(opt);
+    });
+    blushStyleSelect.value = FaceState.blushStyle || 'soft';
+  }
+
+  const hlStyleEl = document.getElementById('highlightStyleSelect');
+  if (hlStyleEl) hlStyleEl.addEventListener('change', (e) => {
+    ensureGeneratedFace();
+    FaceState.highlightStyle = e.target.value || 'eight';
+    redrawFace({ blink: FaceState.blinkValue });
+    refreshExpressionThumbs();
+  });
+
+  const pokePresetSelect = document.getElementById('pokePresetSelect');
+  if (pokePresetSelect) pokePresetSelect.addEventListener('change', (e) => {
+    FaceState.pokePresetId = e.target.value || 'surprised';
+  });
+
+  const fallPresetSelect = document.getElementById('fallPresetSelect');
+  if (fallPresetSelect) fallPresetSelect.addEventListener('change', (e) => {
+    FaceState.fallPresetId = e.target.value || 'dumbfounded';
+  });
+
+  const fallReactToggle = document.getElementById('toggleFallReact');
+  if (fallReactToggle) fallReactToggle.addEventListener('change', (e) => {
+    FaceState.fallReact = e.target.checked;
+    // 关掉时如果正好在一次坠落反应里，立刻恢复本来的脸
+    if (!e.target.checked && FaceState.reactKind === 'fall') {
+      FaceState.reactTimer = 0;
+      redrawFace({ blink: 0 });
+    }
+  });
+
+  const blushStyleSelectEl = document.getElementById('blushStyleSelect');
+  if (blushStyleSelectEl) blushStyleSelectEl.addEventListener('change', (e) => {
+    ensureGeneratedFace();
+    FaceState.blushStyle = e.target.value || 'soft';
+    redrawFace({ blink: FaceState.blinkValue });
+    refreshExpressionThumbs();
+  });
+
+  const blushSlider = document.getElementById('sliderBlushScale');
+  if (blushSlider) {
+    blushSlider.addEventListener('input', (e) => {
+      const val = parseInt(e.target.value);
+      document.getElementById('valBlushScale').innerText = val;
+      ensureGeneratedFace();
+      FaceState.blushScale = val / 100;
+      applyFaceChange({ blink: FaceState.blinkValue });
+    });
+  }
+
+  const autoBlinkToggle = document.getElementById('toggleAutoBlink');
+  if (autoBlinkToggle) autoBlinkToggle.addEventListener('change', (e) => {
+    FaceState.autoBlink = e.target.checked;
+    if (!e.target.checked) {
+      FaceState.blinkTimer = -1;
+      FaceState.blinkValue = 0;
+      redrawFace({ blink: 0 });
+    }
+  });
+
+  const pokeReactToggle = document.getElementById('togglePokeReact');
+  if (pokeReactToggle) pokeReactToggle.addEventListener('change', (e) => {
+    FaceState.pokeReact = e.target.checked;
+    if (!e.target.checked) {
+      FaceState.reactTimer = 0;
+      redrawFace({ blink: 0 });
+    }
+  });
+
+  const pokeHoldSlider = document.getElementById('sliderPokeHold');
+  if (pokeHoldSlider) {
+    pokeHoldSlider.addEventListener('input', (e) => {
+      // 滑块 10..300 → 0.1..3.0 秒
+      FaceState.pokeHold = Math.max(0.1, Math.min(3.0, parseInt(e.target.value, 10) / 100));
+      const lb = document.getElementById('valPokeHold');
+      if (lb) lb.innerText = FaceState.pokeHold.toFixed(2);
+    });
+  }
+
+  const resetBtn = document.getElementById('faceResetBtn');
+  if (resetBtn) resetBtn.addEventListener('click', () => {
+    restoreGeneratedFace();
+    refreshFaceUI();
+  });
+
+  const faceUpload = document.getElementById('faceUpload');
+  if (faceUpload) faceUpload.addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      applyUploadedImage(img);
+      refreshFaceUI();
+      faceUpload.value = '';
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      alert(t('face_status_none'));
+      faceUpload.value = '';
+    };
+    img.src = url;
+  });
+}
+
+document.getElementById('langSelect').addEventListener('change', (e) => {
+  updateLanguage(e.target.value);
+});
+
+// ==========================================
+// 场景道具面板：左侧点一下加入 / 列表中删除 / 选中缩放 / 参与软体碰撞
+// ==========================================
+let selectedPropId = null;
+
+// 道具管理器：自己受重力，会滚，会和盘子 / 彼此 / 果冻软体碰撞
+const sceneProps = new PropsScene({
+  scene,
+  getBody: () => currentBody,
+  Config,
+  // 果冻表面高度（世界坐标）：道具的「不许掉穿」底线用它兜住。
+  // 按当前果冻真实轮廓（physProfile，与渲染出来的是同一条车削曲线）算，
+  // 任何物理拓扑、任何下落速度都不会从圆顶上穿过去。
+  getBodySurfaceY: (wx, wz) => {
+    const body = currentBody;
+    if (!body || !body.physProfile) return -Infinity;
+    const prof = body.physProfile;
+    const samples = prof.samples;
+    if (!samples || !samples.length) return -Infinity;
+    const g = body.group;
+    const sx = Math.abs(g.scale.x) || 1;
+    const sy = Math.abs(g.scale.y) || 1;
+    const lx = (wx - g.position.x) / sx;
+    const lz = (wz - g.position.z) / sx;
+    const r = Math.hypot(lx, lz);
+    // 轮廓表是「按半径的竖直剖面」：取半径 ≥ r 的最高点，就是该处表面的高度
+    let bestY = -Infinity;
+    for (let k = 0; k < samples.length; k++) {
+      const smp = samples[k];
+      if (smp.r >= r && smp.y > bestY) bestY = smp.y;
+    }
+    if (!(bestY > -Infinity)) return -Infinity;
+    const y = g.position.y + bestY * sy;
+    // 果冻整体被压扁/拉长时，底面以下不算表面
+    return y;
+  },
+  getPlate: () => ({
+    y: plate ? plate.position.y + (plate.geometry.parameters.height * plate.scale.y) / 2 : 0,
+    radius: plate ? PLATE_RADIUS * plate.scale.x : PLATE_RADIUS,
+  }),
+  // 道具站在真正的地板上（不是盘子顶面）
+  getFloorY: () => ROOM.floorY,
+  getBounds: () => ROOM_BOUNDS,
+  // 道具落地音：**不再借用果冻的拍打声**。
+  // 果冻拍打声是软体被拍出来的（带体腔共鸣），道具掉在地上是硬物轻碰，
+  // 两者混用听起来就是「道具在地上啪一下，像果冻被拍」。
+  // 另外加节流：同一个道具短时间内只响一次，避免滚动时每帧触发、无限刷。
+  onImpact: (prop, impact) => {
+    if (impact < 1.2) return;                       // 阈值抬高，轻碰不响
+    const now = performance.now();
+    const last = prop.__lastSfxAt || 0;
+    if (now - last < 260) return;                   // 同一道具 260ms 内只响一次
+    prop.__lastSfxAt = now;
+    puddingAudio.ensure();
+    const v = Math.min(0.55, 0.12 + impact * 0.12);
+    // 只播「道具落地」这一种音（硬物轻碰），绝不借用果冻的拍打声
+    if (typeof puddingAudio.playPropLand === 'function') puddingAudio.playPropLand(v);
+  },
+});
+
+/** 道具列表（左侧「场景中的道具」，点 × 删除） */
+function refreshPropList() {
+  const host = document.getElementById('propList');
+  if (!host) return;
+  host.innerHTML = '';
+  if (!sceneProps.list.length) {
+    const empty = document.createElement('span');
+    empty.className = 'drawer-empty';
+    empty.textContent = t('props_empty');
+    host.appendChild(empty);
+    return;
+  }
+  sceneProps.list.forEach(inst => {
+    const st = propStyle(inst.kind);
+    const chip = document.createElement('span');
+    chip.className = 'prop-item' + (selectedPropId === inst.id ? ' active' : '');
+    chip.title = localized(st.names, currentLang) + ' · ' + inst.id;
+    const dot = document.createElement('i');
+    dot.className = 'prop-dot';
+    dot.style.background = st.color;
+    const label = document.createElement('span');
+    label.textContent = inst.id + ' ' + localized(st.names, currentLang);
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'prop-del';
+    del.innerHTML = '×';
+    del.title = t('props_delete');
+    del.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      sceneProps.remove(inst.id);
+      if (selectedPropId === inst.id) selectedPropId = null;
+      refreshPropList();
+      refreshPropGrid();
+    });
+    chip.addEventListener('click', () => {
+      selectedPropId = inst.id;
+      refreshPropList();
+    });
+    chip.append(dot, label, del);
+    host.appendChild(chip);
+  });
+}
+
+/** 道具目录（左侧「点一下加入场景」，已有数量标在名字后面） */
+function refreshPropGrid() {
+  const host = document.getElementById('propGrid');
+  if (!host) return;
+  host.innerHTML = '';
+  PROP_STYLES.forEach(st => {
+    const n = sceneProps.list.filter(p => p.kind === st.id).length;
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'expr-chip expr-chip-mini' + (n > 0 ? ' active' : '');
+    chip.title = localized(st.names, currentLang);
+    chip.dataset.prop = st.id;
+    const label = document.createElement('span');
+    label.textContent = localized(st.names, currentLang) + (n > 0 ? ` ×${n}` : '');
+    chip.append(label);
+    chip.addEventListener('click', () => {
+      const inst = sceneProps.add(st.id, { scale: Config.propScale });
+      selectedPropId = inst.id;
+      refreshPropGrid();
+      refreshPropList();
+      puddingAudio.ensure();
+      puddingAudio.playGrab(0.35);
+    });
+    host.appendChild(chip);
+  });
+}
+
+function initPropsUI() {
+  refreshPropGrid();
+  refreshPropList();
+
+  const clearBtn = document.getElementById('propClearBtn');
+  if (clearBtn) clearBtn.addEventListener('click', () => {
+    sceneProps.clear();
+    selectedPropId = null;
+    refreshPropGrid();
+    refreshPropList();
+  });
+
+  const scaleEl = document.getElementById('sliderPropScale');
+  if (scaleEl) {
+    const valEl = document.getElementById('valPropScale');
+    if (valEl) valEl.innerText = Math.round((Config.propScale || 1) * 100);
+    scaleEl.value = Math.round((Config.propScale || 1) * 100);
+    scaleEl.addEventListener('input', () => {
+      const v = parseInt(scaleEl.value, 10);
+      if (valEl) valEl.innerText = v;
+      Config.propScale = v / 100;
+      // 已经加进去的道具一起缩放（选中那个优先，否则全部）
+      const targets = selectedPropId
+        ? sceneProps.list.filter(p => p.id === selectedPropId)
+        : sceneProps.list;
+      targets.forEach(p => sceneProps.setScale(p.id, Config.propScale));
+    });
+  }
+
+  const collideEl = document.getElementById('togglePropCollide');
+  if (collideEl) {
+    collideEl.checked = Config.propCollide !== false;
+    collideEl.addEventListener('change', (e) => {
+      Config.propCollide = e.target.checked;
+    });
+  }
+}
+
+// ==========================================
+// 房间灯光面板：开关 / 亮度 / X Y Z（三轴双向，负坐标也允许）
+// ==========================================
+function initLightUI() {
+  const toggle = document.getElementById('toggleRoomLight');
+  if (toggle) {
+    toggle.checked = LIGHT_STATE.on !== false;
+    toggle.addEventListener('change', (e) => {
+      LIGHT_STATE.on = e.target.checked;
+      applyRoomLight();
+    });
+  }
+
+  const bindAxis = (id, valId, key, decimals = 1) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const lab = document.getElementById(valId);
+    const sync = () => {
+      const v = Number(el.value) / 10;
+      LIGHT_STATE[key] = v;
+      if (lab) lab.innerText = v.toFixed(decimals);
+      applyRoomLight();
+    };
+    el.value = Math.round((LIGHT_STATE[key] || 0) * 10);
+    if (lab) lab.innerText = (LIGHT_STATE[key] || 0).toFixed(decimals);
+    el.addEventListener('input', sync);
+  };
+  // X / Z 允许 ±12；Y 允许 -2 ~ +12（灯可以吊到地板以下，也允许提得很高）
+  bindAxis('sliderLightX', 'valLightX', 'x');
+  bindAxis('sliderLightY', 'valLightY', 'y');
+  bindAxis('sliderLightZ', 'valLightZ', 'z');
+
+  const inten = document.getElementById('sliderLightIntensity');
+  if (inten) {
+    const lab = document.getElementById('valLightIntensity');
+    inten.value = Math.round(LIGHT_STATE.intensity);
+    if (lab) lab.innerText = String(Math.round(LIGHT_STATE.intensity));
+    inten.addEventListener('input', () => {
+      LIGHT_STATE.intensity = Number(inten.value);
+      if (lab) lab.innerText = String(Math.round(LIGHT_STATE.intensity));
+      applyRoomLight();
+    });
+  }
+
+  applyRoomLight();
+}
+
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+const dragPlane = new THREE.Plane();
+const dragOffset = new THREE.Vector3();
+let isDragging = false;
+
+function updateRangeIndicator() {
+  // 指示环默认关（Config.showPokeRange）：关了就直接不画，也不做那一次射线检测——
+  // 每帧对着果冻 raycast 一遍是白花的开销。
+  if (!Config.showPokeRange || isDragging || !currentBody) {
+    rangeRingGroup.visible = false;
+    return;
+  }
+  const allMeshes = [];
+  currentBody.physicsData.forEach(d => {
+    if (!d.mesh.material.map) allMeshes.push(d.mesh);
+  });
+  
+  const intersects = raycaster.intersectObjects(allMeshes, false);
+  if (intersects.length === 0) { rangeRingGroup.visible = false; return; }
+
+  const hit = intersects[0];
+  if (hit.face) {
+    _ringNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld).normalize();
+    _ringQuat.setFromUnitVectors(_zAxis, _ringNormal);
+    rangeRingGroup.quaternion.copy(_ringQuat);
+  } else {
+    _ringNormal.set(0, 1, 0);
+  }
+  const localRadius = (Config.effectRadius / 100) * 8.0;
+  const worldRadius = localRadius * currentBody.group.scale.x;
+
+  rangeRingGroup.position.copy(hit.point).addScaledVector(_ringNormal, 0.03 * currentBody.group.scale.x);
+  rangeRingGroup.scale.setScalar(worldRadius);
+  rangeRingGroup.visible = true;
+}
+
+/**
+ * 当前应该用的语音参数：
+ *   · 戳击反应中 → 用「戳击变成」那套预设的参数
+ *   · 否则 → 当前表情预设自己的参数（53 套预设各有各的音调 / 语速 / 颤音 / 气声）
+ *   找不到就用分类默认，再找不到用基础音。
+ */
+function voiceProfileNow() {
+  const preset = FaceState.reactTimer > 0
+    ? getPreset(reactPresetId())
+    : getFacePreset();
+  const id = preset && preset.id;
+  if (id && VOICE_PROFILES[id]) {
+    return Object.assign({ extra: null }, VOICE_PROFILES[id]);
+  }
+  const cat = (preset && preset.cat) || 'basic';
+  return Object.assign({ extra: null }, VOICE_DEFAULTS[cat] || VOICE_DEFAULTS.basic);
+}
+
+/** 把当前表情的语音参数同步给音频引擎（表情一变就调） */
+function syncVoiceProfile() {
+  puddingAudio.setProfile(voiceProfileNow());
+}
+
+// ==========================================
+// 台词气泡
+//   · 默认关闭（Config.speechOn = false）
+// · 开启后：待机自言自语 / 揪起 / 戳一下各会出现一句台词
+// · 台词从当前表情所属情绪（preset.cat）的 40 句库里挑
+// 所以「笑的果子冻说的是开心的话，难过的果子冻说的是丧的话」
+// · 同一句话在很短时间里不会被重复挑
+// ==========================================
+const SPEECH_KIND_COOLDOWN = { idle: 9.0, grab: 2.2, poke: 1.6, slap: 2.0 };
+const SPEECH_RECENT_KEEP = 8;
+
+const speechBubbleEl = document.getElementById('speechBubble');
+const speechTextEl = document.getElementById('speechText');
+const speechState = {
+  recent: [],         // 最近说过的台词，避免马上重复
+  lastAt: { idle: -1e9, grab: -1e9, poke: -1e9, slap: -1e9 },
+  holdUntil: 0,       // 气泡该什么时候消失（performance.now 基准）
+  cooldown: 3.0,      // 待机自动说话的倒计时（开场先歇三秒再说）
+  visible: false,
+  lastKaomoji: '',    // 上一句尾部的颜文字，避免连着两次抽到同一张
+};
+
+/** 当前表情属于哪个情绪大类（preset.cat），没有就按表情 id 兜底判断 */
+function speechCategoryNow() {
+  const preset = (FaceState.reactTimer > 0 ? getPreset(reactPresetId()) : getFacePreset()) || {};
+  const cat = preset.cat;
+  if (cat && SPEECH_CATEGORIES.indexOf(cat) >= 0) return cat;
+  // 兜底：按表情 id 猜一
+  const id = String(preset.id || '');
+  if (/angry|temper|rage|sulk|flustered/.test(id)) return 'angry';
+  if (/love|shy|smitten|gentle|hetero/.test(id)) return 'love';
+  if (/sad|cry|sob|melt|wronged|beg|dejected/.test(id)) return 'sad';
+  if (/shock|gasp|panic|surprised|dumbfounded|oops/.test(id)) return 'shock';
+  if (/happy|beam|grin|laugh|proud|star|bubble|chuckle/.test(id)) return 'happy';
+  if (/fun|tease|smug|wink|blep|tongue|cross|blink|awkward|tehepero/.test(id)) return 'fun';
+  return 'basic';
+}
+
+/** 挑一句台词（同一条在最近 8 句里不会被重复） */
+function pickSpeechLine(cat, kind) {
+  const pool = speechPool(currentLang, cat, kind);
+  if (!pool || !pool.length) return null;
+  const fresh = pool.filter(s => speechState.recent.indexOf(s) < 0);
+  const usable = fresh.length ? fresh : pool;
+  const line = usable[Math.floor(Math.random() * usable.length)];
+  speechState.recent.push(line);
+  if (speechState.recent.length > SPEECH_RECENT_KEEP) speechState.recent.shift();
+  return line;
+}
+
+/** 气泡跟着果冻走：把果冻头顶投到屏幕上 */
+const _speechAnchor = new THREE.Vector3();
+function positionSpeechBubble() {
+  if (!speechBubbleEl || !speechState.visible) return;
+  if (currentBody) {
+    _speechAnchor.copy(currentBody.group.position);
+    _speechAnchor.y += (currentBody.bodyRadius || 3.2) * 0.62;
+  } else {
+    _speechAnchor.set(0, 2.4, 0);
+  }
+  _speechAnchor.project(camera);
+  const rect = renderer.domElement.getBoundingClientRect();
+  const wrapRect = speechBubbleEl.parentElement.getBoundingClientRect();
+  const x = (_speechAnchor.x * 0.5 + 0.5) * rect.width + (rect.left - wrapRect.left);
+  const y = (-_speechAnchor.y * 0.5 + 0.5) * rect.height + (rect.top - wrapRect.top);
+  speechBubbleEl.style.left = `${Math.round(x)}px`;
+  speechBubbleEl.style.top = `${Math.round(y)}px`;
+  // 果冻跑到屏幕外（或摄像机背对它）就先藏起
+  const onScreen = _speechAnchor.z < 1
+    && x > -240 && x < wrapRect.width + 240
+    && y > -240 && y < wrapRect.height + 240;
+  speechBubbleEl.style.opacity = onScreen ? '' : '0';
+}
+
+/**
+ * 把台词气泡画到导出的画布上（JPG / GIF 用，见 exporter.js 的 `overlay`）。
+ *
+ * 为什么必须在这里手画一遍：气泡是网页元素，不在 3D 画布的那张像素里，
+ * 导出时只抓画布就永远抓不到它。但也不能「把 DOM 导成图」——
+ * 那需要额外库，而且每次导出还要等异步上传。这里按气泡自己的
+ * 计算样式（字体、圆角、描边、内边距）在 2D 画布上重画一遍，
+ * 位置直接用 `getBoundingClientRect()`，所以和屏幕上完全对得上，
+ * 哪怕是动画中途、气泡正在弹出来也照样是当时那个大小。
+ *
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} w 目标画布宽（像素）
+ * @param {number} h 目标画布高（像素）
+ */
+function drawSpeechOverlay(ctx, w, h) {
+  if (!Config.speechOn || !speechState.visible) return;
+  if (!speechBubbleEl || !speechTextEl) return;
+  const line = speechTextEl.textContent;
+  if (!line) return;
+  const cs = getComputedStyle(speechBubbleEl);
+  // 正在退场 / 被判定为屏幕外时不画，否则导出图里会多出一句「幽灵台词」
+  const op = parseFloat(cs.opacity || '1');
+  if (!(op >= 0.02)) return;
+
+  const box = speechBubbleEl.getBoundingClientRect();
+  const cvRect = renderer.domElement.getBoundingClientRect();
+  if (!box.width || !box.height || !cvRect.width) return;
+  // 画布像素 / CSS 像素 的换算：GIF 会缩放，所以不能写死 1
+  const k = w / cvRect.width;
+  const x = (box.left - cvRect.left) * k;
+  const y = (box.top - cvRect.top) * k;
+  const bw = box.width * k;
+  const bh = box.height * k;
+
+  const padX = parseFloat(cs.paddingLeft) * k;
+  const padY = parseFloat(cs.paddingTop) * k;
+  const radius = parseFloat(cs.borderTopLeftRadius) * k;
+  const borderW = (parseFloat(cs.borderTopWidth) || 0) * k;
+  const borderColor = cs.borderTopColor || 'rgba(58,46,46,0.82)';
+  const bg = cs.backgroundColor || 'rgba(255,253,251,0.96)';
+  const font = `${cs.fontWeight} ${parseFloat(cs.fontSize) * k}px ${cs.fontFamily}`;
+  const lineH = (parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5) * k;
+  const textColor = cs.color || '#3a2e2e';
+
+  ctx.save();
+  ctx.globalAlpha *= op;
+
+  // ---- 气泡本体：投影 + 圆角矩形 + 描边 ----
+  ctx.shadowColor = 'rgba(90,60,70,0.18)';
+  ctx.shadowBlur = 18 * k;
+  ctx.shadowOffsetY = 6 * k;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, bw, bh, radius);
+  else ctx.rect(x, y, bw, bh);
+  ctx.fillStyle = bg;
+  ctx.fill();
+  // 描边不要跟着投影一起糊：关掉阴影再描
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
+  if (borderW > 0) {
+    ctx.lineWidth = borderW;
+    ctx.strokeStyle = borderColor;
+    ctx.stroke();
+  }
+
+  // ---- 小尾巴：气泡底边正中向下伸出的一个小尖 ----
+  // 忠实还原页面写法：`bottom:-9px` 的 14px 方块转 45°，只带右、下两条描边，
+  // 上半截菱形被它自己的底色盖住气泡底边那一段，于是只剩「底边开口 + 一条 V」。
+  // 直接按菱形描满一圈，就会在气泡中间多出一个方块（上一版画错的样子）。
+  {
+    const s = 14 * k;                 // 方块边长
+    // 绝对定位的偏移量从气泡的**内边距盒**算起，所以要先减掉边框宽度
+    const padBoxBottom = y + bh - borderW;
+    const cx = x + bw / 2;
+    const cy = padBoxBottom + 9 * k - s / 2;   // 方块中心 = 底部 -9px 处再往上半个边长
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(Math.PI / 4);
+    ctx.beginPath();
+    ctx.rect(-s / 2, -s / 2, s, s);
+    ctx.fillStyle = bg;                       // 盖住气泡底边那一段描边
+    ctx.fill();
+    if (borderW > 0) {
+      // 只描右、下两条边：转过来正好是菱形的右下两条斜边
+      ctx.beginPath();
+      ctx.moveTo(s / 2, -s / 2);
+      ctx.lineTo(s / 2, s / 2);
+      ctx.lineTo(-s / 2, s / 2);
+      ctx.lineWidth = borderW;
+      ctx.strokeStyle = borderColor;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // ---- 文字：按气泡的内宽自己折行（CJK 逐字可断，拉丁词整词可断）----
+  ctx.font = font;
+  ctx.fillStyle = textColor;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const innerW = Math.max(1, bw - padX * 2);
+  // 句尾那张颜文字当作一个整体：句子照常折行，脸要么贴在最后一行末尾，
+  // 要么整张挪到下一行 —— 不能像逐字折行那样被劈成「（づ。」+「◕‿◕)づ」。
+  let kaoTail = '';
+  for (const k of KAOMOJI_ALL) {
+    if (line.length > k.length && line.endsWith(k)) { kaoTail = k; break; }
+  }
+  const bodyText = kaoTail ? line.slice(0, line.length - kaoTail.length).replace(/\s+$/, '') : line;
+  const tokens = bodyText.match(/[\u3000-\u9fff\uff00-\uffef]|[^\s\u3000-\u9fff\uff00-\uffef]+|\s+/g) || [bodyText];
+  const rows = [];
+  let cur = '';
+  for (const tk of tokens) {
+    const cand = cur + tk;
+    if (ctx.measureText(cand).width <= innerW || !cur) cur = cand;
+    else { rows.push(cur.replace(/\s+$/,'')); cur = tk.replace(/^\s+/,''); }
+  }
+  if (cur) rows.push(cur);
+  if (kaoTail) {
+    const joined = rows.length ? rows[rows.length - 1] + ' ' + kaoTail : kaoTail;
+    if (rows.length && ctx.measureText(joined).width <= innerW) rows[rows.length - 1] = joined;
+    else rows.push(kaoTail);
+  }
+  const blockH = rows.length * lineH;
+  const startY = y + bh / 2 - blockH / 2 + lineH / 2;
+  for (let i = 0; i < rows.length; i++) {
+    ctx.fillText(rows[i], x + bw / 2, startY + i * lineH);
+  }
+  ctx.restore();
+}
+
+
+// ==========================================
+// 台词末尾的颜文字（第 68 轮：按「表情 id」精确匹配 + 情绪大类兜底）
+//   整表统一软萌甜系：圆笔画的 ω / ᴗ / ◡、♡、✧；
+//   不用韩文字母、阿拉伯字母、泰文字母（气泡字体里容易缺字变豆腐块）。
+// ==========================================
+const KAOMOJI_BY_FACE = {
+  smile:      ['(｡･ω･｡)ﾉ♡', '( ˘ω˘ )', "⌯'ㅅ'⌯", '(๑•ᴗ•๑)', '˶ᵔ ᵕ ᵔ˶', '(´｡• ᵕ •｡`)'],
+  happy:      ['(๑>ᴗ<๑)', '(≧◡≦)✧', '૮ ˶ᵔ ᵕ ᵔ˶ ა', '(◍•ᴗ•◍)♡', '⸜(｡˃ ᵕ ˂ )⸝♡', '˶˃ ᵕ ˂˶'],
+  laugh:      ['(≧▽≦)', 'ﾉ(≧∀≦)ﾉ', '˃̶͈̀ ᗜ ˂̶͈́', '(๑>◡<๑)♡', "⸜(๑'ᵕ'๑)⸝", '(≧∇≦)♡'],
+  wink:       ['(｡•̀ᴗ-)✧', '˶ᵔ ᵕ ᵔ˶✧', '(｡>ᴗ<｡)〜☆', '՞⩌⌯⩌՞', '⌯˃~˂⌯', 'ᐝ(◍•ᴗ•◍)'],
+  shy:        ['(⁄ ⁄•⁄ω⁄•⁄ ⁄)', '(*/ω＼*)', '(๑•́ ₃ •̀๑)', '⸝⸝ᐢ. .ᐢ⸝⸝', '˶’ᵕ’˶', 'ƪ(˘⌣˘)ʃ'],
+  sad:        ['(｡•́︿•̀｡)', '(｡╯︵╰｡)', '(｡•́︿•̀｡)', '(´-ω-`)', '(｡•́ ₃ •̀｡)', '˃̶͈̀﹏˂̶͈́'],
+  cry:        ['(╥﹏╥)', '(இ﹏இ)', '(｡╯︵╰｡)', '｡ﾟ(ﾟ´ω`ﾟ)ﾟ｡', '(｡•́︿•̀｡)ゞ'],
+  angry:      ['(๑•̀ᴗ•́๑)', '(｡•̀﹏•́｡)♨', '(￣^￣)', '˃̶͈̀ε ˂̶ ͈', '(๑•̀-•́๑)♨'],
+  squeeze:    ['(＞﹏＜)', '(๑•́ω•̀๑)', '⸝⸝⸝ ╸▵╺⸝⸝⸝', '(＞人＜;)', '(＞﹏＜)♡'],
+  puff:       ['(๑•ᴗ•๑)♡', '( ˘ω˘ )', 'ᗜoᗜ', '๐•ᴗ•๐', '꒪¯꒳¯꒪'],
+  surprised:  ['(๑°o°๑)', '(ﾟoﾟ)', '⦁o⦁', '(・o・)', '՞•･•՞'],
+  scared:     ['(｡•́︿•̀｡)', '(｡>﹏<｡)', '╸▵╺', '˶⦁ ༝ ⦁˶', '(｡•́︿•̀｡)'],
+  sleepy:     ['( ˘ω˘ ) zzZ', '(－ω－)', 'ᴗ.ᴗᶻ', '( ˘ω˘ )〜', '⌯･˕･⌯ಣ'],
+  love:       ['(♡˙︶˙♡)', '(づ｡◕‿‿◕｡)づ', 'ʚ •͈˽•͈ ɞ', '૮ ˘ ᵕ ˘ ა♡', '˶՞ ɞ̴.ɞ̴՞˶', 'ෆ ̫ ෆ'],
+  star:       ['✧(≧◡≦)✧', '(◍•ᴗ•◍)✧', '✧(๑>ᴗ<๑)✧', '⸜(｡˃ ᵕ ˂ )⸝✧', '⋆｡°✩૮ ˶ᵔ ᵕ ᵔ˶ ა'],
+  bubble:     ['(◍•ᴗ•◍)', '(｡•ᴗ•｡)♡', '๐•ᴗ•๐', '⦁o⦁', '⌯⁍̴̛ᴗ⁍̴̛⌯'],
+  smug:       ['(￣▽￣)ゞ', '(￣ω￣)', '(⌯^o^⌯)', 'ᗜ - ᗜ', '(￣▽￣)☆'],
+  blank:      ['(・_・)', '(´･_･`)', '- ˕ -', 'ㅍ_ㅍ', '⦁֊⦁'],
+  curious:    ['(・∀・)?', '(๑•́ ₃ •̀๑)?', '՞⩌⌯⩌՞', '(・_・)?', '⦁ . ⦁'],
+  blep:       ['(｡>ᴗ<｡)〜☆', '(๑>ᴗ<๑)ﾉ', '˶ᵔ ᵕ ᵔ˶♡', '꒰⑉･-･⑉ა', '(｡>ᴗ<｡)〜♡'],
+  gentle:     ['(｡･ω･｡)ﾉ♡', '( ˘⌣˘)♡', '₍ᐢ..ᐢ₎ᐝ', '˶ᵔ ᵕ ᵔ˶', 'ʃ♡ƪ'],
+  dizzy:      ['(@_@)', '(◎_◎)', '⌯o-o⌯', '꒪¯꒳¯꒪', '(×_×)♨'],
+  dejected:   ['(｡•́︿•̀｡)', '(´-ω-`)', '(｡╯︵╰｡)', '(｡•́︿•̀｡)', '- ˕ -'],
+  flustered:  ['(๑•̀﹏•́๑)', '(⁄ ⁄•⁄ω⁄•⁄ ⁄)', '˶’ᵕ’˶', '⁃̀ ̫ ⁃́', '⌯⁍̴̛ᴗ⁍̴̛⌯'],
+  temper:     ['(๑•̀ᴗ•́๑)♨', '(￣^￣)', '˃̶͈̀ε ˂̶ ͈', '⊙ ɷ ⊙', '(｡•̀﹏•́｡)'],
+  tongue:     ['(｡>ᴗ<｡)〜☆', '(๑•̀ᴗ-)〜♡', '૮>ᴗ<ა', '૮ ˶ᵔ ᵕ ᵔ˶ ა〜', '(｡>ᴗ<｡)〜'],
+  hetero:     ['(◕‿◕)♡', '(｡•ᴗ•｡)♡', '˶⦁ ༝ ⦁˶', '⌯⁍̴̛ᴗ⁍̴̛⌯', '(◍•ᴗ•◍)'],
+  tehepero:   ['(ﾉ´ヮ`)ﾉ', '(｡>ᴗ<｡)〜♡', '૮>ᴗ<ა', '꒰⑉･-･⑉ა', '(๑>ᴗ<๑)〜☆'],
+  shock:      ['(⊙o⊙)', '(๑°o°๑)', '⦁o⦁', '(ﾟoﾟ)', '⦁ . ⦁ .ᐟ'],
+  wronged:    ['(｡╯︵╰｡)', '(｡•́︿•̀｡)♡', '(｡•́︿•̀｡)', '˃̶͈̀﹏˂̶͈́', '(╥﹏╥)'],
+  proud:      ['✧(￣▽￣)✧', '(๑>◡<๑)✧', '⩌⩊⩌✧', '˶ᵔ ᵕ ᵔ˶✧', '(￣▽￣)ゞ'],
+  awkward:    ['(￣▽￣;)', '(・_・;)', '⁃̀⩊⁃́', '˶’ᵕ’˶;', '(￣ω￣;)'],
+  cross:      ['(×﹏×)', '(×_×)', '⦁ x ⦁', '(＞人＜;)', '(×﹏×)♡'],
+  dozing:     ['(－ω－) zzZ', '( ˘ω˘ )', 'ᴗ.ᴗᶻ', '⌯･˕･⌯ಣ', '(－ω－)〜'],
+  beg:        ['(｡•́︿•̀｡)ﾉ', '(｡╯︵╰｡)♡', '(இ﹏இ)', '₍ᐢ..ᐢ₎ᐝ♡', '(๑•́ ₃ •̀๑)'],
+  smugface:   ['(￣ω￣)〜♡', '( ˘ ³˘)', '˶ᵔ ᵕ ᵔ˶〜', '⌯˃~˂⌯', '(￣▽￣)〜☆'],
+  beam:       ['✧(≧▽≦)✧', '(๑>ᴗ<๑)♡', '⸜(｡˃ ᵕ ˂ )⸝♡', '⁺◟( • ω • )◞⁺', '(≧◡≦)♡'],
+  grin:       ['(≧∇≦)', '(≧◡≦)♡', '˶˃ ᵕ ˂˶', 'ᐝ(｡>ᴗ<｡)ᐝ', '(๑>◡<๑)♡'],
+  chuckle:    ['( ´ ▽ ` )♪', '(￣▽￣)♪', '˶ᵔ ᵕ ᵔ˶♪', "⌯'ㅅ'⌯♪", '(｡>ᴗ<｡)♪'],
+  meow:       ['(=^･ω･^=)', '(ΦωΦ)♡', 'ฅ՞••՞ฅ', 'ʚ •͈˽•͈ ɞ', '(=^･ω･^=)♡'],
+  blink:      ['(｡•̀ᴗ-)✧', '⌯˃~˂⌯', '(｡>ᴗ<｡)✧', 'ᐝ(◍•ᴗ•◍)', '(◍•ᴗ•◍)✧'],
+  sulk:       ['(￣^￣)', '(๑•̀-•́๑)♨', '⁃̀ ̫ ⁃́', '˶⦁ ༝ ⦁˶', '(｡•́︿•̀｡)'],
+  rage:       ['(╬ Ò﹏Ó)', '(｡•̀﹏•́｡)♨', '˃̶͈̀ε ˂̶ ͈♨', '⊙ ɷ ⊙', '(๑•̀ᴗ•́๑)♨'],
+  melt:       ['(﹏﹏)', '(´-ω-`)♡', '(｡•́︿•̀｡)', '- ˕ - ♡', '(｡•́︿•̀｡)〜'],
+  sob:        ['(╥﹏╥)', '(｡╯︵╰｡)', '(இ﹏இ)', '｡ﾟ(ﾟ´ω`ﾟ)ﾟ｡', '(╥﹏╥)ゞ'],
+  smitten:    ['(♡ω♡)', '(♡˙︶˙♡)', 'ʚ •͈˽•͈ ɞ', '˶՞ ɞ̴.ɞ̴՞˶', '(づ｡◕‿‿◕｡)づ'],
+  dumbfounded:['(・o・)', '(⊙□⊙)', '⦁ . ⦁', '(ﾟoﾟ)', '(・o・)!!'],
+  gasp:       ['(ﾟoﾟ)', '(๑°o°๑)', '⦁o⦁ .ᐟ', '(・o・)!!', '⦁ . ⦁'],
+  panic:      ['(＞﹏＜)', '(｡>﹏<｡)', '⸝⸝⸝ ╸▵╺⸝⸝⸝', '˃̶͈̀◡˂̶͈́', '(＞﹏＜)ゞ'],
+  tease:      ['(｡>ᴗ<｡)〜☆', '⌯˃~˂⌯', '˶ᵔ ᵕ ᵔ˶〜', '૮>ᴗ<ა〜', '(｡•̀ᴗ-)〜♡'],
+  yawn:       ['(－ω－) zzZ', '( ˘ω˘ )〜', 'ᴗ.ᴗᶻ', '⌯･˕･⌯ಣ', '(－ω－)〜'],
+  oops:       ['(￣▽￣;)', '(・_・)', '(＞人＜;)', '˶’ᵕ’ᵕ˶', '(￣ω￣;)'],
+  smirkpro:   ['(￣▽￣)☆', '( ˘ ³˘)✧', '⌯˃~˂⌯✧', 'ᗜ - ᗜ', '(￣ω￣)〜♡'],
+};
+// 没写专属条目的表情（例如自建的组合脸）退回情绪大类
+const KAOMOJI_BY_CAT = {
+  basic: ['(｡･ω･｡)ﾉ♡', '( ˘ω˘ )', "⌯'ㅅ'⌯", '˶ᵔ ᵕ ᵔ˶', '(´｡• ᵕ •｡`)', '(๑•ᴗ•๑)'],
+  happy: ['(๑>ᴗ<๑)', '(≧◡≦)✧', '૮ ˶ᵔ ᵕ ᵔ˶ ა', '(◍•ᴗ•◍)♡', '⸜(｡˃ ᵕ ˂ )⸝♡', '⁺◟( • ω • )◞⁺'],
+  fun:   ['(ﾉ´ヮ`)ﾉ', '(๑>◡<๑)', '⌯˃~˂⌯', '૮>ᴗ<ა', '(｡•̀ᴗ-)✧', 'ᐝ(◍•ᴗ•◍)'],
+  love:  ['(♡˙︶˙♡)', '(づ｡◕‿‿◕｡)づ', 'ʚ •͈˽•͈ ɞ', '(♡ω♡)', '˶՞ ɞ̴.ɞ̴՞˶', '૮ ˘ ᵕ ˘ ა♡'],
+  sad:   ['(｡•́︿•̀｡)', '(｡╯︵╰｡)', '(｡•́︿•̀｡)', '(╥﹏╥)', '(´-ω-`)', '(இ﹏இ)'],
+  angry: ['(๑•̀ᴗ•́๑)', '(｡•̀﹏•́｡)♨', '(￣^￣)', '˃̶͈̀ε ˂̶ ͈', '(๑•̀-•́๑)♨', '⊙ ɷ ⊙'],
+  shock: ['(๑°o°๑)', '(⊙o⊙)', '⦁o⦁', '(ﾟoﾟ)', '(・o・)', '⦁ . ⦁ .ᐟ'],
+};
+// 所有颜文字摊平成一个集合：导出截图时要认出句子末尾那张脸，避免折行时把它劈开
+const KAOMOJI_ALL = [...new Set([...Object.values(KAOMOJI_BY_FACE).flat(), ...Object.values(KAOMOJI_BY_CAT).flat()])];
+
+/** 台词是纯文本（含颜文字），塞进 innerHTML 前只转义 HTML 特殊字符 */
+function escapeSpeechText(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+/**
+ * 说一句话
+ *   kind  — 'idle' 待机自言自语 / 'grab' 被揪起来 / 'poke' 被戳一下
+ *   force — 忽略冷却（用户主动操作时用）
+ */
+function sayLine(kind, force = false) {
+  if (!Config.speechOn) return false;
+  if (!speechBubbleEl || !speechTextEl) return false;
+  const now = performance.now();
+  const cd = SPEECH_KIND_COOLDOWN[kind] || 1.5;
+  if (!force && now - speechState.lastAt[kind] < cd * 1000) return false;
+  speechState.lastAt[kind] = now;
+
+  const cat = speechCategoryNow();
+  const line = pickSpeechLine(cat, kind);
+  if (!line) return false;
+
+  // 【第 67 轮·过渡动画】
+  // 已经在显示时换一句台词：直接改文字会「凭空变掉」，眼睛抓不住发生了什么。
+  // 先摘掉 show（气泡带着退场曲线收回去）再立刻加回来，同时打一次 bump，
+  // 就会看到「缩一下 → 弹回来」，等于给换台词这件事一个交代。
+  // 首次出现不加 bump：那时气泡本来就在从 0.86 放大到 1，再叠一次会抖。
+  const wasShown = speechBubbleEl.classList.contains('show');
+  // 表在文件上方（KAOMOJI_BY_FACE / KAOMOJI_BY_CAT），这里只做「按脸取池子」
+  const kaomojiByFace = KAOMOJI_BY_FACE, kaomojiByCat = KAOMOJI_BY_CAT;
+  const faceNow = (FaceState.reactTimer > 0 ? getPreset(reactPresetId()) : getFacePreset()) || {};
+  const faces = kaomojiByFace[String(faceNow.id || '')] || kaomojiByCat[cat] || kaomojiByCat.basic;
+  let face = faces[Math.floor(Math.random() * faces.length)];
+  // 连着两次抽到同一张符号会显得像没换过，换到池子里的下一张
+  if (faces.length > 1 && face === speechState.lastKaomoji) {
+    face = faces[(faces.indexOf(face) + 1) % faces.length];
+  }
+  speechState.lastKaomoji = face;
+  // 颜文字用 nowrap 的 span 包起来：气泡变窄时整张脸一起挪到下一行，
+  // 不会被折成「（づ。」+「 (◕‿◕)づ」两半。
+  speechTextEl.innerHTML = `${escapeSpeechText(line)} <span class="speech-kao">${escapeSpeechText(face)}</span>`;
+  if (wasShown) {
+    speechBubbleEl.classList.remove('bump');
+    // 强制读一次布局，让上面那次 remove 立刻生效，否则连续两帧改 class 不会触发动画
+    void speechBubbleEl.offsetWidth;
+    speechBubbleEl.classList.add('bump');
+  }
+  speechBubbleEl.classList.add('show');
+  speechState.visible = true;
+  positionSpeechBubble();
+
+  // 让声音跟着念出来：音色用「当前情绪」那一套，音调自然是这个果冻。
+  syncVoiceProfile();
+  const spoken = puddingAudio.speakLine(line, voiceProfileNow(), { gain: 0.9 });
+  // 气泡停留：念完再留一会儿。滑块 0 = 读完就走，1 = 多留四秒
+  const extra = 0.2 + Config.speechHold * 3.8;
+  const holdBase = Math.max(1.2, Math.min(6.0, spoken + extra));
+  speechState.holdUntil = now + holdBase * 1000;
+  return true;
+}
+
+/** 每帧：气泡的跟随 + 自动消失 + 待机自言自语计时 */
+function updateSpeech(dt, busy) {
+  if (!Config.speechOn) {
+    if (speechState.visible) hideSpeechBubble();
+    return;
+  }
+  if (speechState.visible) {
+    positionSpeechBubble();
+    if (performance.now() > speechState.holdUntil) hideSpeechBubble();
+  }
+
+  // 待机自言自语：频率滑块 0 = 永不主动开口；1 = 大约 6~12 秒一
+  const rate = Math.max(0, Math.min(1, Config.speechRate));
+  if (rate <= 0.02) {
+    speechState.cooldown = 0;
+    return;
+  }
+  if (busy) { speechState.cooldown = Math.max(speechState.cooldown, 2.0); return; }
+  speechState.cooldown -= dt;
+  if (speechState.cooldown <= 0) {
+    if (sayLine('idle')) {
+      const base = 6 + Math.random() * 7;
+      speechState.cooldown = base + (1 - rate) * 26;    // 频率越低，间隔越
+    } else {
+      speechState.cooldown = 1.5;
+    }
+  }
+}
+
+function hideSpeechBubble() {
+  speechState.visible = false;
+  if (speechBubbleEl) {
+    // 【第 67 轮】摘掉 show 之后不能立刻隐藏元素：CSS 的退场过渡
+    // （opacity + transform 收回去）需要这几百毫秒才放得出来。
+    // 以前这里同时把 style.opacity 清成空字符串，等于把过渡目标一起删了，
+    // 气泡「啪」一下直接消失 —— 用户说的「没有过渡」就是这一行造成的。
+    // 现在什么都不清，交给 transition 自己跑完；下次 sayLine 加回 show 时
+    // 会从收起后的状态重新弹出来。
+    speechBubbleEl.classList.remove('show');
+    speechBubbleEl.classList.remove('bump');
+  }
+}
+
+/** 揪起来的音效状态 */
+let grabSoundHeld = false;
+let grabSoundStartAt = 0;
+let grabStartY = 0;
+let grabLiftPeak = 0;
+let grabLaunchAt = 0;
+
+/** 一次「拍击」：果冻声 + 角色声一起（可分别关闭） */
+let lastSlapAt = 0;
+function playTapSound(intensity = 0.55, force = false, skipVoice = false) {
+  const now = performance.now();
+  if (!force && now - lastSlapAt < 90) return;
+  lastSlapAt = now;
+  puddingAudio.ensure();
+  syncVoiceProfile();
+  // 先用「这一下」的时间戳做基准，再把角色声排在它后
+  // 先用「这一下」的时间戳做基准，再把角色声排在它后面 voiceDelay 处
+  const t0 = puddingAudio.now();
+  puddingAudio.playSlap(intensity);
+  // 台词正在念的时候不再叠一层「唔」，否则两个声音撞在一起听不清
+  if (!skipVoice) puddingAudio.playVoice(voiceProfileNow(), intensity, null, t0);
+}
+
+container.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  // 首次手势解锁音频
+  puddingAudio.ensure();
+  rangeRingGroup.visible = false;
+
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+
+  // ---- 先看点在不在道具上：点中道具 = 拖道具（不抢果冻）----
+  const hitProp = sceneProps.pick(raycaster);
+  if (hitProp) {
+    const cameraDir = new THREE.Vector3();
+    camera.getWorldDirection(cameraDir);
+    const hitPoint = new THREE.Vector3().copy(hitProp.group.position);
+    sceneProps.beginDrag(hitProp, hitPoint, cameraDir);
+    container.setPointerCapture(e.pointerId);
+    controls.enabled = false;
+    puddingAudio.ensure();
+    puddingAudio.playGrab(0.45);
+    return;
+  }
+
+  if (!currentBody) return;
+
+  const allMeshes = [];
+  currentBody.physicsData.forEach(d => allMeshes.push(d.mesh));
+  const intersects = raycaster.intersectObjects(allMeshes);
+
+  if (intersects.length > 0) {
+    if (!Config.isFixed) {
+      isDragging = true;
+      currentBody.isDragging = true;
+      controls.enabled = false;
+
+      const cameraDir = new THREE.Vector3();
+      camera.getWorldDirection(cameraDir);
+      dragPlane.setFromNormalAndCoplanarPoint(cameraDir, intersects[0].point);
+
+      dragOffset.copy(currentBody.group.position).sub(intersects[0].point);
+      currentBody.zeroVelocity();
+      currentBody.grab(intersects[0].point);
+      container.setPointerCapture(e.pointerId);
+      // 被揪起来：角色「唔！」+ 果冻黏滞声
+      grabSoundHeld = false;
+      grabLiftPeak = 0;
+      grabSoundStartAt = performance.now();
+      grabStartY = currentBody.group.position.y;
+      puddingAudio.ensure();
+      syncVoiceProfile();
+      // 被揪起来了：要是会说话，就让台词代替那声「唔」
+      const spokeOnGrab = Config.speechOn && sayLine('grab');
+      if (!spokeOnGrab) puddingAudio.playGrab(0.7);
+    } else {
+      // ---- 固定状态下的「点一下」----
+      // 【第 65 轮】新增「勺子拍打」：开启时这一下不是戳一个点，
+      //   而是拿勺背拍一整块区域 —— 命中面被整片压下去再弹回来。
+      //   勺子拍下去的方向是「朝果冻中心」而不是沿表面法线：
+      //   真实勺子拍在圆鼓鼓的果冻上，力是顺着勺子的方向往下压的。
+      const hitPoint = intersects[0].point;
+      const useSmack = FaceState.smackMode === 'on';
+      if (useSmack) {
+        // 命中面的世界法线：优先用命中三角面的法线，拿不到就退回「由外指向中心」
+        const faceNormal = new THREE.Vector3();
+        if (intersects[0].face && intersects[0].face.normal) {
+          faceNormal.copy(intersects[0].face.normal)
+            .transformDirection(intersects[0].object.matrixWorld);
+        } else {
+          faceNormal.copy(hitPoint).sub(currentBody.group.position).normalize();
+        }
+        // 拍打范围：滑块 40..200 → 半径 = 果冻半宽的 0.36..1.8 倍。
+        // 【为什么按果冻半径算、不按 effectRadius 算】
+        //   effectRadius 是「戳击」的球形影响半径，默认 60 换算是 6 单位，
+        //   比整颗果冻（半径约 3.3）还大 —— 用它当拍打半径等于把整个身体推一遍，
+        //   拍打就又变回戳击了。按本体半径算，才是「一片区域」：
+        //   默认 0.9 倍 ≈ 2.9 单位，正好是勺背盖住的那一块。
+        const radiusScale = (FaceState.smackRadius == null ? 1 : FaceState.smackRadius);
+        const bodyR = currentBody.bodyRadius || 3.3;
+        currentBody.smack(hitPoint, faceNormal, {
+          radius: Math.max(1.4, bodyR * 0.9 * radiusScale),
+        });
+        currentBody.jiggleTime = 0.5;
+      } else {
+        currentBody.hit(hitPoint);
+      }
+      // 表情联动（拍打 / 戳击都算）
+      if (FaceState.pokeReact) triggerFaceReact(useSmack ? 1.15 : 1.0);
+      // 当作一次拍击：果冻晃一下 + 角色「唔」一声；
+      // 如果台词气泡会说话，就让台词代替那声「唔」，避免两个声音撞车
+      const spoke = Config.speechOn && sayLine('poke');
+      playTapSound(useSmack ? 1.15 : 1.0, false, spoke);
+    }
+  }
+});
+
+container.addEventListener('pointermove', (e) => {
+  const rect = renderer.domElement.getBoundingClientRect();
+  pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+
+  // 拖着道具走
+  if (sceneProps.dragging) {
+    sceneProps.moveDrag(raycaster);
+    rangeRingGroup.visible = false;
+    return;
+  }
+
+  updateRangeIndicator();
+
+  if (!isDragging || !currentBody) return;
+
+  const intersectPlane = new THREE.Vector3();
+  let dragDamp = e.pointerType === 'touch' ? 0.5 : 1.0;
+
+  if (raycaster.ray.intersectPlane(dragPlane, intersectPlane)) {
+    const target = intersectPlane.add(dragOffset);
+    // XPBD：抓点直接驱动一组物理节点，产生真实的局部拉伸
+    currentBody.moveGrab(target);
+
+    // 升空反馈：被拎高到一定高度时才「哇——」一次
+    //   · 每次拖拽最多两次（再高会再惊呼一次），并且要有最小间隔
+    const lift = currentBody.grabLiftWorld();
+    grabLiftPeak = Math.max(grabLiftPeak, lift);
+    const launchStage = grabSoundHeld ? (grabLiftPeak > 2.2 ? 2 : 1) : 1;
+    const needNext = (grabSoundHeld === false && lift > 0.85)
+      || (grabSoundHeld === 1 && lift > 2.2 && performance.now() - grabLaunchAt > 900);
+    if (needNext && performance.now() - grabSoundStartAt < 6000) {
+      grabSoundHeld = launchStage;
+      grabLaunchAt = performance.now();
+      puddingAudio.playLaunch(Math.min(1, 0.35 + lift * 0.28));
+    }
+  }
+});
+
+container.addEventListener('pointerleave', () => {
+  rangeRingGroup.visible = false;
+});
+
+function finishPointerDrag() {
+  // 松手：道具
+  if (sceneProps.dragging) {
+    sceneProps.endDrag();
+    controls.enabled = true;
+    rangeRingGroup.visible = false;
+    return;
+  }
+  if (isDragging && currentBody) {
+    isDragging = false;
+    currentBody.isDragging = false;
+    controls.enabled = true;
+    // Release keeps the velocities already produced by the XPBD grab constraint.
+    // Pull distance controls feedback only; it must not add a second throw impulse.
+    const pullLen = currentBody.grabLocalTarget && currentBody.grabLocal
+      ? currentBody.grabLocalTarget.distanceTo(currentBody.grabLocal) : 0;
+    if (pullLen > 0.25 && FaceState.pokeReact) {
+      triggerFaceReact(Math.min(pullLen * 2.2, 5.0) * 0.16);
+    }
+    currentBody._markReleasedFromDrag();
+    currentBody.release();
+    // Releasing a grab is not an impact; collision callbacks supply landing sound.
+    // 被揪着甩出去之后的一声「啊」/ 松口气
+    if (grabLiftPeak > 0.9) {
+      puddingAudio.playVoice(voiceProfileNow(), Math.min(1, 0.3 + grabLiftPeak * 0.25), 'sigh');
+    }
+    grabLiftPeak = 0;
+    grabSoundHeld = false;
+  }
+  rangeRingGroup.visible = false;
+}
+container.addEventListener('pointerup', finishPointerDrag);
+container.addEventListener('pointercancel', finishPointerDrag);
+container.addEventListener('lostpointercapture', finishPointerDrag);
+window.addEventListener('blur', finishPointerDrag);
+
+// ==========================================
+// 滚轮缩放：无极连续（绕 OrbitControls 的目标点做半径缓动）
+// ==========================================
+const ZOOM = {
+  target: 0,
+  current: 0,
+  stepPer100Px: 0.90,   // 每滚 100px 只缩 10%，无极细腻
+};
+
+function zoomRadiusNow() {
+  return camera.position.distanceTo(controls.target);
+}
+
+function setZoomRadius(r) {
+  const dir = camera.position.clone().sub(controls.target);
+  if (dir.lengthSq() < 1e-8) return;
+  dir.setLength(r);
+  camera.position.copy(controls.target).add(dir);
+}
+
+ZOOM.target = zoomRadiusNow();
+ZOOM.current = ZOOM.target;
+
+// ==========================================
+// 触屏双指捏合缩放（手机端）
+//   OrbitControls 的 dolly 被关掉了（滚轮改成连续缩放），
+//   触屏又没有 wheel 事件，所以要自己实现捏合。
+// ==========================================
+const pinch = { active: false, startDist: 0, startRadius: 0 };
+
+function touchDistance(touches) {
+  const dx = touches[0].clientX - touches[1].clientX;
+  const dy = touches[0].clientY - touches[1].clientY;
+  return Math.hypot(dx, dy);
+}
+
+renderer.domElement.addEventListener('touchstart', (e) => {
+  if (e.touches.length === 2) {
+    e.preventDefault();
+    pinch.active = true;
+    pinch.startDist = Math.max(1, touchDistance(e.touches));
+    pinch.startRadius = zoomRadiusNow();
+    ZOOM.target = pinch.startRadius;
+    // 捏合期间不要继续拖果冻
+    if (isDragging && currentBody) {
+      isDragging = false;
+      currentBody.isDragging = false;
+      currentBody.release();
+    }
+  }
+}, { passive: false });
+
+renderer.domElement.addEventListener('touchmove', (e) => {
+  if (!pinch.active || e.touches.length !== 2) return;
+  e.preventDefault();
+  const d = Math.max(1, touchDistance(e.touches));
+  // 手指分开 = 放大 = 半径变小
+  const ratio = pinch.startDist / d;
+  ZOOM.target = THREE.MathUtils.clamp(
+    pinch.startRadius * ratio,
+    controls.minDistance,
+    controls.maxDistance
+  );
+  ZOOM.current = ZOOM.target;   // 触屏要跟手，不做缓动
+}, { passive: false });
+
+renderer.domElement.addEventListener('touchend', (e) => {
+  if (pinch.active && e.touches.length < 2) {
+    pinch.active = false;
+    ZOOM.current = ZOOM.target;
+  }
+}, { passive: true });
+
+window.addEventListener('wheel', (e) => {
+  if (!renderer.domElement.contains(e.target)) return;
+  e.preventDefault();
+
+  // 注意 deltaY 的方向：向上滚（想放大）时 deltaY 是负数
+  // 所以这里取 -px，保证「向上滚 = 放大（拉近）」「向下滚 = 缩小（推远）」
+  let px = e.deltaY;
+  if (e.deltaMode === 1) px *= 16;
+  else if (e.deltaMode === 2) px *= 100;
+
+  // 乘性缩放：连续、无极，不是按「档」跳
+  const factor = Math.pow(ZOOM.stepPer100Px, -px / 100);
+  ZOOM.target = THREE.MathUtils.clamp(
+    ZOOM.target * factor,
+    controls.minDistance,
+    controls.maxDistance
+  );
+}, { passive: false });
+
+const clock = new THREE.Clock();
+let fpsAccum = 0, fpsFrames = 0, fpsValue = 0;
+let hudTimer = 0;
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  // ---- 帧率统计（每 0.5s 刷新一次显示）----
+  fpsAccum += dt;
+  fpsFrames++;
+  if (fpsAccum >= 0.5) {
+    fpsValue = fpsFrames / fpsAccum;
+    fpsAccum = 0; fpsFrames = 0;
+  }
+
+  updateFaceAnimation(dt);
+  room.update(dt);
+
+  // ---- 场景道具：自己走物理（重力 / 盘子 / 互相碰撞 / 拖拽）----
+  // 有道具在动时不许果冻休眠，否则道具会「悬空」压在果冻上不动
+  BodyEnv.externalForce = Boolean(Config.propCollide && sceneProps.isActive());
+  // ---- 摇晃盘子：盘面先动，再把盘面的速度「带」进果冻（必须在 update 之前）----
+  // 顺序很重要：盘子的位置要在这一帧更新完，道具的 getPlate() 才读到新的盘面高度；
+  // 果冻的惯性输入也要在它自己解算之前加进去，否则会慢一帧看起来「跟不上」。
+  const shake = PlateShake.update(dt);
+  sceneProps.update(dt);
+  if (currentBody && shake) currentBody.followPlate(shake.dx, shake.dz, shake.vx, shake.vz, dt);
+  if (currentBody) currentBody.update(dt);
+  // 果冻托住 / 推开场景道具（在软体求解之后做，避免道具穿过果冻掉到盘子上）
+  if (Config.propCollide && sceneProps.list.length) sceneProps.supportOnBody(currentBody, dt);
+  // ---- 吊灯被果冻顶开后的视觉跟随 ----
+  // 障碍球的实际位置（含被顶开的偏移）同步给灯组，于是灯会「晃一下再荡回去」
+  if (roomLampGroup.visible) {
+    const off = LAMP_OBSTACLE.center;
+    roomLampGroup.position.set(off.x, off.y - 0.20, off.z);
+    roomLampLight.position.set(off.x, off.y - 0.20, off.z);
+  }
+  // Trace with this frame's light position and deformed body.
+  updateCaustic(dt);
+
+  // 待机音：没有拖拽 / 没有戳击反应时，隔一阵轻轻哼一声
+  const busyWithInput = isDragging || FaceState.reactTimer > 0 || (currentBody && currentBody.isDragging);
+  // 只判断「有没有音符」，不生成整套实例（每帧建对象没必要）
+  const hasNotesFx = FaceState.fxFollow
+    ? (getFacePreset().extras || []).indexOf('notes') >= 0
+    : FaceState.fxInstances.some(it => it.on && it.sid === 'notes');
+  puddingAudio.updateIdle(dt, { busy: busyWithInput, allowHum: !hasNotesFx });
+  // 台词气泡：跟随 + 自动消失 + 待机自言自语
+  updateSpeech(dt, busyWithInput);
+
+  // 滚轮缩放缓动：逐帧向目标半径收敛（无极、顺滑）
+  ZOOM.current += (ZOOM.target - ZOOM.current) * (1 - Math.exp(-14 * dt));
+  if (Math.abs(ZOOM.current - ZOOM.target) < 0.001) ZOOM.current = ZOOM.target;
+  setZoomRadius(ZOOM.current);
+  controls.update();
+  // controls.update 之后半径可能被它微调，但并不影响 target，无需同步
+  ZOOM.current = zoomRadiusNow();
+
+  renderer.render(scene, camera);
+
+  // ---- HUD 刷新（每 0.5 秒一次，避免 DOM 抖动）----
+  hudTimer += dt;
+  if (hudTimer >= 0.15) {
+    hudTimer = 0;
+    const fpsEl = document.getElementById('hudFps');
+    const physEl = document.getElementById('hudPhys');
+    const stateEl = document.getElementById('hudState');
+    const hud = document.getElementById('perfHud');
+    if (fpsEl) fpsEl.textContent = fpsValue.toFixed(0);
+    if (physEl) physEl.textContent = currentBody ? (currentBody.phys ? currentBody.phys.nodeCount + 'c' : '—') : '—';
+    if (stateEl) {
+      const sleeping = currentBody && currentBody.sleeping;
+      stateEl.textContent = !currentBody ? '无' : (sleeping ? '休眠' : (currentBody.isDragging ? '拖拽' : '运行'));
+      if (hud) hud.classList.toggle('sleeping', !!sleeping);
+    }
+  }
+});
+
+// 调试钩子（方便排查表情状态，不影响正常使用）
+window.__puddingDebug = {
+  get currentBody() { return currentBody; },
+  faceState: FaceState,
+  faceCanvas,
+  faceTexture,
+  // 四层贴花的画布（红晕带 / 装饰 / 腮红）—— 排查「谁盖谁」时直接导出看
+  decoCanvas,
+  decoTexture,
+  bandCanvas,
+  bandTexture,
+  blushCanvas,
+  blushTexture,
+  redrawFace,
+  triggerFaceReact,
+  restoreGeneratedFace,
+  applyUploadedImage,
+  // 排查网格 / 相机视角用
+  camera,
+  controls,
+  scene,
+  renderer,
+  room,
+  // 材质 / 贴图探针需要构造器（造临时纹理做对照实验）
+  THREE,
+  // 表皮肌理法线贴图（导入的三张 Texture/Surface_*.jpg，排查用）
+  skinNormalTextures,
+  Config,
+  // 盘子 / 摇盘 / 焦散：排查「摇盘子手感」「盘面光斑」时要用
+  get plate() { return plate; },
+  PlateShake,
+  get causticPass() { return causticPass; },
+  get bodyEnv() { return BodyEnv; },
+  // 场景道具
+  get sceneProps() { return sceneProps; },
+  selectedPropId: () => selectedPropId,
+  refreshPropList,
+  refreshPropGrid,
+  // 截图 / 录制（排查导出一致性时用）
+  get exporter() { return jellyExporter; },
+  // 台词气泡：排查「台词没进截图」时可以直接让它出句话看看
+  sayLine,
+  hideSpeechBubble,
+  speechState,
+  kaomojiByFace: KAOMOJI_BY_FACE,
+  kaomojiByCat: KAOMOJI_BY_CAT,
+  drawSpeechOverlay,
+};
+
+// ==========================================
+// 截图 / 录制导出（JPG · MP4 · GIF）
+// ==========================================
+// 画布是透明底（底色由 .canvasWrap 的 CSS 提供），所以每条导出路径
+// 都先把底色垫上去再存，不然 JPG 会变黑、GIF 会变透明。
+const jellyExporter = new JellyExporter({
+  renderer,
+  bgColor: '#F8F3F5',
+  filePrefix: 'jelly-lab',
+  onStatus: (key, a, b) => setCaptureStatus(key, a, b),
+  // 画布离开「本帧刚画完」那一刻就会被清空，所以抓帧前先补画一帧
+  beforeFrame: () => renderer.render(scene, camera),
+  // 台词气泡是网页元素、不在 3D 画布像素里，导出时补画到成品上
+  overlay: (ctx, w, h) => drawSpeechOverlay(ctx, w, h),
+});
+
+/** 录制时长滑块的值（秒） */
+let captureSeconds = 3;
+/** 状态栏当前显示的内容（换语言后按这份内容重画） */
+let captureStatus = { key: 'cap_idle', a: null, b: null };
+
+/**
+ * 导出器抛出的状态码 → i18n 文案键。
+ * 导出器那边只用短码（不认识语言），翻译和进度拼接都集中在这里，
+ * 这样切语言时只要重画一次状态栏就能整体换过来。
+ */
+const CAPTURE_STATUS_KEY = {
+  'error': 'cap_error',
+  'error-stream': 'cap_error_mr',
+  'error-mr': 'cap_error_mr',
+  'error-empty': 'cap_error_empty',
+  'error-encode': 'cap_error_encode',
+  'shot-saved': 'cap_shot_saved',
+  'saved-mp4': 'cap_saved_mp4',
+  'saved-webm': 'cap_saved_webm',
+  'saved-gif': 'cap_saved_gif',
+  'recording': 'cap_rec_hint',
+  'stopping': 'cap_encoding',
+  'encoding': 'cap_encoding',
+  'cancelled': 'cap_idle'
+};
+
+/** 「已存好 / 失败」这类终态提示多久之后回到待机文案（毫秒） */
+const CAPTURE_NOTICE_MS = 4000;
+let captureResetTimer = 0;
+
+function setCaptureStatus(code, a = null, b = null) {
+  clearTimeout(captureResetTimer);
+  captureResetTimer = 0;
+  captureStatus = { key: CAPTURE_STATUS_KEY[code] || code, a, b };
+  refreshCaptureStatus();
+  // 存好了 / 出错这种一次性提示，过几秒自动收回，免得一直挂在那儿像是没完成
+  const oneShot = ['shot-saved', 'saved-mp4', 'saved-webm', 'saved-gif',
+    'error', 'error-mr', 'error-stream', 'error-empty', 'error-encode', 'cancelled'];
+  if (oneShot.indexOf(code) >= 0) {
+    captureResetTimer = setTimeout(() => {
+      captureResetTimer = 0;
+      captureStatus = { key: 'cap_idle', a: null, b: null };
+      refreshCaptureStatus();
+    }, CAPTURE_NOTICE_MS);
+  }
+}
+
+/** 把 captureStatus 画到状态栏，并顺手控制按钮的可用状态 */
+function refreshCaptureStatus() {
+  const st = document.getElementById('recStatus');
+  const { key, a, b } = captureStatus;
+  if (st) {
+    let text = t(key);
+    // 录制中：追加「已录 1.4s / 3s」
+    if (key === 'cap_rec_hint' && a != null && b) {
+      text = t(key) + ' ' + a.toFixed(1) + 's / ' + Math.round(b) + 's';
+    // 压缩中：追加百分比
+    } else if (key === 'cap_encoding' && a != null && b) {
+      text = t(key) + ' ' + Math.round((a / b) * 100) + '%';
+    }
+    st.textContent = text;
+  }
+  const busy = jellyExporter.state !== 'idle';
+  const stopBtn = document.getElementById('btnRecCancel');
+  // 「停止并保存」只有真的在录的时候才亮；压缩阶段点了也没用，就别给假按钮
+  if (stopBtn) stopBtn.disabled = jellyExporter.state !== 'recording';
+  for (const id of ['btnShotJpg', 'btnRecMp4', 'btnRecGif']) {
+    const el = document.getElementById(id);
+    if (el) el.disabled = busy;
+  }
+}
+
+function initExportUI() {
+  const shotBtn = document.getElementById('btnShotJpg');
+  if (shotBtn) shotBtn.addEventListener('click', () => jellyExporter.snapshotJpeg(0.94));
+
+  const mp4Btn = document.getElementById('btnRecMp4');
+  if (mp4Btn) {
+    mp4Btn.addEventListener('click', () => {
+      if (!jellyExporter.startMp4({ seconds: captureSeconds, fps: 30 })) return;
+      startCaptureTicker();
+    });
+  }
+
+  const gifBtn = document.getElementById('btnRecGif');
+  if (gifBtn) {
+    gifBtn.addEventListener('click', () => {
+      if (!jellyExporter.startGif({ seconds: captureSeconds, fps: 12 })) return;
+      startCaptureTicker();
+    });
+  }
+
+  // 「停止并保存」：录制中点了就提前收工（还来得及的话会照常落地成文件）
+  const stopBtn = document.getElementById('btnRecCancel');
+  if (stopBtn) {
+    stopBtn.addEventListener('click', () => {
+      if (jellyExporter.state === 'recording') jellyExporter.stop();
+    });
+  }
+
+  const dur = document.getElementById('sliderRecDuration');
+  if (dur) {
+    captureSeconds = parseInt(dur.value, 10) || 3;
+    dur.addEventListener('input', (e) => {
+      captureSeconds = Math.max(1, parseInt(e.target.value, 10) || 1);
+      const lab = document.getElementById('valRecDuration');
+      if (lab) lab.innerText = String(captureSeconds);
+    });
+  }
+  refreshCaptureStatus();
+}
+
+/** 录制中每 0.1 秒刷一次状态栏；不在录制就自己停 */
+let captureTicker = 0;
+/** 本次录制锁定的时长（录制中途拖滑块不该影响正在录的这一段） */
+let activeCaptureSeconds = 3;
+function startCaptureTicker() {
+  activeCaptureSeconds = captureSeconds;
+  clearInterval(captureTicker);
+  captureTicker = setInterval(() => {
+    if (jellyExporter.state === 'recording') {
+      setCaptureStatus('recording', jellyExporter.progress(), activeCaptureSeconds);
+    } else {
+      clearInterval(captureTicker);
+      captureTicker = 0;
+    }
+  }, 100);
+}
+
+// ==========================================
+// 手机端菜单交互逻辑
+// ==========================================
+const mobileMenuBtn = document.getElementById('mobileMenuBtn');
+const closeMenuBtn = document.getElementById('closeMenuBtn');
+const mobileBackdrop = document.getElementById('mobileBackdrop');
+const uiPanel = document.getElementById('ui');
+
+function toggleMobileMenu(open) {
+  if (open) {
+    uiPanel.classList.add('mobile-open');
+    mobileBackdrop.classList.add('mobile-open');
+  } else {
+    uiPanel.classList.remove('mobile-open');
+    mobileBackdrop.classList.remove('mobile-open');
+  }
+}
+
+if (mobileMenuBtn) {
+  mobileMenuBtn.addEventListener('click', () => toggleMobileMenu(true));
+}
+if (closeMenuBtn) {
+  closeMenuBtn.addEventListener('click', () => toggleMobileMenu(false));
+}
+if (mobileBackdrop) {
+  mobileBackdrop.addEventListener('click', () => toggleMobileMenu(false));
+}
+
+// 初始化语言和模型
+syncAllPhysicsUI();
+applyMaterialPreset('clearJelly');
+document.getElementById('langSelect').value = currentLang;
+updateLanguage(currentLang);
+initExpressionUI();
+initSfxUI();
+initPropsUI();
+initLightUI();
+initExportUI();
+initSettingsTips(() => currentLang);
+updateFaceStatus();
+// 支持 ?model=codeCow 之类的调试入口；没有参数就用默认小熊
+const _urlModel = new URLSearchParams(location.search).get('model');
+const _modelSel = document.getElementById('modelSelect');
+if (_urlModel && _modelSel && _modelSel.querySelector('option[value="' + _urlModel + '"]')) {
+  _modelSel.value = _urlModel;
+  loadAnimal(_urlModel);
+} else {
+  loadAnimal('codeBear');
+}

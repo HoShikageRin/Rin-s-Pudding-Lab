@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
+  <defs>
+    <linearGradient id="grad3" x1="0.2588" y1="0.9659" x2="-0.2588" y2="-0.9659">
+      <stop offset="0" stop-color="#9ea5ff"/>
+      <stop offset="1" stop-color="#710a50"/>
+    </linearGradient>
+    <linearGradient id="grad5" x1="0.2588" y1="0.9659" x2="-0.2588" y2="-0.9659">
+      <stop offset="0" stop-color="#767ddb"/>
+      <stop offset="1" stop-color="#0c3b2f"/>
+    </linearGradient>
+    <linearGradient id="grad6" x1="-0.5736" y1="0.8192" x2="0.5736" y2="-0.8192">
+      <stop offset="0" stop-color="#1b0dd3"/>
+      <stop offset="1" stop-color="#00bfff"/>
+    </linearGradient>
+  </defs>
+  <g>
+    <line x1="34.2755" y1="160.7323" x2="63.4705" y2="164.1671" stroke="#7cd0ca" stroke-linecap="round" stroke-width="0"/>
+    <rect x="0" y="-0.9541" width="240" height="240" rx="37" fill="url(#grad3)"/>
+    <ellipse cx="58.1714" cy="125.2413" rx="49.7" ry="42.8" fill="#9bb1e4"/>
+    <ellipse cx="112.3585" cy="73.6826" rx="52.8086" ry="38.5" fill="#9bb1e4"/>
+    <ellipse cx="173.0444" cy="122.1413" rx="61.4" ry="45.9" fill="#9bb1e4"/>
+    <rect x="64.5604" y="107.7551" width="105.7" height="60" fill="#9bb1e4"/>
+    <text x="17.0355" y="200.9807" font-size="34" font-family="Arial, sans-serif" text-anchor="start" font-weight="bold" fill="url(#grad5)">MADD Cloud</text>
+    <rect x="78.6912" y="220.0200" width="85.8676" height="15.3335" rx="6" fill="url(#grad6)" opacity="0.33"/>
+    <line x1="79.0282" y1="140.3713" x2="110.4282" y2="93.9" stroke="#0040ff" stroke-linecap="round" stroke-width="16" opacity="0.33"/>
+    <line x1="112.1795" y1="141.5167" x2="131.6789" y2="113.6179" stroke="#00b3ff" stroke-linecap="round" stroke-width="16" opacity="0.33"/>
+    <line x1="143.7601" y1="140.5776" x2="143.7601" y2="140.5776" stroke="#a600ff" stroke-linecap="round" stroke-width="16" opacity="0.33"/>
+  </g>
+</svg>

@@ -1,0 +1,872 @@
+/**
+ * 果冻音效引擎（纯 WebAudio 合成，不需要任何音频文件）
+ *
+ * 三个独立声道，各自可开关 + 各自音量：
+ *   · slap   —— 果冻拍击声（噪声气流 + 低频「肉感」体腔 + 轻微滴答）
+ *   · voice  —— 角色声线（中性 / 无性别，双振荡器 + 共振峰 + 颤音 + 气声）
+ *   · idle   —— 待机音（无操作一段时间后偶尔一声轻哼 / 吐气）
+ *
+ * 角色声的情绪参数来自 `voice.profiles.js`（音调 / 语速 / 颤音 / 气声 / 音量
+ * + 吸气、抽泣、笑尾、哈欠、叹气、渐弱、沙哑、卡顿、飘忽、低语等副语言效果）。
+ */
+
+import { VOICE_PROFILES, VOICE_DEFAULTS, HUMMED_TUNES } from './voice.profiles.js';
+
+export class PuddingAudio {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.ch = { slap: null, voice: null, idle: null };
+    this.enabled = { master: true, slap: true, voice: true, idle: true };
+    this.volume = { slap: 0.8, voice: 0.75, idle: 0.8 };
+    this.pitch = 1.0;              // 角色音音调总倍率（用户滑块）
+    this.voiceDelay = 0.12;        // 角色声相对拍击声的延后（秒）
+    this.noiseBuf = null;
+    this.lastSlap = 0;
+    this.lastVoice = 0;
+    this.idleTimer = 6 + Math.random() * 8;
+    this.idleRate = 0.5;           // 待机音频率（0 = 不出声，1 = 很勤快），UI 会覆盖
+    this.ready = false;
+    this.profile = Object.assign({}, VOICE_DEFAULTS.basic);
+    // 正在播放的角色声（用于「同一句话里表情变了就实时调整」）
+    this._live = null;
+  }
+
+  /** 首次用户手势时才建 AudioContext（浏览器自动播放限制） */
+  ensure() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      return true;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    this.ctx = new AC();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = this.enabled.master ? 1 : 0;
+    this.master.connect(this.ctx.destination);
+    for (const k of ['slap', 'voice', 'idle']) {
+      const g = this.ctx.createGain();
+      g.gain.value = this.enabled[k] ? this.volume[k] : 0;
+      g.connect(this.master);
+      this.ch[k] = g;
+    }
+    const len = Math.floor(this.ctx.sampleRate * 0.35);
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    this.noiseBuf = buf;
+    this.ready = true;
+    return true;
+  }
+
+  setEnabled(key, on) {
+    if (key === 'master') this.enabled.master = Boolean(on);
+    else if (this.enabled[key] !== undefined) this.enabled[key] = Boolean(on);
+    if (!this.ctx) return;
+    if (key === 'master') {
+      this.master.gain.value = on ? 1 : 0;
+    } else if (this.ch[key]) {
+      this.ch[key].gain.value = this.enabled[key] ? this.volume[key] : 0;
+    }
+  }
+
+  setVolume(key, v) {
+    const val = Math.max(0, Math.min(1, v));
+    if (this.volume[key] === undefined) return;
+    this.volume[key] = val;
+    if (this.ctx && this.ch[key] && this.enabled[key]) {
+      this.ch[key].gain.setTargetAtTime(val, this.ctx.currentTime, 0.05);
+    }
+  }
+
+  setPitch(p) {
+    // 允许 ±100% 以上：0.05x ~ 3.0x（极端值会被限幅，避免炸耳）
+    this.pitch = Math.max(0.05, Math.min(3.0, p));
+  }
+
+  setVoiceDelay(sec) {
+    this.voiceDelay = Math.max(0, Math.min(0.8, sec));
+  }
+
+  _can(ch) {
+    return this.ctx && this.enabled.master && this.enabled[ch];
+  }
+
+  /* =========================================================
+   * 情绪参数
+   * ========================================================= */
+
+  /** presetId → 该表情的声学参数 */
+  static profileFor(presetId, cat) {
+    const p = VOICE_PROFILES[presetId];
+    if (p) return Object.assign({ extra: null }, p);
+    const base = VOICE_DEFAULTS[cat] || VOICE_DEFAULTS.basic;
+    return Object.assign({ extra: null }, base);
+  }
+
+  /** 拍击/角色声共同的「这一下」的时间基准 */
+  now() { return this.ctx ? this.ctx.currentTime : 0; }
+
+  /** 设置「当前的说话情绪」；如果手上正有一段角色声在响，实时调整它 */
+  setProfile(profile) {
+    if (!profile) return;
+    this.profile = Object.assign({ pitch: 0, rate: 1, tremolo: 0, breath: 1, volume: 1, extra: null }, profile);
+    this._retuneLive();
+  }
+
+  _retuneLive() {
+    const live = this._live;
+    if (!live || !this.ctx) return;
+    if (this.ctx.currentTime > live.endAt) { this._live = null; return; }
+    const t = this.ctx.currentTime;
+    const p = this.profile;
+    // 音调：直接改振荡器的频率（保留当前音高的偏移比例）
+    const k = Math.pow(1.16, p.pitch) / Math.pow(1.16, live.pitchAtStart || 0);
+    const ratio = Math.max(0.5, Math.min(2.2, k));
+    for (const osc of live.oscs) {
+      const f = osc.frequency.value * ratio;
+      osc.frequency.setTargetAtTime(f, t, 0.04);
+    }
+    // 颤音：改 LFO 的深度
+    const tremAmp = live.base * (0.004 + 0.013 * (p.tremolo || 0));
+    for (const lg of live.lfoGains) lg.gain.setTargetAtTime(tremAmp, t, 0.05);
+    // 音量：改这条音的包络末级
+    const vol = Math.max(0, Math.min(2, (p.volume == null ? 1 : p.volume)));
+    if (live.gainNode) live.gainNode.gain.setTargetAtTime(vol, t, 0.05);
+    live.pitchAtStart = p.pitch;
+  }
+
+  /* =========================================================
+   * 道具落地声（硬物轻碰）
+   *
+   * 和果冻拍击声完全不同：没有低频体腔（那是软体才有的共鸣），
+   * 只有很短的高频敲击 + 一点点瓷/木回响，像糖果或饼干掉在盘子上。
+   * ========================================================= */
+  playPropLand(intensity = 0.3) {
+    if (!this.ensure()) return;
+    const now = performance.now();
+    if (now - (this.lastPropLand || 0) < 110) return;   // 全局节流，避免一窝道具乱响
+    this.lastPropLand = now;
+
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const I = Math.max(0.05, Math.min(1, intensity));
+    const rnd = (a, b) => a + Math.random() * (b - a);
+
+    // ① 敲击：极短的高频噪声（硬碰硬）
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.playbackRate.value = rnd(1.6, 2.4);
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = rnd(1800, 3200);
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.0001, t);
+    ng.gain.linearRampToValueAtTime(0.30 * I, t + 0.002);
+    ng.gain.exponentialRampToValueAtTime(0.0001, t + rnd(0.045, 0.085));
+    src.connect(hp).connect(ng).connect(this.ch.slap);
+    src.start(t);
+    src.stop(t + 0.12);
+
+    // ② 一点点瓷/木回响（极短正弦，频率偏高，没有体腔感）
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    const f0 = rnd(520, 900);
+    osc.frequency.setValueAtTime(f0, t);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 0.55, t + 0.06);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.linearRampToValueAtTime(0.16 * I, t + 0.004);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + rnd(0.07, 0.12));
+    osc.connect(og).connect(this.ch.slap);
+    osc.start(t);
+    osc.stop(t + 0.16);
+  }
+
+  /* =========================================================
+   * 果冻拍击声
+   * ========================================================= */
+  playSlap(intensity = 0.6) {
+    if (!this.ensure() || !this._can('slap')) return;
+    const now = performance.now();
+    // 轻响（拖拽摩擦）允许更密的触发，重拍才用 70ms 节流
+    const gap = intensity < 0.35 ? 90 : 70;
+    if (now - this.lastSlap < gap) return;
+    this.lastSlap = now;
+
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const I = Math.max(0.05, Math.min(1, intensity));
+    const rnd = (a, b) => a + Math.random() * (b - a);
+
+    // ① 气流噪声：带通扫频
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.playbackRate.value = rnd(0.9, 1.1);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(rnd(1500, 2200), t);
+    bp.frequency.exponentialRampToValueAtTime(rnd(220, 380), t + rnd(0.09, 0.16));
+    bp.Q.value = rnd(1.1, 2.2);
+    const ng = ctx.createGain();
+    const peak = 0.55 * (0.35 + 0.65 * I);
+    ng.gain.setValueAtTime(0.0001, t);
+    ng.gain.linearRampToValueAtTime(peak, t + 0.006);
+    ng.gain.exponentialRampToValueAtTime(0.0001, t + rnd(0.10, 0.20));
+    src.connect(bp).connect(ng).connect(this.ch.slap);
+    src.start(t);
+    src.stop(t + 0.32);
+
+    // ② 低频体腔
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    const f0 = rnd(95, 145) * (1 + 0.25 * I);
+    osc.frequency.setValueAtTime(f0, t);
+    osc.frequency.exponentialRampToValueAtTime(f0 * 0.62, t + rnd(0.10, 0.18));
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t);
+    og.gain.linearRampToValueAtTime(0.42 * (0.3 + 0.7 * I), t + 0.012);
+    og.gain.exponentialRampToValueAtTime(0.0001, t + rnd(0.14, 0.26));
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = rnd(500, 900);
+    osc.connect(lp).connect(og).connect(this.ch.slap);
+    osc.start(t);
+    osc.stop(t + 0.30);
+
+    // ③ 高频脆响
+    if (Math.random() < 0.55) {
+      const o2 = ctx.createOscillator();
+      o2.type = 'triangle';
+      o2.frequency.setValueAtTime(rnd(700, 1100), t + 0.004);
+      o2.frequency.exponentialRampToValueAtTime(rnd(260, 380), t + 0.05);
+      const g2 = ctx.createGain();
+      g2.gain.setValueAtTime(0.0001, t + 0.004);
+      g2.gain.linearRampToValueAtTime(0.16 * I, t + 0.010);
+      g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.06);
+      o2.connect(g2).connect(this.ch.slap);
+      o2.start(t + 0.004);
+      o2.stop(t + 0.09);
+    }
+  }
+
+  /* =========================================================
+   * 副语言小音效（吸气 / 抽气 / 呼气 / 笑尾）
+   * ========================================================= */
+  _breathNoise(tIn, dur, freqFrom, freqTo, gain, rate, chName) {
+    if (!this.noiseBuf) return;
+    const ctx = this.ctx;
+    const dest = this.ch[chName || 'voice'] || this.ch.voice;
+    // AudioParam 不接受负数时间：一律钳到 0 以上（前置吸气会用到 t-0.16）
+    const t = Math.max(0, tIn);
+    const ns = ctx.createBufferSource();
+    ns.buffer = this.noiseBuf;
+    ns.playbackRate.value = rate || 1.0;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(freqFrom, t);
+    f.frequency.exponentialRampToValueAtTime(freqTo, t + dur);
+    f.Q.value = 1.2;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(gain, t + dur * 0.35);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    ns.connect(f).connect(g).connect(dest);
+    ns.start(t);
+    ns.stop(t + dur + 0.05);
+  }
+
+  /* =========================================================
+   * 角色声
+   *   profile: 见 voice.profiles.js
+   * ========================================================= */
+  playVoice(profile, intensity = 0.6, flavor, atTime) {
+    if (!this.ensure() || !this._can('voice')) return;
+    const now = performance.now();
+    if (now - this.lastVoice < 110) return;
+    this.lastVoice = now;
+
+    const p = Object.assign({ pitch: 0, rate: 1, tremolo: 0, breath: 1, volume: 1, extra: null },
+      profile || this.profile);
+    this.profile = p;
+
+    const ctx = this.ctx;
+    // atTime：以「拍击开始的那一刻」为基准的相对起点；
+    // 不传就以现在的 currentTime 为起点。这样「延后」永远是相对拍击的，
+    // 不会被调用次序 / 帧延迟吃掉。
+    const t0 = Math.max(
+      0,
+      (atTime == null ? ctx.currentTime : Math.max(ctx.currentTime, atTime)) + 0.01 + this.voiceDelay
+    );
+    const rnd = (a, b) => a + Math.random() * (b - a);
+
+    const I = Math.max(0, Math.min(1, intensity));
+    const kinds = ['open', 'hum', 'sigh'];
+    const kind = flavor || kinds[Math.floor(Math.random() * kinds.length)];
+
+    // 音调：-1.2..+1.2 → 约 ±20%
+    const f0 = 208 * Math.pow(1.16, p.pitch) * this.pitch * rnd(0.95, 1.05)
+      * (kind === 'hum' ? 0.94 : kind === 'sigh' ? 0.90 : 1.0);
+
+    // 语速：rate>1 → 更短
+    const baseLen = 0.30 * (kind === 'hum' ? 1.5 : kind === 'sigh' ? 1.3 : 1.0);
+    const dur0 = Math.max(0.09, baseLen / Math.max(0.55, p.rate)) * (0.92 + 0.12 * I) * rnd(0.92, 1.10);
+
+    // 前置动作
+    if (p.extra === 'inhale' || p.extra === 'gasp') {
+      this._breathNoise(Math.max(0, t0 - 0.16), 0.15, 2400, 3200, 0.10 * (0.5 + I), 1.4);
+    }
+
+    // 抽泣 / 卡顿：把发声拆成几段
+    const bursts = [];
+    if (p.extra === 'sob') {
+      const n = 3;
+      const seg = dur0 / (n + 0.6);
+      for (let i = 0; i < n; i++) {
+        bursts.push({ start: t0 + i * seg * 1.25, dur: seg });
+        if (i < n - 1) this._breathNoise(t0 + i * seg * 1.25 + seg * 0.85, 0.09, 900, 1500, 0.09, 1.3);
+      }
+    } else if (p.extra === 'pause' && Math.random() < 0.75) {
+      const seg = dur0 * 0.55;
+      bursts.push({ start: t0, dur: seg });
+      bursts.push({ start: t0 + seg + 0.14, dur: dar(dur0 * 0.45) });
+    } else {
+      bursts.push({ start: t0, dur: dur0 });
+    }
+    function dar(x) { return Math.max(0.07, x); }
+
+    const oscs = [];
+    const lfoGains = [];
+    let lastEnd = t0 + dur0;
+
+    for (let bi = 0; bi < bursts.length; bi++) {
+      const b = bursts[bi];
+      const t = b.start;
+      const dur = b.dur;
+
+      const mix = ctx.createGain();
+      mix.gain.value = 0.30 * (0.4 + 0.6 * I);
+
+      const formant = ctx.createBiquadFilter();
+      formant.type = 'bandpass';
+      const fm = kind === 'hum' ? rnd(420, 560) : kind === 'sigh' ? rnd(600, 800) : rnd(760, 1000);
+      formant.frequency.setValueAtTime(fm, t);
+      formant.frequency.linearRampToValueAtTime(fm * 1.15, t + dur);
+      formant.Q.value = kind === 'hum' ? 5.0 : 3.2;
+
+      const tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass';
+      const husky = p.extra === 'husky';
+      tone.frequency.setValueAtTime((husky ? 1300 : 1800), t);
+      tone.frequency.linearRampToValueAtTime((husky ? 700 : 900), t + dur);
+
+      // 音调走势：随情绪上扬 / 下沉
+      const glide = p.pitch >= 0 ? 1 + 0.06 * Math.min(1.2, p.pitch) : 1 + 0.05 * Math.max(-1.2, p.pitch);
+      const wob = p.extra === 'wobble';
+
+      for (let i = 0; i < 2; i++) {
+        const osc = ctx.createOscillator();
+        osc.type = i === 0 ? 'sine' : 'triangle';
+        const base = f0 * (i === 0 ? 1 : 1.006);
+        osc.frequency.setValueAtTime(base, t);
+        osc.frequency.linearRampToValueAtTime(base * glide, t + dur * 0.7);
+        osc.frequency.linearRampToValueAtTime(base * (1 + (glide - 1) * 0.3), t + dur);
+
+        // 颤音（0~10）
+        const trem = Math.max(0, Math.min(10, p.tremolo || 0));
+        if (trem > 0 || wob) {
+          const lfo = ctx.createOscillator();
+          lfo.type = 'sine';
+          lfo.frequency.value = wob
+            ? rnd(1.0, 1.8)
+            : 4.5 + trem * 0.55 + rnd(-0.3, 0.3);
+          const lg = ctx.createGain();
+          lg.gain.value = base * (wob ? 0.06 : (0.004 + 0.013 * trem));
+          lfo.connect(lg).connect(osc.frequency);
+          lfo.start(t);
+          lfo.stop(t + dur + 0.05);
+          lfoGains.push(lg);
+        }
+        osc.connect(mix);
+        osc.start(t);
+        osc.stop(t + dur + 0.05);
+        oscs.push(osc);
+      }
+
+      // 包络
+      const env = ctx.createGain();
+      const vol = Math.max(0, Math.min(2, p.volume == null ? 1 : p.volume));
+      const fadeOut = p.extra === 'fade';
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(vol, t + Math.max(0.02, 0.06 / Math.max(0.6, p.rate)));
+      env.gain.setValueAtTime(vol, t + dur * 0.6);
+      if (fadeOut) {
+        env.gain.linearRampToValueAtTime(0.0001, t + dur * 1.5);
+      } else {
+        env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      }
+      mix.connect(formant).connect(tone).connect(env).connect(this.ch.voice);
+
+      // 气声（0~10）：混一段噪声进发声
+      const bAmt = Math.max(0, Math.min(10, p.breath == null ? 0 : p.breath));
+      if (bAmt > 0.5) {
+        this._breathNoise(t + 0.01, dur * 0.95, 1800 + bAmt * 60, 900 + bAmt * 30, 0.014 * bAmt * (0.4 + I), 1.2);
+      }
+      if (husky) this._breathNoise(t, dur, 2600, 1600, 0.05, 0.8);
+
+      lastEnd = Math.max(lastEnd, t + dur * (fadeOut ? 1.5 : 1.0));
+    }
+
+    // 句尾短笑
+    if (p.extra === 'laugh') {
+      for (let i = 0; i < 3; i++) {
+        const lt = lastEnd + 0.02 + i * 0.085;
+        const o = ctx.createOscillator();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(f0 * 1.25, lt);
+        o.frequency.exponentialRampToValueAtTime(f0 * 0.95, lt + 0.06);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, lt);
+        g.gain.linearRampToValueAtTime(0.16 * (0.5 + I), lt + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, lt + 0.065);
+        o.connect(g).connect(this.ch.voice);
+        o.start(lt); o.stop(lt + 0.08);
+      }
+      lastEnd += 0.3;
+    }
+    // 叹气 / 哈欠的长呼气
+    if (p.extra === 'yawn' || p.extra === 'sigh') {
+      const long = p.extra === 'yawn' ? 0.9 : 0.5;
+      this._breathNoise(Math.max(0, lastEnd - 0.05), long, 800, 260, p.extra === 'yawn' ? 0.13 : 0.08, 0.75);
+      lastEnd += long;
+    }
+    if (p.extra === 'whisper') {
+      this._breathNoise(t0, dur0 * 1.1, 2600, 1800, 0.06, 1.1);
+    }
+
+    this._live = {
+      oscs, lfoGains,
+      gainNode: null,
+      base: f0,
+      pitchAtStart: p.pitch,
+      endAt: lastEnd,
+    };
+  }
+
+  /* =========================================================
+   * 哼曲调（音符符号出现时）
+   * ========================================================= */
+  playHumm(profile) {
+    if (!this.ensure() || !this._can('voice')) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.02 + this.voiceDelay;
+    const p = Object.assign({ pitch: 0, rate: 1, tremolo: 1.5, breath: 2, volume: 0.95 }, profile || this.profile);
+    const rnd = (a, b) => a + Math.random() * (b - a);
+
+    const tune = HUMMED_TUNES[Math.floor(Math.random() * HUMMED_TUNES.length)];
+    const baseF = 260 * Math.pow(1.16, p.pitch) * this.pitch * rnd(0.96, 1.04);
+    const noteDur = Math.max(0.08, 0.17 / Math.max(0.7, p.rate)) * rnd(0.9, 1.15);
+
+    const mix = ctx.createGain();
+    mix.gain.value = 0.26 * (p.volume == null ? 1 : p.volume);
+    const formant = ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.value = rnd(600, 900);
+    formant.Q.value = 3.0;
+    mix.connect(formant).connect(this.ch.voice);
+
+    let end = t;
+    for (let i = 0; i < tune.length; i++) {
+      const semis = tune[i];
+      const nt = t + i * noteDur * 1.05;
+      const f = baseF * Math.pow(2, semis / 12);
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f, nt);
+      o.frequency.linearRampToValueAtTime(f * 1.02, nt + noteDur * 0.9);
+      // 轻微颤音（哼唱天然会抖一点）
+      const lfo = ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.value = rnd(5.0, 6.6);
+      const lg = ctx.createGain();
+      lg.gain.value = f * 0.008;
+      lfo.connect(lg).connect(o.frequency);
+      lfo.start(nt); lfo.stop(nt + noteDur * 1.2);
+
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, nt);
+      g.gain.linearRampToValueAtTime(1, nt + 0.03);
+      g.gain.setValueAtTime(1, nt + noteDur * 0.55);
+      g.gain.exponentialRampToValueAtTime(0.0001, nt + noteDur);
+      o.connect(g).connect(mix);
+      o.start(nt); o.stop(nt + noteDur * 1.05);
+      end = nt + noteDur;
+    }
+    this._live = { oscs: [], lfoGains: [], gainNode: null, base: baseF, pitchAtStart: p.pitch, endAt: end + 0.1 };
+  }
+
+  /* =========================================================
+   * 台词：把一句话「念」出来（不带真实语音，只有音节节奏）
+   *   · 按文字长短切成若干音节，每个音节一个短元音似的音
+   *   · 音高走向跟着语气走：句尾问号上扬、感叹号整体抬高、
+   *     省略号往下拖、句号平落
+   *   · 情绪参数（pitch / rate / tremolo / breath）继续生效，
+   *     所以「开心时说话」和「难过时说话」听起来是两个人
+   * 返回预计念完的时间（秒），方便气泡对齐着自动消失。
+   * ========================================================= */
+  speakLine(text, profile, opts = {}) {
+    if (!this.ensure() || !this._can('voice')) return 0;
+    const raw = String(text || '').trim();
+    if (!raw) return 0;
+    const ctx = this.ctx;
+    const p = Object.assign({ pitch: 0, rate: 1, tremolo: 0, breath: 1, volume: 1, extra: null },
+      profile || this.profile);
+    this.profile = p;
+    const rnd = (a, b) => a + Math.random() * (b - a);
+
+    // ---- 切成音节 ----
+    // 中文按「一个字一个音节」，英文按「一个词一个音节」，
+    // 标点单独成「停顿」，让语气有呼吸感。
+    const isCJK = /[\u4e00-\u9fff]/.test(raw);
+    let units = [];
+    if (isCJK) {
+      for (const ch of raw) {
+        if (/[\u4e00-\u9fff]/.test(ch)) units.push({ k: 'syl', ch });
+        else if (/[，,、;；]/.test(ch)) units.push({ k: 'pause', w: 0.55 });
+        else if (/[。.！!？?…]/.test(ch)) units.push({ k: 'pause', w: 1.0, end: ch });
+        else if (/\s/.test(ch)) units.push({ k: 'pause', w: 0.28 });
+      }
+    } else {
+      const words = raw.split(/\s+/);
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (!w) continue;
+        let tail = '';
+        let core = w;
+        while (core && /[.,!?;:…—"']$/.test(core)) { tail = core.slice(-1) + tail; core = core.slice(0, -1); }
+        if (core) {
+          const syls = Math.max(1, Math.min(4, Math.round(core.length / 3)));
+          for (let s = 0; s < syls; s++) units.push({ k: 'syl', ch: '', accent: s === 0 ? 1.15 : 0.9 });
+        }
+        if (tail) {
+          for (const ch of tail) {
+            if (/[.,;:]/.test(ch)) units.push({ k: 'pause', w: 0.4 });
+            else units.push({ k: 'pause', w: 0.9, end: ch });
+          }
+        } else {
+          units.push({ k: 'pause', w: 0.16 });
+        }
+      }
+    }
+    // 去掉句首停顿
+    while (units.length && units[0].k === 'pause') units.shift();
+    if (!units.length) return 0;
+
+    // ---- 语气 ----
+    const tailCh = raw.slice(-1);
+    const isQuestion = /[？?]/.test(tailCh) || /[吗呢吧]$/.test(raw);
+    const isExclaim = /[！!]/.test(tailCh);
+    const isTrail = /[…]$/.test(raw) || /\.\.\.$/.test(raw);
+    const sad = (p.pitch || 0) < -0.15;
+    const bright = (p.pitch || 0) > 0.15;
+
+    // 基础音高：情绪参数 + 语气
+    let f0 = 214 * Math.pow(1.16, p.pitch) * this.pitch * rnd(0.97, 1.03);
+    if (isExclaim) f0 *= 1.10;
+    if (isQuestion) f0 *= 1.03;
+    if (sad) f0 *= 0.96;
+
+    // 语速：中文约每字 0.13s，英文每音节 0.15s
+    const sylDur = (isCJK ? 0.128 : 0.145) / Math.max(0.6, p.rate) * rnd(0.97, 1.04);
+    const t0 = Math.max(ctx.currentTime + 0.01, opts.at || 0) + this.voiceDelay;
+
+    const master = ctx.createGain();
+    master.gain.value = 0.30 * (p.volume == null ? 1 : p.volume) * (opts.gain == null ? 1 : opts.gain);
+    master.connect(this.ch.voice);
+
+    const trem = Math.min(10, p.tremolo || 0);
+    let t = t0;
+    let sylIndex = 0;
+    const totalSyl = units.filter(u => u.k === 'syl').length || 1;
+    const liveOscs = [];
+    const liveGains = [];
+
+    for (const u of units) {
+      if (u.k === 'pause') {
+        t += (u.w || 0.3) * sylDur * 2.2;
+        continue;
+      }
+      // 进度 0→1，用来做整句的音高走向
+      const prog = sylIndex / Math.max(1, totalSyl - 1);
+      let f = f0 * (u.accent || 1);
+      if (isQuestion) {
+        // 问句：前半沉一点，最后两个音节抬上去
+        f *= prog > 0.72 ? 1.0 + 0.30 * ((prog - 0.72) / 0.28) : 1 - 0.06 * (0.72 - prog) / 0.72;
+      } else if (isExclaim) {
+        f *= 1 + 0.06 * Math.sin(prog * Math.PI);
+      } else if (isTrail || sad) {
+        // 拖尾 / 难过：一路往下滑
+        f *= 1 - 0.20 * prog;
+      } else if (bright) {
+        f *= 1 + 0.10 * prog;
+      } else {
+        f *= 1 - 0.05 * prog;
+      }
+      f *= rnd(0.985, 1.015);
+
+      const dur = sylDur * rnd(0.86, 1.12);
+
+      // 音节本身：正弦 + 三角混合，过一个共振峰带通做出「元音」感
+      const mix = ctx.createGain();
+      mix.gain.value = 0.9;
+      const formant = ctx.createBiquadFilter();
+      formant.type = 'bandpass';
+      formant.frequency.setValueAtTime(rnd(620, 900), t);
+      formant.frequency.linearRampToValueAtTime(rnd(900, 1250), t + dur);
+      formant.Q.value = 2.4;
+      const tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass';
+      tone.frequency.setValueAtTime(p.extra === 'husky' ? 1400 : 2000, t);
+      tone.frequency.linearRampToValueAtTime(p.extra === 'husky' ? 800 : 1100, t + dur);
+
+      const o1 = ctx.createOscillator();
+      o1.type = 'sine';
+      o1.frequency.setValueAtTime(f, t);
+      o1.frequency.linearRampToValueAtTime(f * rnd(0.97, 1.03), t + dur);
+      const o2 = ctx.createOscillator();
+      o2.type = 'triangle';
+      o2.frequency.setValueAtTime(f * 2.01, t);
+      o2.frequency.linearRampToValueAtTime(f * 2.01 * rnd(0.97, 1.03), t + dur);
+      const g2 = ctx.createGain();
+      g2.gain.value = 0.22;
+
+      if (trem > 0) {
+        const lfo = ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.value = 5 + trem * 0.5;
+        const lg = ctx.createGain();
+        lg.gain.value = f * (0.004 + 0.012 * trem);
+        lfo.connect(lg).connect(o1.frequency);
+        lfo.start(t); lfo.stop(t + dur + 0.02);
+        liveGains.push(lg);
+      }
+
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(1, t + Math.min(0.035, dur * 0.35));
+      env.gain.setValueAtTime(1, t + dur * 0.62);
+      env.gain.exponentialRampToValueAtTime(0.0008, t + dur * 1.02);
+
+      o1.connect(env);
+      o2.connect(g2).connect(env);
+      env.connect(mix).connect(formant).connect(tone).connect(master);
+
+      o1.start(t); o1.stop(t + dur + 0.03);
+      o2.start(t); o2.stop(t + dur + 0.03);
+      liveOscs.push(o1, o2);
+
+      // 气声：气声参数大的情绪（哭、急）会夹一点
+      if ((p.breath || 0) > 3 && sylIndex % 3 === 1) {
+        this._breathNoise(t, dur * 1.2, 2200, 1400, 0.02 * p.breath, 1.35);
+      }
+
+      t += dur * 1.0 + 0.012;
+      sylIndex++;
+    }
+
+    const endAt = t;
+    this._live = {
+      oscs: liveOscs, lfoGains: liveGains, gainNode: master,
+      base: f0, pitchAtStart: p.pitch, endAt
+    };
+    return Math.max(0, endAt - ctx.currentTime);
+  }
+
+  /* =========================================================
+   * 待机音
+   * ========================================================= */
+  /**
+   * 待机音频率：0 = 永远不主动出声，0.5 = 默认，1 = 大约每 4~7 秒就出一次。
+   * 只改下一次的间隔，不打断正在响的声音。
+   */
+  setIdleRate(rate) {
+    this.idleRate = Math.max(0, Math.min(1, rate));
+    if (this.idleRate <= 0.02) {
+      this.idleTimer = 1e9;      // 拉到最左就彻底安静
+      return;
+    }
+    this.idleTimer = Math.min(this.idleTimer, this._idleGap());
+  }
+
+  /** 按频率算一个间隔（秒）：频率越低间隔越长，但不是线性，避免「几乎不出声」 */
+  _idleGap() {
+    const r = Math.max(0, Math.min(1, this.idleRate == null ? 0.5 : this.idleRate));
+    if (r <= 0.02) return 1e9;
+    // 0.02 → 约 44s；0.5（默认）→ 约 15s，和以前的手感一致；1 → 约 5.5s
+    const base = 4.5 + (1 - r) * (1 - r) * 33;
+    return base + Math.random() * base * 0.45;
+  }
+
+  updateIdle(dt, opts = {}) {
+    if (!this.ctx) return;
+    if (this.idleRate == null) this.idleRate = 0.5;
+    if (this.idleRate <= 0.02) return;
+    if (this.idleTimer == null) this.idleTimer = this._idleGap();
+    if (opts.busy) {
+      this.idleTimer = 7 + Math.random() * 9;
+      return;
+    }
+    this.idleTimer -= dt;
+    if (this.idleTimer > 0) return;
+    this.idleTimer = this._idleGap();
+    if (!this._can('idle')) return;
+
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.02 + this.voiceDelay * 0.5;
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    // 画面上有音符特效时不要轻哼，否则听起来就像「特效在哼小调」
+    const allowHum = opts.allowHum !== false;
+    const kind = allowHum ? Math.random() : 0.45 + Math.random() * 0.55;
+    // 待机音本来就轻，这里给足增益，否则在正常环境下几乎听不到
+    const g = ctx.createGain();
+    g.gain.value = 0.42;
+    g.connect(this.ch.idle);
+
+    if (kind < 0.45) {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      const f0 = rnd(170, 215) * this.pitch;
+      o.frequency.setValueAtTime(f0, t);
+      o.frequency.linearRampToValueAtTime(f0 * 0.94, t + 0.45);
+      const e = ctx.createGain();
+      e.gain.setValueAtTime(0.0001, t);
+      e.gain.linearRampToValueAtTime(1.0, t + 0.14);
+      e.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = rnd(380, 520);
+      bp.Q.value = 4.0;
+      o.connect(bp).connect(e).connect(g);
+      o.start(t); o.stop(t + 0.6);
+    } else if (kind < 0.8) {
+      this._breathNoise(t, 0.6, rnd(700, 1000), rnd(300, 420), 0.9, rnd(0.7, 1.0), 'idle');
+    } else {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      const f0 = rnd(60, 90);
+      o.frequency.setValueAtTime(f0 * 1.4, t);
+      o.frequency.exponentialRampToValueAtTime(f0, t + 0.5);
+      const e = ctx.createGain();
+      e.gain.setValueAtTime(0.0001, t);
+      e.gain.linearRampToValueAtTime(0.8, t + 0.18);
+      e.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+      o.connect(e).connect(g);
+      o.start(t); o.stop(t + 0.75);
+    }
+  }
+
+  /* =========================================================
+   * 揪起 / 升空 —— 角色反馈声（也吃情绪参数）
+   * ========================================================= */
+  playGrab(strength = 0.6) {
+    if (!this.ensure()) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.01 + this.voiceDelay;
+    const I = Math.max(0.1, Math.min(1, strength));
+    const p = this.profile;
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const voiceOn = this._can('voice');
+
+    if (voiceOn) {
+      const f0 = 208 * Math.pow(1.16, p.pitch) * this.pitch * (1 + 0.10 * I);
+      const dur = rnd(0.18, 0.28) / Math.max(0.7, p.rate);
+      const mix = ctx.createGain();
+      mix.gain.value = 0.26 * (0.5 + 0.5 * I) * (p.volume == null ? 1 : p.volume);
+      const body = ctx.createBiquadFilter();
+      body.type = 'bandpass';
+      body.frequency.setValueAtTime(rnd(700, 900), t);
+      body.frequency.linearRampToValueAtTime(rnd(950, 1200), t + dur);
+      body.Q.value = 3.0;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f0, t);
+      osc.frequency.linearRampToValueAtTime(f0 * rnd(1.10, 1.20), t + dur * 0.7);
+      const trem = Math.min(10, p.tremolo || 0);
+      if (trem > 0) {
+        const lfo = ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.value = 5 + trem * 0.5;
+        const lg = ctx.createGain();
+        lg.gain.value = f0 * (0.004 + 0.013 * trem);
+        lfo.connect(lg).connect(osc.frequency);
+        lfo.start(t); lfo.stop(t + dur + 0.05);
+      }
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(1, t + 0.03);
+      env.gain.setValueAtTime(1, t + dur * 0.6);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      osc.connect(mix).connect(body).connect(env).connect(this.ch.voice);
+      osc.start(t); osc.stop(t + dur + 0.05);
+      if ((p.breath || 0) > 3) this._breathNoise(t, dur, 2400, 1800, 0.03 * p.breath, 1.4);
+    }
+
+    // Grab feedback is vocal only; impacts are emitted by actual contact events.
+  }
+
+  playLaunch(strength = 0.6) {
+    if (!this.ensure()) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.01 + this.voiceDelay;
+    const I = Math.max(0.1, Math.min(1, strength));
+    const p = this.profile;
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const voiceOn = this._can('voice');
+
+    if (voiceOn) {
+      const kind = Math.random();
+      const dur = rnd(0.42, 0.7) / Math.max(0.7, p.rate);
+      if (kind < 0.65) {
+        const f0 = 208 * Math.pow(1.16, p.pitch) * this.pitch;
+        const mix = ctx.createGain();
+        mix.gain.value = 0.28 * (0.5 + 0.5 * I) * (p.volume == null ? 1 : p.volume);
+        const fm = ctx.createBiquadFilter();
+        fm.type = 'bandpass';
+        fm.frequency.setValueAtTime(rnd(650, 820), t);
+        fm.frequency.linearRampToValueAtTime(rnd(1100, 1500), t + dur);
+        fm.Q.value = 3.4;
+        for (let i = 0; i < 2; i++) {
+          const osc = ctx.createOscillator();
+          osc.type = i ? 'triangle' : 'sine';
+          const base = f0 * (i ? 1.008 : 1);
+          osc.frequency.setValueAtTime(base, t);
+          osc.frequency.linearRampToValueAtTime(base * rnd(1.32, 1.5), t + dur * 0.75);
+          const trem = Math.min(10, p.tremolo || 0);
+          if (trem > 0) {
+            const lfo = ctx.createOscillator();
+            lfo.type = 'sine';
+            lfo.frequency.value = 5 + trem * 0.5;
+            const lg = ctx.createGain();
+            lg.gain.value = base * (0.004 + 0.013 * trem);
+            lfo.connect(lg).connect(osc.frequency);
+            lfo.start(t); lfo.stop(t + dur + 0.05);
+          }
+          osc.connect(mix);
+          osc.start(t); osc.stop(t + dur + 0.05);
+        }
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(1, t + 0.05);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+        mix.connect(fm).connect(env).connect(this.ch.voice);
+        if ((p.breath || 0) > 2) this._breathNoise(t, dur * 0.9, 2600, 1500, 0.02 * p.breath, 1.3);
+      } else {
+        this._breathNoise(t, dur, rnd(500, 700), rnd(1600, 2200), 0.16 * (0.5 + I), rnd(0.9, 1.3));
+      }
+    }
+    // Lifting is not an impact; keep the launch voice without an extra slap.
+  }
+}
+
+/** 全局单例 */
+export const puddingAudio = new PuddingAudio();
