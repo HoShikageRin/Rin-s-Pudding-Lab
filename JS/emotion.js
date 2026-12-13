@@ -1751,12 +1751,39 @@ function iconShape(ctx, drawPath, fill, lw) {
   ctx.beginPath();
   drawPath();
   if (fill) {
+    // fill 会隐式闭合，stroke 不会；显式闭合让两者共用同一个外轮廓。
+    ctx.closePath();
     ctx.fillStyle = fill;
     ctx.fill();
   }
   ctx.lineWidth = lw == null ? ICON_LW : lw;
   ctx.strokeStyle = withAlpha(ICON_INK, 0.92);
   ctx.stroke();
+}
+
+/** 图标先在透明层上画完整，再一次合成；半透明时接点不会重复累积 alpha。 */
+const iconLayers = new WeakMap();
+function iconGroup(ctx, draw) {
+  let layer = iconLayers.get(ctx);
+  if (!layer) {
+    layer = document.createElement('canvas');
+    iconLayers.set(ctx, layer);
+  }
+  if (layer.width !== ctx.canvas.width) layer.width = ctx.canvas.width;
+  if (layer.height !== ctx.canvas.height) layer.height = ctx.canvas.height;
+  const paint = layer.getContext('2d');
+  paint.setTransform(1, 0, 0, 1, 0, 0);
+  paint.clearRect(0, 0, layer.width, layer.height);
+  paint.save();
+  paint.setTransform(ctx.getTransform());
+  paint.lineCap = 'round';
+  paint.lineJoin = 'round';
+  draw(paint);
+  paint.restore();
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(layer, 0, 0);
+  ctx.restore();
 }
 
 /** 圆头描边折线 / 曲线 */
@@ -1931,40 +1958,27 @@ function decoZzz(ctx, o, rnd) {
 }
 
 function decoQuestion(ctx, o, rnd) {
-  // 问号：一段顺滑的钩 + 下方圆点。
-  //
-  // 【左右镜像修正】以前这里靠「画完再整体 scale(-1,1)」来把反的弧翻回来，
-  // 结果翻出来的钩收在**右侧三点钟方向**，而下面那笔竖线画在**中轴**上，
-  // 两者根本没接上 —— 看上去是个断开的钩加一根飞线，也就是用户说的
-  // 「问号左右镜像」的怪样子。
-  //
-  // 现在直接把弧的角度写成正确的样子，不再依赖镜像变换：
-  //   起点 0.83π（约八点钟，左下）
-  //   终点 2.5π （正好六点钟，弧线在那里收回到中轴，与竖笔接上）
-  // 缺掉的那段是 90°~150°，即开口朝左下 —— 这才是正常问号的方向。
-  // 竖笔从弧的收笔点往下短短一竖，末端的点在更下面。
   const col = '#BBDDF0';
   const cx = 80.4, cy = 23.0, rx = 3.9, ry = 3.5;
-  const arcPath = () => {
-    ctx.ellipse(cx, cy, rx, ry, 0, Math.PI * 0.83, Math.PI * 2.5);
-    // 收笔向下短短一竖（从六点钟位置垂直落下）
-    ctx.moveTo(cx, cy + ry);
-    ctx.lineTo(cx, cy + ry * 1.32);
-  };
-  ctx.save();
-  ctx.lineCap = 'round';
-
-  ctx.beginPath(); arcPath();
-  ctx.lineWidth = 3.35;
-  ctx.strokeStyle = withAlpha(ICON_INK, 0.9);
-  ctx.stroke();
-  ctx.beginPath(); arcPath();
-  ctx.lineWidth = 2.15;
-  ctx.strokeStyle = col;
-  ctx.stroke();
-  // 点
-  iconShape(ctx, () => { ctx.arc(cx, cy + ry * 1.95, 1.6, 0, TAU); }, col, 0.5);
-  ctx.restore();
+  iconGroup(ctx, paint => {
+    // 左端向上绕过顶部、右侧，再收回中轴；所有连接点共享切线。
+    // 旧 ellipse 顺时针绕了近一圈，在底部再接独立竖线，会产生直角和接缝。
+    const hook = () => {
+      paint.moveTo(cx - rx, cy - 0.2);
+      paint.bezierCurveTo(cx - rx, cy - ry * 1.32, cx + rx, cy - ry * 1.32, cx + rx, cy - 0.2);
+      paint.bezierCurveTo(cx + rx, cy + 1.7, cx, cy + 1.7, cx, cy + 3.8);
+      paint.lineTo(cx, cy + 4.2);
+    };
+    paint.beginPath(); hook();
+    paint.lineWidth = 3.35;
+    paint.strokeStyle = withAlpha(ICON_INK, 0.9);
+    paint.stroke();
+    paint.lineWidth = 2.15;
+    paint.strokeStyle = col;
+    paint.stroke();
+    // 与收笔留出透明空隙，避免圆点和钩的描边相碰。
+    iconShape(paint, () => { paint.arc(cx, cy + ry * 2.35, 1.6, 0, TAU); }, col, 0.5);
+  });
 }
 
 function decoFlush(ctx, o, rnd) {
@@ -1997,38 +2011,44 @@ function decoFlush(ctx, o, rnd) {
 }
 
 function decoNotes(ctx, o, rnd) {
-  // 八分音符：一个符头（左下）+ 符干（竖直）+ 符尾（右上方向下的钩）
-  // 三段分开画，头和尾不相碰，不会糊成一团
   const head = '#F5D98A';
   const stem = mixHex(o.mouth, '#F2A7A7', 0.5);
-  const bx = 77.0, by = 30.0;          // 符头中心
-  const hx = 2.15, hy = 1.65;          // 符头半径
-  const topX = bx + hx * 0.86, topY = 28.2 - 7.4;   // 符干顶端
+  const bx = 77.0, by = 30.0;
+  const hx = 2.15, hy = 1.65;
+  const topX = bx + hx * 0.86, topY = 28.2 - 7.4;
 
-  ctx.save();
-  // 符干（从符头右缘往上）
-  const stemPath = () => {
-    ctx.moveTo(bx + hx * 0.86, by - hy * 0.55);
-    ctx.lineTo(topX, topY);
-  };
-  ctx.beginPath(); stemPath();
-  ctx.lineWidth = 2.35; ctx.strokeStyle = withAlpha(ICON_INK, 0.9); ctx.stroke();
-  ctx.beginPath(); stemPath();
-  ctx.lineWidth = 1.35; ctx.strokeStyle = stem; ctx.stroke();
-
-  // 符尾（从符干顶端向右下弯一段，末端停在半空）
-  const flagPath = () => {
-    ctx.moveTo(topX, topY);
-    ctx.quadraticCurveTo(topX + 4.6, topY + 1.1, topX + 4.2, topY + 4.4);
-  };
-  ctx.beginPath(); flagPath();
-  ctx.lineWidth = 2.35; ctx.strokeStyle = withAlpha(ICON_INK, 0.9); ctx.stroke();
-  ctx.beginPath(); flagPath();
-  ctx.lineWidth = 1.35; ctx.strokeStyle = stem; ctx.stroke();
-
-  // 符头
-  iconShape(ctx, () => { ctx.ellipse(bx, by, hx, hy, -0.36, 0, TAU); }, head, 0.5);
-  ctx.restore();
+  iconGroup(ctx, paint => {
+    // 一个闭合轮廓同时围住符头、符干、符尾，不在内部接点描边。
+    const silhouette = () => {
+      paint.beginPath();
+      paint.moveTo(topX - 0.675, by - 1.9);
+      paint.lineTo(topX - 0.675, topY + 0.3);
+      paint.quadraticCurveTo(topX - 0.675, topY - 0.82, topX + 0.48, topY - 0.52);
+      paint.bezierCurveTo(topX + 3.5, topY + 0.2, topX + 5.2, topY + 1.9, topX + 4.86, topY + 4.48);
+      paint.bezierCurveTo(topX + 4.72, topY + 5.4, topX + 3.5, topY + 5.22, topX + 3.53, topY + 4.3);
+      paint.bezierCurveTo(topX + 3.8, topY + 2.5, topX + 2.4, topY + 1.38, topX + 0.675, topY + 0.94);
+      paint.lineTo(topX + 0.675, by - 0.35);
+      paint.bezierCurveTo(topX + 0.675, by + 0.8, bx + 1.3, by + 1.75, bx - 0.35, by + 1.75);
+      paint.bezierCurveTo(bx - 3.5, by + 1.75, bx - 2.4, by - 1.65, bx + 0.35, by - 1.75);
+      paint.quadraticCurveTo(bx + 0.85, by - 1.8, topX - 0.675, by - 1.9);
+      paint.closePath();
+    };
+    silhouette();
+    paint.fillStyle = stem;
+    paint.fill();
+    // 裁切内的颜色平滑过渡；只改变配色，不添加第二条内部轮廓。
+    paint.save();
+    paint.clip();
+    const color = paint.createLinearGradient(0, by - hy - 0.65, 0, by - hy + 0.65);
+    color.addColorStop(0, stem);
+    color.addColorStop(1, head);
+    paint.fillStyle = color;
+    paint.fillRect(bx - hx - 2, by - hy - 0.65, hx * 2 + 4, hy * 2 + 2);
+    paint.restore();
+    paint.lineWidth = 0.5;
+    paint.strokeStyle = withAlpha(ICON_INK, 0.92);
+    paint.stroke();
+  });
 }
 
 function decoDizzy(ctx, o, rnd) {
@@ -2168,14 +2188,15 @@ function drawAccessories(ctx, o, items, rnd) {
       if (it.rot) ctx.rotate(it.rot);
       if (it.scale !== 1) ctx.scale(it.scale, it.scale);
       ctx.translate(-a[0], -a[1]);
-      drawFn();
+      // 每个配饰的颜色、描边先画为整体，外层 alpha 只合成一次。
+      iconGroup(ctx, drawFn);
       ctx.restore();
     });
   };
 
   for (const it of list) {
     switch (it.sid) {
-      case 'bow': withItem(it, () => {
+      case 'bow': withItem(it, ctx => {
         // 蝴蝶结：两个圆润的环 + 中间方结 + 下摆（参考图蝴蝶结那格）
         const c = mixHex(o.blush, '#F2A0B4', 0.55);
         const K = 1.55 * accScale;
@@ -2200,7 +2221,7 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.restore();
       }); break;
 
-      case 'flower': withItem(it, () => {
+      case 'flower': withItem(it, ctx => {
         // 小花：五片粉瓣 + 米黄花心（参考图小花那格）
         const petal = mixHex(o.blush, '#F3AEBF', 0.5);
         const heart = '#F2D98F';
@@ -2217,7 +2238,7 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.restore();
       }); break;
 
-      case 'star': withItem(it, () => {
+      case 'star': withItem(it, ctx => {
         // 星星夹：圆角五角星 + 后面一根细发夹（参考图星星夹那格）
         const gold = '#F5D98A';
         const K = 1.45 * accScale;
@@ -2235,12 +2256,12 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.restore();
       }); break;
 
-      case 'drop': withItem(it, () => {
+      case 'drop': withItem(it, ctx => {
         // 小水滴：一颗大蓝水滴（参考图小水滴那格）
         iconDrop(ctx, cx, L.eyeY + 0.6, 2.05 * accScale, '#BEDFF2', 1.05);
       }); break;
 
-      case 'sprout': withItem(it, () => {
+      case 'sprout': withItem(it, ctx => {
         // 小芽：两根绿芽叶 + 短茎（参考图小芽那格）
         const leaf = mixHex('#9BD08A', o.blush, 0.05);
         const K = 1.5 * accScale;
@@ -2256,7 +2277,7 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.restore();
       }); break;
 
-      case 'cherry': withItem(it, () => {
+      case 'cherry': withItem(it, ctx => {
         // 小樱桃：两粒圆润红果 + 细梗 + 小叶子
         const berryCol = mixHex('#F0576A', o.blush, 0.20);
         const K = 1.15 * accScale;
@@ -2282,7 +2303,7 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.restore();
       }); break;
 
-      case 'bell': withItem(it, () => {
+      case 'bell': withItem(it, ctx => {
         // 小铃铛：钟形 + 顶环 + 底沿 + 锤丸
         const bellCol = '#EFC86E';
         const K = 1.25 * accScale;
@@ -2311,7 +2332,7 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.restore();
       }); break;
 
-      case 'ribbon': withItem(it, () => {
+      case 'ribbon': withItem(it, ctx => {
         // 细缎带：上方蝴蝶结 + 下方长缎带（参考图细缎带那格）
         const c = mixHex(o.blush, '#F2A0B4', 0.5);
         const K = 1.25 * accScale;
@@ -2342,23 +2363,27 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.restore();
       }); break;
 
-      case 'cloud': withItem(it, () => {
+      case 'cloud': withItem(it, ctx => {
         // 小云朵：三团圆弧 + 底边（参考图小云朵那格）
         const K = 1.35 * accScale;
         ctx.save();
         ctx.translate(cx, L.eyeY);
         ctx.scale(K, K);
         iconShape(ctx, () => {
-          ctx.arc(-1.5, 0.35, 1.15, Math.PI * 0.55, Math.PI * 1.75);
-          ctx.arc(-0.35, -0.55, 1.35, Math.PI * 0.95, Math.PI * 1.95);
-          ctx.arc(1.1, -0.2, 1.2, Math.PI * 1.15, Math.PI * 2.35);
-          ctx.arc(1.75, 0.55, 0.95, Math.PI * 1.5, Math.PI * 0.55);
-          ctx.lineTo(-1.5, 1.25);
+          // 连续闭合轮廓，避免不同圆心的 arc 被隐式直线接起来。
+          ctx.moveTo(-1.55, 1.3);
+          ctx.bezierCurveTo(-2.95, 1.3, -3.0, -0.65, -1.75, -0.7);
+          ctx.bezierCurveTo(-1.45, -0.72, -1.28, -0.56, -1.15, -0.76);
+          ctx.bezierCurveTo(-0.88, -1.18, -0.95, -1.9, 0.05, -1.9);
+          ctx.bezierCurveTo(1.05, -1.9, 1.0, -1.18, 1.3, -0.76);
+          ctx.bezierCurveTo(1.44, -0.56, 1.6, -0.72, 1.9, -0.7);
+          ctx.bezierCurveTo(3.15, -0.65, 3.1, 1.3, 1.7, 1.3);
+          ctx.closePath();
         }, '#EAF4FA', 0.42);
         ctx.restore();
       }); break;
 
-      case 'bandaid': withItem(it, () => {
+      case 'bandaid': withItem(it, ctx => {
         // 创可贴：奶油贴面 + 中间白方窗 + 两侧小气孔，外框柔和肉粉
         const bw = 5.4, bh = 2.0;
         ctx.save();
@@ -2382,7 +2407,7 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.restore();
       }); break;
 
-      case 'eyepatch': withItem(it, () => {
+      case 'eyepatch': withItem(it, ctx => {
         // 眼罩：椭圆贴片，外圈半径 = 眼睛半径 × 1.20
         //   生成原点放在表情中心（和 ACC_ANCHOR 一致），想贴到某只眼睛上用 x/y 自己挪
         const ex = cx;
@@ -2403,7 +2428,7 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.restore();
       }); break;
 
-      case 'gauze': withItem(it, () => {
+      case 'gauze': withItem(it, ctx => {
         // 敷料垫：圆角方垫，边长 ≈ 眼睛宽 × 2.1，中心名在表情中心
         const gx = cx;
         const gy = L.eyeY;
@@ -2424,7 +2449,7 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.restore();
       }); break;
 
-      case 'medpatch': withItem(it, () => {
+      case 'medpatch': withItem(it, ctx => {
         // 医用眼罩：方棉垫 + 左右两条横向胶带，中心在表情中心
         const mx = cx;
         const my = L.eyeY;

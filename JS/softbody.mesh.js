@@ -191,7 +191,7 @@ export function buildDomePhysics(radiusAt, opt = {}) {
 /** Bind interior points to actual tetrahedra. Exterior points project to the
  * nearest boundary triangle with nonnegative weights; a separate local offset
  * follows the cell deformation (thin skin) or proper rotation (appendages). */
-export function bindSurface(renderPositions, physics, candidateIndices) {
+export function bindSurface(renderPositions, physics, vertexParts) {
   const nodes=physics._pos || physics.positions || physics.nodes, tets=physics.tets;
   if(!nodes || !tets || !tets.length) throw new Error('Surface binding requires a tetrahedral solid');
   const cells=[], faces=new Map();
@@ -209,7 +209,11 @@ export function bindSurface(renderPositions, physics, candidateIndices) {
     const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
     for(const i of ids)for(let k=0;k<3;k++){min[k]=Math.min(min[k],nodes[i*3+k]);max[k]=Math.max(max[k],nodes[i*3+k]);}
     const index=cells.length;
-    cells.push({ids,inv,origin:[ax,ay,az],min,max,tet:t/4});
+    let part = 0;
+    if (physics.softParts) for (const [id, range] of physics.softParts) {
+      if (t / 4 >= range.tetStart && t / 4 < range.tetStart + range.tetCount) { part = id; break; }
+    }
+    cells.push({ids,inv,origin:[ax,ay,az],min,max,tet:t/4,part});
     for(const f of [[a,b,c],[a,b,d],[a,c,d],[b,c,d]]) {
       const key=f.slice().sort((a,b)=>a-b).join(',');
       const old=faces.get(key); if(old)old.count++;else faces.set(key,{ids:f,cell:index,count:1});
@@ -233,7 +237,16 @@ export function bindSurface(renderPositions, physics, candidateIndices) {
     face.min=[Infinity,Infinity,Infinity];face.max=[-Infinity,-Infinity,-Infinity];
     for(const id of face.ids)for(let k=0;k<3;k++){face.min[k]=Math.min(face.min[k],nodes[id*3+k]);face.max[k]=Math.max(face.max[k],nodes[id*3+k]);}
   }
-  const cellTree=tree(cells.slice()),faceTree=tree(boundary);
+  // Overlapping ear roots must not bind ear skin to the body (or the reverse).
+  // Build separate search trees while sharing the global tet/gradient indexing.
+  const partTrees = new Map();
+  const partIds = new Set(cells.map(cell => cell.part));
+  for (const part of partIds) {
+    partTrees.set(part, {
+      cellTree: tree(cells.filter(cell => cell.part === part)),
+      faceTree: tree(boundary.filter(face => cells[face.cell].part === part)),
+    });
+  }
   const boxDistance=(p,box)=>{
     let d=0;for(let k=0;k<3;k++){const q=Math.max(box.min[k]-p[k],0,p[k]-box.max[k]);d+=q*q;}return d;
   };
@@ -269,6 +282,8 @@ export function bindSurface(renderPositions, physics, candidateIndices) {
   const diagnostics={inside:0,outside:0,maxWeight:0,maxRestError:0};
   for(let v=0;v<count;v++){
     const p=Array.from(renderPositions.subarray(v*3,v*3+3));
+    const part = vertexParts ? vertexParts[v] : 0;
+    const { cellTree, faceTree } = partTrees.get(part) || partTrees.get(0);
     let chosen=-1,ws;
     const stack=[cellTree];
     while(stack.length && chosen<0){
@@ -313,6 +328,26 @@ export function bindSurface(renderPositions, physics, candidateIndices) {
  * Cell gradients are discontinuous; applying them directly to an exterior skin
  * creates a different offset stretch on either side of every coarse face.
  * Rest-volume weighting preserves every affine deformation exactly. */
+// Newton polar iteration shares one reusable output buffer. Scalar cofactors avoid
+// allocating two arrays for every node and every iteration.
+function polarRotation(out, o) {
+  for (let it = 0; it < 16; it++) {
+    const a=out[o],b=out[o+1],c=out[o+2],d=out[o+3],e=out[o+4],f=out[o+5],g=out[o+6],h=out[o+7],i=out[o+8];
+    const det=a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g);
+    if (!Number.isFinite(det) || Math.abs(det)<1e-12) {
+      for (let j=0;j<9;j++) out[o+j]=0;
+      out[o]=out[o+4]=out[o+8]=1;
+      break;
+    }
+    const n0=(a+(e*i-f*h)/det)*.5,n1=(b+(f*g-d*i)/det)*.5,n2=(c+(d*h-e*g)/det)*.5;
+    const n3=(d+(c*h-b*i)/det)*.5,n4=(e+(a*i-c*g)/det)*.5,n5=(f+(b*g-a*h)/det)*.5;
+    const n6=(g+(b*f-c*e)/det)*.5,n7=(h+(c*d-a*f)/det)*.5,n8=(i+(a*e-b*d)/det)*.5;
+    const error=Math.max(Math.abs(n0-a),Math.abs(n1-b),Math.abs(n2-c),Math.abs(n3-d),Math.abs(n4-e),Math.abs(n5-f),Math.abs(n6-g),Math.abs(n7-h),Math.abs(n8-i));
+    out[o]=n0;out[o+1]=n1;out[o+2]=n2;out[o+3]=n3;out[o+4]=n4;out[o+5]=n5;out[o+6]=n6;out[o+7]=n7;out[o+8]=n8;
+    if (error<1e-9) break;
+  }
+}
+
 export function bindingNodeFrames(physics, binding, positions, cache = {}) {
   const count = positions.length / 3;
   const gradients = cache.gradients?.length === count * 9 ? cache.gradients : new Float64Array(count * 9);
@@ -320,61 +355,44 @@ export function bindingNodeFrames(physics, binding, positions, cache = {}) {
   gradients.fill(0); weights.fill(0);
   const tets = physics.tets, inverse = binding.inverseRest;
   const f = cache.cellScratch || new Float64Array(9);
-  for (let t = 0; t < tets.length / 4; t++) {
-    f.fill(0);
-    const a = tets[t * 4] * 3, m = t * 9;
-    for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++)
-      for (let k = 0; k < 3; k++)
-        f[row * 3 + col] += (positions[tets[t * 4 + k + 1] * 3 + row] - positions[a + row]) * inverse[m + k * 3 + col];
-    const weight = Math.abs(physics.restVol[t]);
-    for (let k = 0; k < 4; k++) {
-      const node = tets[t * 4 + k], o = node * 9;
-      weights[node] += weight;
-      for (let j = 0; j < 9; j++) gradients[o + j] += f[j] * weight;
+  for (let t=0;t<tets.length/4;t++) {
+    const t4=t*4,a=tets[t4]*3,b=tets[t4+1]*3,c=tets[t4+2]*3,d=tets[t4+3]*3,m=t*9;
+    for (let row=0;row<3;row++) {
+      const u=positions[b+row]-positions[a+row],v=positions[c+row]-positions[a+row],w=positions[d+row]-positions[a+row],r=row*3;
+      for (let col=0;col<3;col++) f[r+col]=u*inverse[m+col]+v*inverse[m+3+col]+w*inverse[m+6+col];
+    }
+    const weight=Math.abs(physics.restVol[t]);
+    for (let k=0;k<4;k++) {
+      const node=tets[t4+k],o=node*9;
+      weights[node]+=weight;
+      for (let j=0;j<9;j++) gradients[o+j]+=f[j]*weight;
     }
   }
-  for (let node = 0; node < count; node++) {
-    const o = node * 9, weight = weights[node];
-    if (weight > 0) for (let j = 0; j < 9; j++) gradients[o + j] /= weight;
-    else { gradients[o] = gradients[o + 4] = gradients[o + 8] = 1; }
+  for (let node=0;node<count;node++) {
+    const o=node*9,weight=weights[node];
+    if (weight>0) for (let j=0;j<9;j++) gradients[o+j]/=weight;
+    else { gradients[o]=gradients[o+4]=gradients[o+8]=1; }
   }
-  const rotations = cache.rotations?.length === count*9 ? cache.rotations : new Float64Array(count*9);
-  for(let node=0;node<count;node++) {
-    const o=node*9;
-    for(let j=0;j<9;j++)f[j]=gradients[o+j];
-    for(let it=0;it<16;it++) {
-      const [a,b,c,d,e,h,g,k,l]=f;
-      const det=a*(e*l-h*k)-b*(d*l-h*g)+c*(d*k-e*g);
-      if(!Number.isFinite(det)||Math.abs(det)<1e-12){f.fill(0);f[0]=f[4]=f[8]=1;break;}
-      const cof=[e*l-h*k,h*g-d*l,d*k-e*g,c*k-b*l,a*l-c*g,b*g-a*k,b*h-c*e,c*d-a*h,a*e-b*d];
-      let error=0;
-      for(let j=0;j<9;j++){const value=(f[j]+cof[j]/det)*.5;error=Math.max(error,Math.abs(value-f[j]));f[j]=value;}
-      if(error<1e-9)break;
-    }
-    for(let j=0;j<9;j++)rotations[o+j]=f[j];
-  }
-  cache.gradients = gradients; cache.rotations=rotations; cache.weights = weights; cache.cellScratch = f;
+  const rotations=cache.rotations?.length === count*9 ? cache.rotations : new Float64Array(count*9);
+  rotations.set(gradients);
+  for (let node=0;node<count;node++) polarRotation(rotations,node*9);
+  cache.gradients=gradients;cache.rotations=rotations;cache.weights=weights;cache.cellScratch=f;
   return cache;
 }
 
 /** Per-cell deformation gradient and proper polar rotation for attachment offsets. */
 export function bindingFrame(physics, binding, positions, tet) {
-  const ids=physics.tets.subarray(tet*4,tet*4+4),m=binding.inverseRest.subarray(tet*9,tet*9+9);
+  const t=physics.tets,t4=tet*4,m=binding.inverseRest,m9=tet*9;
+  const a=t[t4]*3,b=t[t4+1]*3,c=t[t4+2]*3,d=t[t4+3]*3;
   const F=new Float64Array(9);
-  for(let row=0;row<3;row++)for(let col=0;col<3;col++)for(let k=0;k<3;k++)
-    F[row*3+col]+=(positions[ids[k+1]*3+row]-positions[ids[0]*3+row])*m[k*3+col];
-  let R=Array.from(F);
-  for(let it=0;it<16;it++){
-    const [a,b,c,d,e,f,g,h,i]=R,det=a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g);
-    if(Math.abs(det)<1e-12 || !Number.isFinite(det)){R=[1,0,0,0,1,0,0,0,1];break;}
-    const invT=[e*i-f*h,f*g-d*i,d*h-e*g,c*h-b*i,a*i-c*g,b*g-a*h,b*f-c*e,c*d-a*f,a*e-b*d].map(x=>x/det);
-    let error=0;
-    for(let k=0;k<9;k++){const next=(R[k]+invT[k])*0.5;error=Math.max(error,Math.abs(next-R[k]));R[k]=next;}
-    if(error<1e-9)break;
+  for (let row=0;row<3;row++) {
+    const u=positions[b+row]-positions[a+row],v=positions[c+row]-positions[a+row],w=positions[d+row]-positions[a+row],r=row*3;
+    for (let col=0;col<3;col++) F[r+col]=u*m[m9+col]+v*m[m9+3+col]+w*m[m9+6+col];
   }
+  const R=Array.from(F);
+  polarRotation(R,0);
   // An inverted physical cell cannot define a proper attachment rotation.
   const det=R[0]*(R[4]*R[8]-R[5]*R[7])-R[1]*(R[3]*R[8]-R[5]*R[6])+R[2]*(R[3]*R[7]-R[4]*R[6]);
   if(det<0){R[2]*=-1;R[5]*=-1;R[8]*=-1;}
   return {F,R};
 }
-

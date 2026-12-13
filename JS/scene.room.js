@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROOM, WINDOW } from './scene.room.config.js';
 import { buildWorldBox } from './scene.worldbox.js';
+import { buildWindowWeather } from './scene.weather.js';
 
 export { ROOM };
 
@@ -511,6 +512,9 @@ function buildWindowUnit({ anisotropy }) {
   // 【color 为什么不是纯白】纯白会给糖果再来一档高光溢出；0xE9E2D8 让它们
   // 的粉 / 绿 / 红保留原色，又比房间墙面略亮一点点，窗外才像"被太阳照着"。
   const outsideGeo = mergeGeometries(parts, false);
+  // 近景甜点小镇的顶点色原样留一份：换预设时按 scenery 参数整体重染
+  // （雪天要把糖霜丘、马卡龙、棒棒糖整个往白里推，只改 outsideMat.color 是乘不过来的）
+  const sceneryBase = outsideGeo.attributes.color ? outsideGeo.attributes.color.array.slice() : null;
   const outside = new THREE.Mesh(outsideGeo, outsideMat);
   outside.name = 'windowOutside';
   outside.frustumCulled = false;
@@ -524,23 +528,68 @@ function buildWindowUnit({ anisotropy }) {
   const sugarRanges=[];
   let cursor=0;
   for(const part of animatedParts){sugarRanges.push([cursor,cursor+part.attributes.position.count]);cursor+=part.attributes.position.count;part.dispose();}
+  // 低云层：贴着地平线一条薄薄的云带，不再悬在窗格正中间
+  // 【为什么压低】原来的云团在窗格中线高度（cy+0.35），又是接近纯白的不透明材质：
+  //   果冻是半透的，云正好在它身后 → 隔着果冻能看见一片片死白的块，像果冻里塞了棉花；
+  //   云本身也像挂在窗前的一块白板。现在压到窗台下沿附近、变小变薄、带一点透，
+  //   从窗里看是「远处地平线上的一排薄云」，不再挡在果冻身后。
   const clouds=new THREE.Group();clouds.name='windowDriftingClouds';
-  const cloudMat=new THREE.MeshBasicNodeMaterial({color:0xfff4f7});materials.push(cloudMat);
-  for(let i=0;i<3;i++) {
+  const cloudMat=new THREE.MeshBasicNodeMaterial({
+    color:0xfff4f7, transparent:true, opacity:0.88, depthWrite:true,
+  });materials.push(cloudMat);
+  for(let i=0;i<4;i++) {
     const cloud=new THREE.Group();
     for(let j=0;j<3;j++) {
-      const puff=new THREE.Mesh(new THREE.SphereGeometry(.38,12,8),cloudMat);
-      puff.scale.set(1.3,j===1?.8:.6,.65);puff.position.set((j-1)*.42,j===1?.13:0,0);cloud.add(puff);
+      const puff=new THREE.Mesh(new THREE.SphereGeometry(.30,12,8),cloudMat);
+      puff.scale.set(1.5,j===1?.42:.32,.42);puff.position.set((j-1)*.50,j===1?.05:0,0);cloud.add(puff);
     }
-    cloud.position.set(cx-3+i*2.7,cy+1.2+i*.16,-15-i);
+    cloud.position.set(cx-3.6+i*2.4,cy-0.72+i*.05,-9.8-i*0.85);
     cloud.userData.base=cloud.position.clone();clouds.add(cloud);
   }
   group.add(clouds);
+
+  // ---------- 气候动画（雨 / 雪 / 花瓣 / 萤火 + 雾 + 闪电） ----------
+  // 挂进窗洞这套几何里，跟着房间一起显隐；只有窗外预设切换时才会变
+  const weather = buildWindowWeather({ anisotropy });
+  textures.push(...weather.textures);
+  materials.push(...weather.materials);
+  group.add(weather.group);
+
+  /** 换窗外场景时，把近景甜点世界的染色和天气一起换掉 */
+  const applyScene = (preset, opts = {}) => {
+    if (!preset) return;
+    outsideMat.color.set(preset.outsideTint == null ? 0xffffff : preset.outsideTint);
+    cloudMat.color.set(preset.cloudTint == null ? 0xffffff : preset.cloudTint);
+    // 近景小镇：按 scenery 把顶点色往目标色推（雪天推白、夜晚压暗、日落推暖）
+    if (sceneryBase) {
+      const attr = outsideGeo.attributes.color;
+      const arr = attr.array;
+      const s = preset.scenery;
+      if (s && s.toward != null) {
+        const gain = s.gain ?? 1;
+        const tr = ((s.toward >> 16) & 255) / 255;
+        const tg = ((s.toward >> 8) & 255) / 255;
+        const tb = (s.toward & 255) / 255;
+        const mix = s.mix ?? 0;
+        for (let i = 0; i < sceneryBase.length; i += 3) {
+          arr[i] = Math.min(1, sceneryBase[i] * gain * (1 - mix) + tr * mix);
+          arr[i + 1] = Math.min(1, sceneryBase[i + 1] * gain * (1 - mix) + tg * mix);
+          arr[i + 2] = Math.min(1, sceneryBase[i + 2] * gain * (1 - mix) + tb * mix);
+        }
+      } else {
+        arr.set(sceneryBase);
+      }
+      attr.needsUpdate = true;
+    }
+    weather.setPreset(preset, opts);
+  };
+
   const motionPreference=typeof matchMedia==='function'?matchMedia('(prefers-reduced-motion: reduce)'):null;
   let animationTime=0;
   const update=(dt)=>{
     if(!group.visible||motionPreference?.matches||!(dt>0))return;
     animationTime+=Math.min(dt,.05);
+    weather.update(dt);
     const positions=sugarGeo.attributes.position.array;
     for(let i=0;i<fallingSugar.length;i++) {
       const item=fallingSugar[i];
@@ -718,7 +767,7 @@ function buildWindowUnit({ anisotropy }) {
   group.add(treats);
 
   const triangles = (outsideGeo.index ? outsideGeo.index.count : outsideGeo.attributes.position.count) / 3;
-  return { group, materials, textures, triangles, update };
+  return { group, materials, textures, triangles, update, weather, applyScene };
 }
 
 /**
@@ -926,7 +975,24 @@ export async function buildRoom(o) {
     ROOM,
     floorY: ROOM.floorY,
     bounds: ROOM,
-    update(dt) { if(group.visible) win.update(dt); },
+    update(dt) {
+      if (!group.visible) return;
+      win.update(dt);
+      worldBox.update(dt);
+    },
+    /**
+     * 换窗外场景预设：天穹配色 / 天象 + 近景甜点世界染色 + 天气动画
+     * @param {import('./scene.presets.js').SCENE_PRESETS[number]} preset
+     * @param {{ weatherOn?: boolean, intensity?: number }} [opts]
+     */
+    setWindowScene(preset, opts = {}) {
+      worldBox.setPreset(preset);
+      win.applyScene(preset, opts);
+    },
+    /** 只调天气浓度（滑杆每拖动一格都会走这里，避免重画天穹） */
+    setWindowWeatherIntensity(k) {
+      win.weather.setIntensity(k);
+    },
     /** 房间亮度调节（贴图压暗系数） */
     setLightScale(k) {
       const v = Math.max(0.2, Math.min(1.4, k));

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
+import { attribute, texture, uv } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { i18nData } from './i18n.js';
+import { SCENE_PRESETS, findScenePreset } from './scene.presets.js';
 import { initSettingsTips } from './settings.tips.js';
 import { puddingAudio } from './audio.js';
 import { VOICE_PROFILES, VOICE_DEFAULTS } from './voice.profiles.js';
@@ -34,6 +36,8 @@ import { PropsScene } from './props.scene.js';
 import { CausticPass } from './caustics.js';
 import { buildRoom, ROOM } from './scene.room.js';
 import { ROOM_BOUNDS } from './scene.room.config.js';
+import { buildRoomDecor } from './scene.decor.js';
+import { batchStaticRoomDecor } from './scene.decor.batch.js';
 import { JellyExporter } from './exporter.js';
 
 window.addEventListener('error', function(e) {
@@ -109,11 +113,11 @@ const Config = {
   puddingScale: 1.0, heightScale: 1.0, plateScale: 1.0,
   plateHeight: 0,               // 盘子高度偏移
   plateMaterial: 'ceramic',     // 盘子材质
-  softness: 22, bounce: 50, effectRadius: 62, waveSpeed: 50,
-  stiffnessBalance: 78, globalDeform: 0.78,
-  compressionResistance: 80, // 抗压支撑：受压体积约束与剪切支撑共同生效
+  softness: 20, bounce: 50, effectRadius: 62, waveSpeed: 50,
+  stiffnessBalance: 82, globalDeform: 0.72,
+  compressionResistance: 84, // 抗压支撑：受压体积约束与剪切支撑共同生效
   // Water scales bulk and shear compliance; avoid multiplying several soft extremes.
-  jellyWater: 25,
+  jellyWater: 23,
   // A softer surface around a supporting core, shared by all material presets.
   softLayerAmount: 0.55, softLayerFraction: 0.70,
   gravity: -35, isFixed: true,
@@ -126,7 +130,7 @@ const Config = {
   // 网格精细度可调范围 0.5~2.0（默认 1.0）
   // 物理网格拓扑：'grid' = 极坐标环 + Delaunay 顶盖/底盘；'delaunay' = 全身 3D Delaunay
   meshTopology: 'grid',
-  stretchScale: 0.75, // 拉扯形变程度 0~1
+  stretchScale: 0.32, // 拉扯形变程度 0~1
   showMeshWire: false, // 显示物理网格线框（调试）
   // 戳击范围指示环（第 65 轮）：默认关。开着的时候鼠标停在果冻上会亮一圈粉圈，
   // 用来预判「这一下能压多大一块」；默认关掉，画面干净、也更像成片。
@@ -186,31 +190,26 @@ const Config = {
 };
 
 const PhysicsPresets = {
-  // XPBD material calibration: water, softness, balance and deform multiply compliance.
-  // Keep their combined range bounded; no preset adds idle motion or driven wobble.
-  // dampingRatio controls node velocity loss; restitution controls contact rebound.
-  // plasticity slowly changes edge rest lengths under sustained real strain.
-  // bounce / swingLock remain compatibility values; current material rebound uses
-  // restitution. waveSpeed stays neutral so it does not multiply compliance extremes.
-  // Hard sweets: low compliance. Gels: elastic. Puddings: damped. Dough/mochi: creep.
-  balancedJelly : {compressionResistance: 80, softness: 22, bounce: 50, stiffnessBalance: 78, dampingRatio: 0.48, plasticity: 0, swingLock: 0, effectRadius: 62, waveSpeed: 50, gravity: -35, globalDeform: 0.78, pokeForce: 1.35, restitution: 0.28, friction: 0.38, jellyWater: 25},
-  bouncySlime   : {compressionResistance: 80, softness: 22, bounce: 50, stiffnessBalance: 78, dampingRatio: 0.40, plasticity: 0, swingLock: 0, effectRadius: 72, waveSpeed: 50, gravity: -35, globalDeform: 0.78, pokeForce: 1.30, restitution: 0.48, friction: 0.30, jellyWater: 25},
-  firmGummy     : {compressionResistance: 80, softness: 22, bounce: 50, stiffnessBalance: 78, dampingRatio: 0.48, plasticity: 0, swingLock: 0, effectRadius: 38, waveSpeed: 50, gravity: -35, globalDeform: 0.78, pokeForce: 1.1, restitution: 0.16, friction: 0.38, jellyWater: 25},
-  pudding       : {compressionResistance: 55, softness: 46, bounce: 50, stiffnessBalance: 58, dampingRatio: 0.62, plasticity: 0.04, swingLock: 0, effectRadius: 58, waveSpeed: 50, gravity: -35, globalDeform: 0.95, pokeForce: 1.25, restitution: 0.14, friction: 0.36, jellyWater: 44},
-  dough         : {compressionResistance: 60, softness: 48, bounce: 50, stiffnessBalance: 62, dampingRatio: 0.82, plasticity: 0.3, swingLock: 0, effectRadius: 48, waveSpeed: 50, gravity: -35, globalDeform: 0.92, pokeForce: 1.15, restitution: 0.04, friction: 0.62, jellyWater: 28},
-  rubberBall    : {compressionResistance: 88, softness: 18, bounce: 50, stiffnessBalance: 78, dampingRatio: 0.2, plasticity: 0, swingLock: 0, effectRadius: 76, waveSpeed: 50, gravity: -35, globalDeform: 0.75, pokeForce: 1.4, restitution: 0.64, friction: 0.28, jellyWater: 22},
-  waterBalloon  : {compressionResistance: 78, softness: 52, bounce: 50, stiffnessBalance: 58, dampingRatio: 0.5, plasticity: 0, swingLock: 0, effectRadius: 78, waveSpeed: 50, gravity: -35, globalDeform: 1, pokeForce: 1.3, restitution: 0.12, friction: 0.24, jellyWater: 55},
-  jellyfish     : {compressionResistance: 60, softness: 60, bounce: 50, stiffnessBalance: 54, dampingRatio: 0.62, plasticity: 0, swingLock: 0, effectRadius: 84, waveSpeed: 50, gravity: -30, globalDeform: 1.05, pokeForce: 1.2, restitution: 0.06, friction: 0.22, jellyWater: 60},
-  hardCandy     : {compressionResistance: 96, softness: 4, bounce: 50, stiffnessBalance: 96, dampingRatio: 0.74, plasticity: 0, swingLock: 0, effectRadius: 20, waveSpeed: 50, gravity: -35, globalDeform: 0.5, pokeForce: 0.55, restitution: 0.08, friction: 0.52, jellyWater: 8},
-  balloon       : {compressionResistance: 75, softness: 28, bounce: 50, stiffnessBalance: 70, dampingRatio: 0.26, plasticity: 0, swingLock: 0, effectRadius: 82, waveSpeed: 50, gravity: -20, globalDeform: 0.82, pokeForce: 1.3, restitution: 0.46, friction: 0.18, jellyWater: 28},
-  rigidStone    : {compressionResistance: 98, softness: 8, bounce: 50, stiffnessBalance: 92, dampingRatio: 0.86, plasticity: 0, swingLock: 0, effectRadius: 24, waveSpeed: 50, gravity: -35, globalDeform: 0.55, pokeForce: 0.6, restitution: 0.02, friction: 0.68, jellyWater: 10},
-  marshmallow   : {compressionResistance: 65, softness: 38, bounce: 50, stiffnessBalance: 68, dampingRatio: 0.78, plasticity: 0.08, swingLock: 0, effectRadius: 66, waveSpeed: 50, gravity: -25, globalDeform: 0.88, pokeForce: 1.1, restitution: 0.12, friction: 0.44, jellyWater: 28},
-  konpeito      : {compressionResistance: 92, softness: 14, bounce: 50, stiffnessBalance: 86, dampingRatio: 0.58, plasticity: 0.01, swingLock: 0, effectRadius: 30, waveSpeed: 50, gravity: -30, globalDeform: 0.65, pokeForce: 0.85, restitution: 0.12, friction: 0.48, jellyWater: 16},
-  konjac        : {compressionResistance: 74, softness: 34, bounce: 50, stiffnessBalance: 70, dampingRatio: 0.38, plasticity: 0.01, swingLock: 0, effectRadius: 54, waveSpeed: 50, gravity: -32, globalDeform: 0.85, pokeForce: 1.3, restitution: 0.32, friction: 0.3, jellyWater: 36},
-  jellyBean     : {compressionResistance: 84, softness: 20, bounce: 50, stiffnessBalance: 80, dampingRatio: 0.46, plasticity: 0, swingLock: 0, effectRadius: 52, waveSpeed: 50, gravity: -35, globalDeform: 0.76, pokeForce: 1.25, restitution: 0.38, friction: 0.36, jellyWater: 22},
-  mochi         : {compressionResistance: 52, softness: 56, bounce: 50, stiffnessBalance: 56, dampingRatio: 0.78, plasticity: 0.2, swingLock: 0, effectRadius: 70, waveSpeed: 50, gravity: -28, globalDeform: 1, pokeForce: 1.15, restitution: 0.08, friction: 0.58, jellyWater: 38},
-  soyPudding    : {compressionResistance: 50, softness: 48, bounce: 50, stiffnessBalance: 58, dampingRatio: 0.68, plasticity: 0.06, swingLock: 0, effectRadius: 56, waveSpeed: 50, gravity: -33, globalDeform: 0.95, pokeForce: 1.2, restitution: 0.12, friction: 0.4, jellyWater: 46},
-  agarJelly     : {compressionResistance: 85, softness: 24, bounce: 50, stiffnessBalance: 82, dampingRatio: 0.36, plasticity: 0, swingLock: 0, effectRadius: 44, waveSpeed: 50, gravity: -35, globalDeform: 0.74, pokeForce: 1.15, restitution: 0.28, friction: 0.32, jellyWater: 30}
+  // Calibrated together: avoid multiplying high water, softness and shear relief.
+  // Stretch controls local material compliance and grab edge strain, not mesh scaling.
+  balancedJelly: { compressionResistance: 84, softness: 20, stiffnessBalance: 82, dampingRatio: 0.48, plasticity: 0, effectRadius: 62, gravity: -35, globalDeform: 0.72, pokeForce: 1.25, restitution: 0.28, friction: 0.38, jellyWater: 23, stretchScale: 0.32, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  bouncySlime: { compressionResistance: 83, softness: 27, stiffnessBalance: 78, dampingRatio: 0.32, plasticity: 0, effectRadius: 68, gravity: -32, globalDeform: 0.78, pokeForce: 1.3, restitution: 0.48, friction: 0.3, jellyWater: 28, stretchScale: 0.4, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  firmGummy: { compressionResistance: 93, softness: 12, stiffnessBalance: 91, dampingRatio: 0.5, plasticity: 0, effectRadius: 38, gravity: -35, globalDeform: 0.58, pokeForce: 1.05, restitution: 0.16, friction: 0.4, jellyWater: 16, stretchScale: 0.16, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  pudding: { compressionResistance: 83, softness: 30, stiffnessBalance: 78, dampingRatio: 0.64, plasticity: 0, effectRadius: 58, gravity: -32, globalDeform: 0.78, pokeForce: 1.15, restitution: 0.12, friction: 0.38, jellyWater: 32, stretchScale: 0.3, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  dough: { compressionResistance: 84, softness: 31, stiffnessBalance: 79, dampingRatio: 0.8, plasticity: 0.08, effectRadius: 48, gravity: -30, globalDeform: 0.77, pokeForce: 1.1, restitution: 0.04, friction: 0.62, jellyWater: 25, stretchScale: 0.4, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  rubberBall: { compressionResistance: 94, softness: 14, stiffnessBalance: 90, dampingRatio: 0.22, plasticity: 0, effectRadius: 70, gravity: -35, globalDeform: 0.6, pokeForce: 1.3, restitution: 0.64, friction: 0.28, jellyWater: 18, stretchScale: 0.23, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  waterBalloon: { compressionResistance: 90, softness: 32, stiffnessBalance: 78, dampingRatio: 0.48, plasticity: 0, effectRadius: 72, gravity: -30, globalDeform: 0.8, pokeForce: 1.2, restitution: 0.14, friction: 0.26, jellyWater: 35, stretchScale: 0.42, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  jellyfish: { compressionResistance: 82, softness: 36, stiffnessBalance: 74, dampingRatio: 0.6, plasticity: 0, effectRadius: 78, gravity: -25, globalDeform: 0.86, pokeForce: 1.15, restitution: 0.08, friction: 0.24, jellyWater: 38, stretchScale: 0.48, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  hardCandy: { compressionResistance: 98, softness: 4, stiffnessBalance: 98, dampingRatio: 0.7, plasticity: 0, effectRadius: 20, gravity: -35, globalDeform: 0.42, pokeForce: 0.55, restitution: 0.08, friction: 0.52, jellyWater: 8, stretchScale: 0.05, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  balloon: { compressionResistance: 90, softness: 22, stiffnessBalance: 84, dampingRatio: 0.26, plasticity: 0, effectRadius: 76, gravity: -20, globalDeform: 0.68, pokeForce: 1.2, restitution: 0.46, friction: 0.2, jellyWater: 22, stretchScale: 0.32, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  rigidStone: { compressionResistance: 99, softness: 6, stiffnessBalance: 97, dampingRatio: 0.86, plasticity: 0, effectRadius: 24, gravity: -35, globalDeform: 0.45, pokeForce: 0.6, restitution: 0.02, friction: 0.68, jellyWater: 8, stretchScale: 0.07, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  marshmallow: { compressionResistance: 88, softness: 28, stiffnessBalance: 82, dampingRatio: 0.76, plasticity: 0.015, effectRadius: 60, gravity: -25, globalDeform: 0.72, pokeForce: 1.05, restitution: 0.12, friction: 0.44, jellyWater: 24, stretchScale: 0.28, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  konpeito: { compressionResistance: 96, softness: 10, stiffnessBalance: 93, dampingRatio: 0.56, plasticity: 0, effectRadius: 30, gravity: -30, globalDeform: 0.52, pokeForce: 0.8, restitution: 0.12, friction: 0.48, jellyWater: 12, stretchScale: 0.12, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  konjac: { compressionResistance: 89, softness: 26, stiffnessBalance: 83, dampingRatio: 0.38, plasticity: 0, effectRadius: 52, gravity: -30, globalDeform: 0.74, pokeForce: 1.25, restitution: 0.32, friction: 0.32, jellyWater: 29, stretchScale: 0.34, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  jellyBean: { compressionResistance: 92, softness: 17, stiffnessBalance: 87, dampingRatio: 0.44, plasticity: 0, effectRadius: 50, gravity: -35, globalDeform: 0.65, pokeForce: 1.2, restitution: 0.38, friction: 0.36, jellyWater: 20, stretchScale: 0.24, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  mochi: { compressionResistance: 85, softness: 34, stiffnessBalance: 77, dampingRatio: 0.76, plasticity: 0.055, effectRadius: 64, gravity: -27, globalDeform: 0.82, pokeForce: 1.1, restitution: 0.08, friction: 0.58, jellyWater: 30, stretchScale: 0.46, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  soyPudding: { compressionResistance: 84, softness: 31, stiffnessBalance: 79, dampingRatio: 0.68, plasticity: 0, effectRadius: 54, gravity: -30, globalDeform: 0.79, pokeForce: 1.1, restitution: 0.12, friction: 0.4, jellyWater: 33, stretchScale: 0.32, bounce: 50, swingLock: 0, waveSpeed: 50 },
+  agarJelly: { compressionResistance: 92, softness: 18, stiffnessBalance: 88, dampingRatio: 0.38, plasticity: 0, effectRadius: 44, gravity: -35, globalDeform: 0.64, pokeForce: 1.1, restitution: 0.28, friction: 0.34, jellyWater: 25, stretchScale: 0.22, bounce: 50, swingLock: 0, waveSpeed: 50 },
 };
 
 const MaterialPresets = {
@@ -410,7 +409,8 @@ controls.enableZoom = false;
 // 调回原来的强度，果冻的果味色才回到正常观感。
 // 环境光 / 半球光略微压低（0.70 / 0.40），把「照亮房间」的活交给下面那盏吊灯：
 // 这样开 / 关房间灯真的看得出差别，而不是被平光抹平。
-scene.add(new THREE.AmbientLight(0xffffff, 0.70));
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.70);
+scene.add(ambientLight);
 // 房间里的漫反射：天花板偏粉白、地面偏奶油，让果冻底部也有一点环境光
 const roomHemi = new THREE.HemisphereLight(0xfff6fb, 0xffe4ec, 0.40);
 scene.add(roomHemi);
@@ -494,10 +494,10 @@ const _lightWorld = new THREE.Vector3();
 
 /** 每帧更新焦散：光源位置取当前吊灯，透光色取当前配色的 attenuationColor */
 function updateCaustic(dt) {
-  const on = Config.transmission > 0.05 && plate.visible !== false && Boolean(currentBody)
+  const on = Config.transmission > 0.05 && Boolean(currentBody)
     && roomLampLight.intensity > 0;
   if (!on) {
-    causticPass.mesh.visible = false;
+    causticPass.setEnabled(false);
     return;
   }
   // The pass reuses exact static inputs and budgets only dynamic light tracing.
@@ -528,6 +528,8 @@ function updateCaustic(dt) {
     ior: Config.ior,
     absorbDistance: Config.attenuationDistance,
     plateTop,
+    floorY: ROOM.floorY,
+    floorBounds: { minX: -ROOM.halfX, maxX: ROOM.halfX, minZ: ROOM.backZ, maxZ: ROOM.frontZ },
     lightIntensity: roomLampLight.intensity / 165,
     lightColor: roomLampLight.color,
     minInterval: 0.05,
@@ -604,6 +606,13 @@ const PlateShake = {
 // ==========================================
 const room = await buildRoom({ scene, renderer });
 
+// 房间装饰：地板上的甜点小家具（甜甜圈垫 / 蘑菇凳 / 糖果罐 / 盆栽）。
+// 每件都带一个静态球形碰撞体，果冻被推过去会被挡住、挤上去会压出凹陷；
+// 挂在房间 group 下，关掉房间时跟着一起消失。
+const roomDecor = buildRoomDecor(room.group);
+// Static opaque pieces share draws; colors, geometry, shadows and colliders stay intact.
+const roomDecorBatching = batchStaticRoomDecor(roomDecor.group);
+
 // ==========================================
 // 房间灯光：天花板吊灯（暖色点光源，位置三轴可调）
 //   · 房间里真的挂一盏小吊灯，光从上面打下来，果冻不会再发暗
@@ -621,6 +630,15 @@ const LIGHT_STATE = {
   z: 1.4,
   intensity: 165,
   color: '#ffeef6',
+  // 色温（开尔文）：2200K 烛光暖橙 ↔ 3800K 奶油白（默认） ↔ 6500K 冷白日光
+  temperature: 3800,
+};
+
+// 窗外场景：默认晴午（和原来窗外一样），天气动画跟着预设走、浓度可单独调
+const WINDOW_SCENE_STATE = {
+  presetId: 'sugarNoon',
+  weatherOn: true,
+  intensity: 1,
 };
 
 const roomLampGroup = new THREE.Group();
@@ -680,6 +698,60 @@ const roomFillLight = new THREE.PointLight(0xffd9ec, 38, 0, 2.0);
 roomFillLight.position.set(-4.2, 5.6, -5.0);
 scene.add(roomFillLight);
 
+// ==========================================
+// 室内灯光色温
+//   · 吊灯 / 补光 / 半球光 / 环境光一起换色，房间整体变暖或变冷，
+//     而不是只有灯罩换个颜色、整间屋子还是原来的粉。
+//   · 保留一点点原来的粉调（lerp 到原色 18%~30%），
+//     免得 6500K 时房间变成医院走廊那种冷白。
+//   · 灯泡与灯罩的自发光同步跟着色温走，灯看起来才是「真的换了灯」。
+// ==========================================
+/** 色温 K → 近似黑体色（Tanner Helland 的经典近似，sRGB） */
+function kelvinToColor(kelvin) {
+  const k = Math.max(1000, Math.min(40000, kelvin));
+  const t = k / 100;
+  let r, g, b;
+  if (t <= 66) {
+    r = 255;
+    g = 99.4708025861 * Math.log(t) - 161.1195681661;
+    b = t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307;
+  } else {
+    r = 329.698727446 * Math.pow(t - 60, -0.1332047592);
+    g = 288.1221695283 * Math.pow(t - 60, -0.0755148492);
+    b = 255;
+  }
+  const cl = (v) => Math.round(Math.max(0, Math.min(255, v)));
+  return new THREE.Color(`rgb(${cl(r)},${cl(g)},${cl(b)})`);
+}
+
+const _tempTint = new THREE.Color();
+const _lampPink = new THREE.Color(0xffeef6);
+const _fillPink = new THREE.Color(0xffd9ec);
+const _hemiSkyBase = new THREE.Color(0xfff6fb);
+const _hemiGroundBase = new THREE.Color(0xffe4ec);
+
+function applyLightTemperature() {
+  _tempTint.copy(kelvinToColor(LIGHT_STATE.temperature || 3800));
+
+  // 吊灯：主色直接取色温，再留 18% 原粉调
+  roomLampLight.color.copy(_tempTint).lerp(_lampPink, 0.18);
+  // 灯泡 / 灯罩自发光同步
+  if (lampBulb.material && lampBulb.material.emissive) {
+    lampBulb.material.emissive.copy(roomLampLight.color);
+  }
+  if (lampShade.material && lampShade.material.emissive) {
+    lampShade.material.emissive.copy(roomLampLight.color).multiplyScalar(0.55);
+  }
+
+  // 补光：偏粉一点，跟主灯同源
+  roomFillLight.color.copy(_tempTint).lerp(_fillPink, 0.30);
+
+  // 半球光 / 环境光：只染 40%~50%，保住果冻本身的果味色
+  roomHemi.color.copy(_tempTint).lerp(_hemiSkyBase, 0.55);
+  roomHemi.groundColor.copy(_tempTint).lerp(_hemiGroundBase, 0.50);
+  ambientLight.color.copy(_tempTint).lerp(new THREE.Color(0xffffff), 0.60);
+}
+
 /** 把灯光状态写进场景（位置 / 亮度 / 颜色 / 开关） */
 const _lampHomePrev = new THREE.Vector3();
 function applyRoomLight() {
@@ -687,8 +759,8 @@ function applyRoomLight() {
   roomLampGroup.visible = LIGHT_STATE.on && room.group.visible;
   roomLampLight.position.copy(roomLampGroup.position);
   roomLampLight.intensity = LIGHT_STATE.on && room.group.visible ? LIGHT_STATE.intensity : 0;
-  roomLampLight.color.set(LIGHT_STATE.color);
   roomFillLight.intensity = LIGHT_STATE.on && room.group.visible ? LIGHT_STATE.intensity * 0.23 : 0;
+  applyLightTemperature();
 
   // 障碍球跟着吊灯的「原始位置」走（home），被顶开的偏移叠加上去。
   // 【第 60 轮修的一个真 bug】以前这里只改 home、不改 center，而渲染循环每帧都用
@@ -753,6 +825,8 @@ setBodyEnv({
   roomBounds: ROOM_BOUNDS,
   // 吊灯：球形刚体障碍，果冻撞上去会被挤开，同时把灯顶得晃一下
   lampObstacle: LAMP_OBSTACLE,
+  // 房间装饰：静态球形障碍，果冻压上去会被挡开
+  decorObstacles: roomDecor.obstacles,
   // 落地 / 重摔：只出声响（果冻拍击），不叠角色音，免得一直唠嗑
   onImpact: (strength, kind) => {
     if (kind === 'land' && strength > 0.18) {
@@ -1394,7 +1468,7 @@ function triggerFaceReact(strength = 1, kind = 'poke') {
   // fall 仍用原来的固定公式，不受这个滑块影响。
   FaceState.reactTimer = kind === 'poke'
     ? Math.max(0.1, Math.min(6, FaceState.pokeHold * (0.68 + 0.32 * Math.min(1.3, strength))))
-    : Math.min(0.7, 0.34 + 0.16 * strength);
+    : Math.min(1.25, 0.55 + 0.32 * strength);
   // 反应开始 → 立刻换成对应那套预设的声线
   syncVoiceProfile();
   FaceState.blinkTimer = -1;
@@ -1617,8 +1691,8 @@ function buildAnimal(type) {
 
   const normalizedGeos = allGeos.map(geo => {
     let g = geo.clone();
-    // 花纹是本体材质上的 map → 本体必须保留 UV（车削几何自带「绕一圈 / 沿轮廓」的 UV）；
-    // 耳朵 / 角等附加几何不该有花纹：UV 全部指到花纹贴图左上角的「纯白采样区」。
+    // Preserve each surface's authored UVs. Ear patches have their own UVs;
+    // body-only print/decal layers use isBody to exclude them explicitly.
     if (!g.attributes.uv) {
       const count = g.attributes.position.count;
       const uv = new Float32Array(count * 2);
@@ -1643,6 +1717,7 @@ function buildAnimal(type) {
       const count = g.attributes.position.count;
       const mark = new Float32Array(count).fill(geo === bodyGeo ? 1 : 0);
       g.setAttribute('isBody', new THREE.BufferAttribute(mark, 1));
+      g.setAttribute('softPart', new THREE.BufferAttribute(new Float32Array(count).fill(geo.userData.softPart || 0), 1));
     }
     g = g.toNonIndexed();
     return g;
@@ -1689,7 +1764,7 @@ function buildAnimal(type) {
       maxRadius: Math.max(...samples.map(s => s.r)),
     };
   })();
-  meshEntries.push({ geo: mergedGeo, mat: bodyMat, isFace: false, profile: bodyProfile });
+  meshEntries.push({ geo: mergedGeo, mat: bodyMat, isFace: false, profile: bodyProfile, softSolids: earParts.solids || [] });
 
   // ============================================================
   // 表情层 / 装饰层：**直接画在皮肤上**（第 70 轮）
@@ -1741,6 +1816,11 @@ function buildAnimal(type) {
         side: THREE.FrontSide, roughness: Config.roughness, metalness: 0,
         clearcoat: 1.0, clearcoatRoughness: 0.08, transmission: 0, clipShadows: false,
       });
+      // Ear UVs belong to the ear. Body print opacity is explicitly masked,
+      // rather than forcing ear UVs into one supposedly blank texture texel.
+      const printSample = texture(patternTexture, uv());
+      overlayMat.colorNode = printSample.rgb;
+      overlayMat.opacityNode = printSample.a.mul(attribute('isBody', 'float'));
       const overlay = new THREE.Mesh(bodyEntry.mesh.geometry, overlayMat);
       overlay.raycast = () => {};
       overlay.frustumCulled = false;
@@ -1869,6 +1949,7 @@ function syncAllPhysicsUI() {
   syncSlider('sliderDampingRatio', 'valDampingRatio', Math.round(Config.dampingRatio * 100));
   syncSlider('sliderPlasticity', 'valPlasticity', Math.round(Config.plasticity * 100));
   syncSlider('sliderSwingLock', 'valSwingLock', Math.round(Config.swingLock * 100));
+  syncSlider('sliderStretch', 'valStretch', Math.round(Config.stretchScale * 100));
   syncSlider('sliderSoftLayerAmount', 'valSoftLayerAmount', Math.round((Config.softLayerAmount == null ? 0.55 : Config.softLayerAmount) * 100));
   syncSlider('sliderSoftLayerFraction', 'valSoftLayerFraction', Math.round((Config.softLayerFraction == null ? 0.70 : Config.softLayerFraction) * 100));
 }
@@ -1923,8 +2004,10 @@ function applyPhysicsPreset(key) {
   if (p.friction !== undefined) Config.friction = p.friction;
   // 果冻水含量（第 33 轮）：预设里每套都给了自己的稀稠，切预设时一起带过来
   if (p.jellyWater !== undefined) Config.jellyWater = p.jellyWater;
+  Config.stretchScale = p.stretchScale;
+  if (currentBody) currentBody.stretchScale = p.stretchScale;
   syncAllPhysicsUI();
-  // 预设切换后把果冻唤醒并重置一次，手感立刻生效
+  // Wake the current material without teleporting an object being held.
   if (currentBody) currentBody.wake();
 }
 
@@ -2226,7 +2309,16 @@ function syncSfxUI() {
   setV('sliderSfxSlapVol', 'valSfxSlapVol', Config.sfxSlapVol);
   setV('sliderSfxVoiceVol', 'valSfxVoiceVol', Config.sfxVoiceVol);
   setV('sliderSfxIdleVol', 'valSfxIdleVol', Config.sfxIdleVol);
-  setV('sliderSfxPitch', 'valSfxPitch', (Config.sfxPitch - 1.0) / 2.0);
+  // 【音调滑条】滑条 0..100 的位置不是「音调倍率」，而是倍率的 0..100 映射：
+  //   倍率 = 0.05 + v/100*2.95，基准 1.00× 落在 v≈32 的位置。
+  //   以前这里按 (sfxPitch-1)/2 换算，1.0 被算成 0 → 一进页面就显示「0」，
+  //   下拉一次还真的把音调改成 0.05×（极低音）。标签直接显示倍率，读起来最直观。
+  {
+    const pEl = document.getElementById('sliderSfxPitch');
+    if (pEl) pEl.value = Math.round(((Config.sfxPitch - 0.05) / 2.95) * 100);
+    const pLb = document.getElementById('valSfxPitch');
+    if (pLb) pLb.innerText = Config.sfxPitch.toFixed(2) + '×';
+  }
   setV('sliderSfxVoiceDelay', 'valSfxVoiceDelay', Config.sfxVoiceDelay / 0.5);
   // ---- 待机音频 / 台词气泡 ----
   setV('sliderSfxIdleRate', 'valSfxIdleRate', Config.sfxIdleRate);
@@ -2362,10 +2454,10 @@ function initSfxUI() {
   const pEl = document.getElementById('sliderSfxPitch');
   if (pEl) {
     pEl.addEventListener('input', () => {
-      const v = parseInt(pEl.value, 10);   // 0..100 → 0.05x..3.0x（±100% 相对基准 1.0）
+      const v = parseInt(pEl.value, 10);   // 0..100 → 0.05x..3.0x（32 ≈ 基准 1.00x）
       const lb = document.getElementById('valSfxPitch');
-      if (lb) lb.innerText = v;
       Config.sfxPitch = 0.05 + (v / 100) * 2.95;
+      if (lb) lb.innerText = Config.sfxPitch.toFixed(2) + '×';
       applySfxSettings();
     });
   }
@@ -2432,7 +2524,8 @@ document.getElementById('sliderStretch').addEventListener('input', (e) => {
   const lab = document.getElementById('valStretch');
   if (lab) lab.innerText = v;
   Config.stretchScale = v / 100;
-  if (currentBody) currentBody.stretchScale = v / 100;
+  if (currentBody) { currentBody.stretchScale = v / 100; currentBody.wake(); }
+  document.getElementById('physicsPreset').value = '';
 });
 
 // 拖拽抓取方式 / 范围
@@ -4062,7 +4155,85 @@ function initLightUI() {
     });
   }
 
+  // 色温：2200K（烛光暖橙）→ 6500K（冷白）。
+  // 注意它改的是「灯光颜色」而不是贴图；房间的贴图压暗系数不变。
+  const tempEl = document.getElementById('sliderLightTemperature');
+  if (tempEl) {
+    const lab = document.getElementById('valLightTemperature');
+    const paint = () => {
+      if (lab) lab.innerText = `${Math.round(LIGHT_STATE.temperature)} K`;
+    };
+    tempEl.value = Math.round(LIGHT_STATE.temperature || 3800);
+    paint();
+    tempEl.addEventListener('input', () => {
+      LIGHT_STATE.temperature = Number(tempEl.value) || 3800;
+      paint();
+      applyRoomLight();
+    });
+  }
+
+  // 房间装饰开关：关掉后把装饰从软体障碍里摘掉（果冻就不再被挡住）
+  const decorToggle = document.getElementById('toggleRoomDecor');
+  if (decorToggle) {
+    decorToggle.checked = true;
+    roomDecor.setVisible(true);
+    decorToggle.addEventListener('change', () => {
+      const on = decorToggle.checked;
+      roomDecor.setVisible(on);
+      BodyEnv.decorObstacles = on ? roomDecor.obstacles : [];
+    });
+  }
+
   applyRoomLight();
+}
+
+// ==========================================
+// 窗外场景：预设下拉 + 气候开关 + 浓度
+//   · 预设 = 天空配色 + 天象（星星/月亮/极光/雾/闪电）+ 近景甜点世界染色
+//   · 天气粒子在 scene.weather.js 里，换天气不用重建几何
+// ==========================================
+function applyWindowScene(id) {
+  const preset = findScenePreset(id);
+  WINDOW_SCENE_STATE.presetId = preset.id;
+  room.setWindowScene(preset, {
+    weatherOn: WINDOW_SCENE_STATE.weatherOn,
+    intensity: WINDOW_SCENE_STATE.intensity,
+  });
+  const sel = document.getElementById('windowPresetSelect');
+  if (sel && sel.value !== preset.id) sel.value = preset.id;
+}
+
+function initWindowSceneUI() {
+  const sel = document.getElementById('windowPresetSelect');
+  if (sel) {
+    sel.value = WINDOW_SCENE_STATE.presetId;
+    sel.addEventListener('change', () => applyWindowScene(sel.value));
+  }
+
+  const toggle = document.getElementById('toggleWindowWeather');
+  if (toggle) {
+    toggle.checked = WINDOW_SCENE_STATE.weatherOn;
+    toggle.addEventListener('change', () => {
+      WINDOW_SCENE_STATE.weatherOn = toggle.checked;
+      applyWindowScene(WINDOW_SCENE_STATE.presetId);
+    });
+  }
+
+  const slider = document.getElementById('sliderWindowWeather');
+  if (slider) {
+    const lab = document.getElementById('valWindowWeather');
+    slider.value = Math.round(WINDOW_SCENE_STATE.intensity * 100);
+    if (lab) lab.innerText = slider.value;
+    slider.addEventListener('input', () => {
+      const v = Number(slider.value);
+      WINDOW_SCENE_STATE.intensity = v / 100;
+      if (lab) lab.innerText = String(v);
+      // 只改浓度：不重画天空，滑杆拖动才跟手
+      room.setWindowWeatherIntensity(WINDOW_SCENE_STATE.intensity);
+    });
+  }
+
+  applyWindowScene(WINDOW_SCENE_STATE.presetId);
 }
 
 const raycaster = new THREE.Raycaster();
@@ -4688,7 +4859,13 @@ function finishPointerDrag() {
     // Pull distance controls feedback only; it must not add a second throw impulse.
     const pullLen = currentBody.grabLocalTarget && currentBody.grabLocal
       ? currentBody.grabLocalTarget.distanceTo(currentBody.grabLocal) : 0;
-    if (pullLen > 0.25 && FaceState.pokeReact) {
+    // 【坠落表情】被拎到半空中松手时，这一下不要抢「戳击」反应：
+    //   否则松手先闪一下「惊讶」，0.5 秒后果冻落地才换成「呆住」，
+    //   两次表情挤在一起，看起来就像坠落表情根本没生效。
+    //   拎得高（>0.6）就交给落地检测去触发 fall，松手这一下不弹表情。
+    const releaseLift = currentBody.grabLiftWorld();
+    const willFall = releaseLift > 0.6;
+    if (!willFall && pullLen > 0.25 && FaceState.pokeReact) {
       triggerFaceReact(Math.min(pullLen * 2.2, 5.0) * 0.16);
     }
     currentBody._markReleasedFromDrag();
@@ -4805,10 +4982,12 @@ let fpsAccum = 0, fpsFrames = 0, fpsValue = 0;
 let hudTimer = 0;
 
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.05);
+  const elapsed = clock.getDelta();
+  const dt = Math.min(elapsed, 0.05);
 
-  // ---- 帧率统计（每 0.5s 刷新一次显示）----
-  fpsAccum += dt;
+  // Display actual wall-clock FPS; the physics timestep cap must not impose
+  // a false 20 FPS minimum on the counter.
+  fpsAccum += elapsed;
   fpsFrames++;
   if (fpsAccum >= 0.5) {
     fpsValue = fpsFrames / fpsAccum;
@@ -4901,6 +5080,10 @@ window.__puddingDebug = {
   scene,
   renderer,
   room,
+  // 窗外场景：预设列表 + 直接切换（排查天气/天穹问题时用）
+  scenePresets: SCENE_PRESETS,
+  setWindowScene: applyWindowScene,
+  windowSceneState: WINDOW_SCENE_STATE,
   // 材质 / 贴图探针需要构造器（造临时纹理做对照实验）
   THREE,
   // 表皮肌理法线贴图（导入的三张 Texture/Surface_*.jpg，排查用）
@@ -5109,6 +5292,7 @@ initExpressionUI();
 initSfxUI();
 initPropsUI();
 initLightUI();
+initWindowSceneUI();
 initExportUI();
 initSettingsTips(() => currentLang);
 updateFaceStatus();

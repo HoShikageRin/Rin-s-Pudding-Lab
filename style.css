@@ -646,12 +646,17 @@ select {
 
 .expr-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  /* 【英文界面排版修复】1fr 的自动最小尺寸 = 卡片内容的 min-content：
+     英文预设名（Lovely / Excited…）比中文两字宽，会把每一列撑破抽屉、
+     最右一列被裁掉。minmax(0,1fr) 允许列宽小于内容，再配合卡片
+     min-width:0 + 标签省略号，四列就永远落在抽屉里。 */
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
   margin-top: 2px;
 }
 
 .expr-chip {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;

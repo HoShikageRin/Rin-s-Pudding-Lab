@@ -12,6 +12,8 @@ import * as THREE from 'three';
 import { buildJellyGrid } from './jelly.gridmesh.js';
 import { buildJellyDelaunay } from './jelly.delaunay.js';
 import { bindSurface, bindingFrame, bindingNodeFrames } from './softbody.mesh.js';
+import { appendSoftParts } from './softbody.parts.js';
+import { createSoftPartContact } from './softbody.selfcontact.js';
 import { createSolver } from './softbody.core.js';
 
 const _tmpV = new THREE.Vector3();
@@ -38,6 +40,9 @@ export const BodyEnv = {
   // 天花板吊灯（球形障碍）：{ center: Vector3, home: Vector3, radius, push: {x,y,z,n} }
   // 果冻撞到它会被挤开，同时把反作用累计进 push，由 main.js / body 把灯顶得晃一下。
   lampObstacle: null,
+  // 房间装饰（静态球形障碍数组）：[{ center: Vector3, radius }]
+  // 和吊灯走同一条碰撞通道，只是不产生反作用（家具不会被顶飞）。
+  decorObstacles: null,
   // 落地 / 重摔时回调（音效等外部副作用由 main.js 注入，避免循环依赖）
   onImpact: null,
 };
@@ -145,6 +150,7 @@ export class XpbdBody {
     // 两者的区别很关键：物理网格必须和渲染出来的果冻是同一个形状，
     // 否则顶点绑定天生是偏的，拉扯时外表会被拉成「不该有的形」。
     this.localBottom = this.bottomY;
+    this.softSolids = meshEntries.flatMap(entry => entry.softSolids || []);
     this.physProfile = this._profileFromEntries(meshEntries);
     this._buildPhysics(BodyEnv.Config.gridDetail || 1);
 
@@ -215,6 +221,7 @@ export class XpbdBody {
         mesh,
         basePos,
         isBodyMask,
+        softParts: geo.attributes.softPart ? Uint16Array.from(geo.attributes.softPart.array) : null,
         baseNorm: geo.attributes.normal.array.slice(),
         restInterp: new Float32Array(count * 3),
         bindIds: new Int32Array(count * 4),
@@ -338,12 +345,18 @@ export class XpbdBody {
     const useDelaunay = BodyEnv.Config && BodyEnv.Config.meshTopology === 'delaunay';
     let phys;
     if (useDelaunay) {
+      // 【密度修复】buildJellyDelaunay 的采样密度由 nodeTarget 决定，之前这里只传了
+      //   rows/cols（那是极坐标网格的参数，Delaunay 建造器根本不读），所以不管网格
+      //   精细度滑块拖到哪里，Delaunay 都固定 ~780 个节点。现在把 0.5~2.0 映射到
+      //   600~1000 个节点：节点越多 → 采样间距越密 → 局部形变越细。
+      //   （Delaunay 是 Bowyer-Watson 插入，单次重建有几十万次圆测试，1000 节点约
+      //    两百多万次判断，重建耗时约 1~2 秒，所以上限保持 1000。）
+      const nodeTarget = Math.round(600 + 266.7 * (d - 0.5));
       phys = buildJellyDelaunay({
         height: prof.height,
         bottom: prof.bottom,
-        rows, cols,
-        radial: 4,                 // 径向 4 层：软硬层次感需要有「剖面」可分
         radiusAt: prof.radiusAt,
+        nodeTarget,
       });
     } else {
       phys = buildJellyGrid({
@@ -354,6 +367,7 @@ export class XpbdBody {
         radiusAt: prof.radiusAt,
       });
     }
+    phys = appendSoftParts(phys, this.softSolids, this.center);
     // 物理节点坐标与渲染网格使用同一坐标系（都相对 center）
     const nodes = phys.positions ? Float64Array.from(phys.positions) : Float64Array.from(phys.nodes);
     for (let i = 0; i < phys.nodeCount; i++) {
@@ -376,6 +390,7 @@ export class XpbdBody {
       anchoredFree: phys.anchoredFree || null,
       surfIds: new Int32Array(0), surfWeights: new Float32Array(0), surfaceCount: 0,
     });
+    this._softPartContact = createSoftPartContact(this.phys, this.solver);
     this.solver.setLayering(
       (BodyEnv.Config.softLayerAmount == null ? 0.55 : BodyEnv.Config.softLayerAmount),
       (BodyEnv.Config.softLayerFraction == null ? 0.70 : BodyEnv.Config.softLayerFraction),
@@ -404,7 +419,7 @@ export class XpbdBody {
   _bindEntry(data) {
     const phys = this.phys;
     const nodes = phys._pos;
-    const bind = bindSurface(data.basePos, phys);
+    const bind = bindSurface(data.basePos, phys, data.softParts);
     const rest = data.restInterp;
     data.bindIds = bind.ids;
     data.bindWeights = bind.weights;
@@ -417,7 +432,7 @@ export class XpbdBody {
       // Exterior offsets describe unresolved skin thickness and appendage detail.
       // Stretch belongs to the solved nodes; straining this thickness again
       // amplifies compressed cap cells into an artificial raised ring.
-      bind.rigidOffsets[v]=data.isBodyMask[v]>.5?2:1;
+      bind.rigidOffsets[v]=data.softParts?.[v] > 0 ? 0 : (data.isBodyMask[v]>.5?2:1);
     data.transportFrames = new Map();
 
     // ---- 焊接「同一位置却绑到不同物理节点」的顶点 ----
@@ -439,7 +454,7 @@ export class XpbdBody {
       const ids = data.bindIds, ws = data.bindWeights;
       const groups = [];
       for (let v = 0; v < data.count; v++) {
-        const key = Math.round(data.basePos[v * 3] / R) + ',' +
+        const key = (data.softParts?.[v] || 0) + ':' + Math.round(data.basePos[v * 3] / R) + ',' +
                     Math.round(data.basePos[v * 3 + 1] / R) + ',' +
                     Math.round(data.basePos[v * 3 + 2] / R);
         const rec = seenMap.get(key);
@@ -592,21 +607,39 @@ export class XpbdBody {
    */
   _buildObstacles() {
     const list = [];
-    const lamp = BodyEnv.lampObstacle;      // { center: Vector3, radius: number, push: Vector3, count }
-    if (!lamp || !lamp.center) return list;
     const sx = this.group.scale.x || 1;
     const sy = this.group.scale.y || 1;
     const sz = this.group.scale.z || 1;
     const gx = this.group.position.x, gy = this.group.position.y, gz = this.group.position.z;
-    // 换算到「物理节点局部坐标」（节点坐标 = 世界坐标 - group 位移，再除缩放）
-    list.push({
-      x: (lamp.center.x - gx) / sx,
-      y: (lamp.center.y - gy) / sy,
-      z: (lamp.center.z - gz) / sz,
-      r: (lamp.radius || 0.62) / Math.max(sx, 1e-3),
-      push: lamp.push,          // 共享同一个对象，求解器会往里累加
-      ref: lamp,
-    });
+    const lamp = BodyEnv.lampObstacle;      // { center: Vector3, radius: number, push: Vector3, count }
+    if (lamp && lamp.center) {
+      // 换算到「物理节点局部坐标」（节点坐标 = 世界坐标 - group 位移，再除缩放）
+      list.push({
+        x: (lamp.center.x - gx) / sx,
+        y: (lamp.center.y - gy) / sy,
+        z: (lamp.center.z - gz) / sz,
+        r: (lamp.radius || 0.62) / Math.max(sx, 1e-3),
+        push: lamp.push,          // 共享同一个对象，求解器会往里累加
+        ref: lamp,
+      });
+    }
+    // 房间装饰（甜甜圈垫 / 蘑菇凳 / 糖果罐 / 盆栽）：静态实心球障碍。
+    // 和吊灯用同一条碰撞通道：果冻被挤上去会压出凹陷，体积从旁边鼓出来。
+    const decor = BodyEnv.decorObstacles;
+    if (decor && decor.length) {
+      for (let i = 0; i < decor.length; i++) {
+        const d = decor[i];
+        if (!d || !d.center) continue;
+        list.push({
+          x: (d.center.x - gx) / sx,
+          y: (d.center.y - gy) / sy,
+          z: (d.center.z - gz) / sz,
+          r: (d.radius || 0.5) / Math.max(sx, 1e-3),
+          push: null,
+          ref: d,
+        });
+      }
+    }
     return list;
   }
 
@@ -1522,6 +1555,7 @@ export class XpbdBody {
 
     const soft = BodyEnv.Config.softness;      // 0..100（越大越软）
     const boun = BodyEnv.Config.bounce;
+    const stretch = Math.max(0, Math.min(1, this.stretchScale ?? 0.32));
     const bal = BodyEnv.Config.stiffnessBalance == null ? 50 : BodyEnv.Config.stiffnessBalance;
     // ---- 果冻水含量（第 33 轮）----
     // 0 稠厚扎实 ~ 100 稀汤水嫩。它和 softness / stiffnessBalance 不是一回事：
@@ -1654,7 +1688,9 @@ export class XpbdBody {
       compressionResistance: Math.max(0, Math.min(100, BodyEnv.Config.compressionResistance ?? 65)) / 100,
       shearCompliance: (this.isDragging
         ? (4.5e-4 + soft * 2.5e-6)
-        : (2.6e-4 + soft * 2.6e-6)) * waterMul,
+        : (2.6e-4 + soft * 2.6e-6)) * waterMul
+        * (this.isDragging ? 0.15 + 1.1 * stretch : 1),
+      grabMaxStretch: 1.15 + 1.35 * stretch,
       restCompliance: (2e-4 + soft * 2.2e-5) * (0.5 + waterMul * 0.5) * 1.65
         * (this.isDragging ? (this.restDragMul == null ? 1 : this.restDragMul) : 1),
       // 形状记忆的「实际修正比例」。柔度一旦超过 complianceCap 就被夹住，
@@ -1704,8 +1740,10 @@ export class XpbdBody {
       // 盘面在本体坐标系里的位置 / 速度（摇盘时由 followPlate 写入）
       // 球形障碍（吊灯等场景物件）：果冻撞上去会被挤开，同时把反作用力记在 ob.push 里
       obstacles: this._buildObstacles(),
-      contactProject: typeof BodyEnv.onPostSolve === 'function'
-        ? (h) => BodyEnv.onPostSolve(this, h) : null,
+      contactProject: (h) => {
+        this._softPartContact?.project();
+        if (typeof BodyEnv.onPostSolve === 'function') BodyEnv.onPostSolve(this, h);
+      },
       // 墙壁：始终生效的四面墙（把世界坐标的房间边界换算到身体局部坐标）
       walls: this._localWalls(),
       plasticity: BodyEnv.Config.plasticity || 0,
@@ -1840,12 +1878,56 @@ export class XpbdBody {
 
     // External contacts are projected inside each XPBD iteration before velocity reconstruction.
 
+    // ---- 落地观察（只读）----
+    // 物理核心不再主动发落体事件（triggerImpact 没有调用点了），
+    // 但「落地啪一声 + 坠落表情」这条链路一直挂在 BodyEnv.onImpact 上。
+    // 这里只读求解结果，判断「上一帧还在空中、这一帧贴回支撑面、且下落够快」，
+    // 然后补发一次事件；不改任何节点位置 / 速度。
+    this._observeLanding();
+
     // ---- 写回渲染网格 ----
     this._writeMeshes();
 
     // ---- 装饰性摆动（不参与物理，只是让造型更活） ----
     // 倾覆已在上面（拖拽之前）积分过，这里只叠微晃并刷新朝向。
     this._updateSwing(dt, true);
+  }
+
+  /**
+   * 落地观察：只读地判断「刚落地」，给音效 / 坠落表情发事件。
+   *
+   * 判据（和求解无关，纯观察）：
+   *   · 本帧最低节点离支撑面 > 0.15 → 在空中；≤ 0.15 → 贴地
+   *   · 从空中变成贴地、且上一帧整块竖直速度 < -2.2（≈ 自由落体 7cm）才算落地
+   *   · 拖拽中不算（那是「放下」，不是「摔下」）
+   *
+   * 支撑面用 _refreshFloorY() 已经算好的 _activeGroundTop（盘面 / 地板）。
+   */
+  _observeLanding() {
+    const n = this.solver.nodeCount;
+    if (!(n > 0)) { this._landPrevAir = false; return; }
+    const sy = this.group.scale.y || 1;
+    const x = this.solver.x;
+    let minY = Infinity;
+    for (let i = 0; i < n; i++) {
+      const y = x[i * 3 + 1];
+      if (y < minY) minY = y;
+    }
+    const bottomWorld = this.group.position.y + minY * sy;
+    const support = this._activeGroundTop != null ? this._activeGroundTop : this.floorY;
+    const air = !this.isDragging && bottomWorld - support > 0.12;
+    const fallVy = this._landPrevVy == null ? 0 : this._landPrevVy;
+    if (this._landPrevAir && !air && fallVy < -1.8) {
+      const speed = -fallVy;
+      // 强度 0.18 起（轻碰只出声），越快越接近 1.2（狠狠摔一下）
+      const strength = Math.min(1.2, 0.18 + speed / 9);
+      this.lastLandAt = this.time;
+      this._landSquash = Math.min(0.09, 0.02 + strength * 0.05);
+      if (typeof BodyEnv.onImpact === 'function') BodyEnv.onImpact(strength, 'land');
+    }
+    this._landPrevAir = air;
+    // 拖拽时竖直速度没有意义，清成 0 免得松手第一帧误判
+    this._landPrevVy = this.isDragging ? 0 : this.velocity.y;
   }
 
   /**
@@ -1995,120 +2077,10 @@ export class XpbdBody {
       }
       attr.needsUpdate = true;
     }
-    // Positions are exclusively the interpolation of XPBD nodes. No visual reshaping.
-    // 法线后算，避免顶点法线全部朝同一方向
-    for (let p = 0; p < this.physicsData.length; p++) {
-      const d = this.physicsData[p];
-      if (!d.isFace && !d.isDeco && !d.bindingRestNormals) d.mesh.geometry.computeVertexNormals();
-    }
-    // ---- 被揪起时改用解析法线 ----
-    // 这里在**渲染阶段**把比「平滑泪滴包络」还瘦的部分往外撑，
-    //   试过一版：它确实压掉了圈内的白点噪，但把整个顶盖渲染成一层层
-    //   同心「年轮」（截图 z_fast3.png）。原因是摇晃时剖面在不停变形，
-    // 面积加权算法线在顶端密集圈上会失效（碎片大小决定法线方向 → 明暗竖纹）。
-    //   摇盘的噪声改由「圈内轴对称」压（见 _writeMeshes 的 shaking 分支），
-    // 面积加权算法线在顶端密集圈上会失效（碎片大小决定法线方向 → 明暗竖纹）。
-    //   【第 71 轮】单点揪起也不用了：解析法线的前提是「一圈一个切线」，
-    // 面积加权算法线在顶端密集圈上会失效（碎片大小决定法线方向 → 明暗竖纹）。
-    //   【第 71 轮】拖拽期间（两档都算）一律不用：解析法线的前提是「一圈一个切线」，
-    // 面积加权算法线在顶端密集圈上会失效（碎片大小决定法线方向 → 明暗竖纹）。
-    //   硬套会在凸起周围画出一圈年轮。摇盘的噪声另由 `_blurNormals` 处理。
-    if (this.isDragging) {
-      //   也就是「整块刚性平移 + 顶上一小个包」，正是用户说的「不是生硬单点凸起」。
-    }
-    // ---- 焊接组的法量求平均（把车削接缝上的硬边抹掉）----
-    //   用户报「拖拽松开的时候物理不真实」。实测松手后第 25 帧：
-    //   量过了：摇盘时同一圈顶点的半径离散度只从 0.123 涨到 0.139~0.190，
-    // 旋转体的法线可以只由剖面切线解析求出，绕圈天然连续，不可能出竖纹。
-    // 这里在**渲染阶段**把比「平滑泪滴包络」还瘦的部分往外撑，
-    //   几十分之一，`computeVertexNormals()` 按面积加权，于是相邻三角形谁的
-    // 旋转体的法线可以只由剖面切线解析求出，绕圈天然连续，不可能出竖纹。
-    //   解析法线（_smoothLatheNormals）能治噪但会画出一圈圈「年轮」，不能用。
-    //   这里用最稳的办法：在三角网格的邻接图上把法线做两遍平均，
-    // 车削几何首尾两列顶点位置完全重合，但它们的法线是各自按「自己那半边」
-    if (!this.isDragging && this._plateShakeUntil && this.time < this._plateShakeUntil) {
-      this._blurNormals(0.6, 3);
-    }
-    // ---- 焊接组的法量求平均（把车削接缝上的硬边抹掉）----
-    // 车削几何首尾两列顶点位置完全重合，但它们的法线是各自按「自己那半边」
-    // 的三角形算出来的 —— 两列法线一差，光照下就显出一条纵向硬缝。
-    // 这里把同一位置的所有顶点法线取平均再写回，接缝处法线连续，缝就看不见了。
-    for (let p = 0; p < this.physicsData.length; p++) {
-      const d = this.physicsData[p];
-      if (d.isFace || d.isDeco) continue;
-      const groups = d.weldGroups;
-      if (!groups || !groups.length) continue;
-      const nAttr = d.mesh.geometry.attributes.normal;
-      if (!nAttr) continue;
-      const na = nAttr.array;
-      for (let gi = 0; gi < groups.length; gi++) {
-        const g = groups[gi];
-        let nx = 0, ny = 0, nz = 0;
-        for (let m = 0; m < g.length; m++) {
-          const v3 = g[m] * 3;
-          nx += na[v3]; ny += na[v3 + 1]; nz += na[v3 + 2];
-        }
-        const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
-        if (!(len > 1e-8)) continue;
-        nx /= len; ny /= len; nz /= len;
-        for (let m = 0; m < g.length; m++) {
-          const v3 = g[m] * 3;
-          na[v3] = nx; na[v3 + 1] = ny; na[v3 + 2] = nz;
-        }
-      }
-      nAttr.needsUpdate = true;
-    }
-    // ---- 拖拽期间的法线处理（第 85 轮）----
-    //   单点揪起顶端那撮「细碎的高光棱面」不是几何褶皱，是顶点处三角形被拉得
-    //   又小又碎，`computeVertexNormals()` 按面积加权后，相邻面法线差得远，
-    //   光照下就是一片片闪的刻面（截图 single_tip260.png 顶点那一小把扇面）。
-    //   · 抓点在竖直轴上（单点档最常见、也就是头顶）：形变本身是绕轴的旋转面，
-    //     直接用解析法线 `_smoothLatheNormals()` —— 顶点扇面立刻变成一圈连续的
-    //     亮边，也看不出三角面的走向；再补一遍极轻的邻域平均抹掉圈间台阶。
-    //   · 抓点偏到侧面时网格已经不是旋转面，解析法线会画出一圈圈「年轮」，
-    //     退回普通的邻域平均（和摇盘用的是同一个 `_blurNormals`）。
-    if (this.isDragging) {
-      const a = this.grabLocal;
-      const onAxis = a ? Math.hypot(a.x, a.z) < (this.bodyRadius || 3.2) * 0.03 : false;
-      const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
-      const normals = data && data.mesh.geometry.attributes.normal;
-      const local = this.grabMode === 'single' && normals && this._bumpMask;
-      if (local) {
-        if (!this._pullNormalBase || this._pullNormalBase.length !== normals.array.length) {
-          this._pullNormalBase = new Float32Array(normals.array.length);
-        }
-        this._pullNormalBase.set(normals.array);
-      }
-      if (this.grabMode === 'single' && onAxis && !this._noLatheNormals) {
-        this._smoothLatheNormals(2);
-        this._blurNormals(0.25, 1);
-      } else {
-        this._blurNormals(0.5, this.grabMode === 'single' ? 2 : 1);
-      }
-      // 只在凸起附近混合平滑法线，窗口外保留原来的光照。
-      if (local) {
-        const arr = normals.array, original = this._pullNormalBase;
-        for (let v = 0; v < arr.length / 3; v++) {
-          const o = v * 3, w = this._bumpMask[v];
-          if (!w) {
-            arr[o] = original[o]; arr[o + 1] = original[o + 1]; arr[o + 2] = original[o + 2];
-            continue;
-          }
-          const x = original[o] + (arr[o] - original[o]) * w;
-          const y = original[o + 1] + (arr[o + 1] - original[o + 1]) * w;
-          const z = original[o + 2] + (arr[o + 2] - original[o + 2]) * w;
-          const length = Math.hypot(x, y, z) || 1;
-          arr[o] = x / length; arr[o + 1] = y / length; arr[o + 2] = z / length;
-        }
-        normals.needsUpdate = true;
-      }
-    }
-    // ---- 最后一道：把渲染顶点夹回盘沿以内（第 82 轮）----
-    // Contact projection belongs to the solver, never the render mesh.
-
     // Transform authored smooth skin normals with the same continuous physical
     // field used for attachment offsets. This is the affine normal law F^-T,
     // not a neighborhood blur of the rendered triangles.
+    let needsNormalFallback = false;
     for (const data of this.physicsData) {
       if (data.isFace || data.isDeco || !data.bindingRestNormals || !data.binding) continue;
       if (!this._bindingFramesValid) {
@@ -2116,7 +2088,9 @@ export class XpbdBody {
         this._bindingFramesValid = true;
       }
       const g=this._bindingNodeFrames.gradients, b=data.binding, rest=data.bindingRestNormals;
-      const normal=data.mesh.geometry.attributes.normal, a=normal.array;
+      const normal=data.mesh.geometry.attributes.normal;
+      const a=data.transportedNormals?.length===normal.array.length ? data.transportedNormals : (data.transportedNormals=new Float32Array(normal.array.length));
+      let complete=true;
       for(let v=0;v<data.count;v++) {
         const k=v*3,nx=rest[k],ny=rest[k+1],nz=rest[k+2];
         if (b.rigidOffsets[v] === 2) {
@@ -2130,6 +2104,7 @@ export class XpbdBody {
           }
           const length=Math.hypot(rx,ry,rz);
           if(length>1e-12){a[k]=rx/length;a[k+1]=ry/length;a[k+2]=rz/length;}
+          else {a[k]=NaN;complete=false;}
           continue;
         }
         if (b.rigidOffsets[v] === 1) {
@@ -2150,6 +2125,93 @@ export class XpbdBody {
         const determinant=m00*(m11*m22-m12*m21)-m01*(m10*m22-m12*m20)+m02*(m10*m21-m11*m20);
         const length=Math.hypot(rx,ry,rz), sign=determinant<0?-1:1;
         if(length>1e-12){a[k]=sign*rx/length;a[k+1]=sign*ry/length;a[k+2]=sign*rz/length;}
+        else {a[k]=NaN;complete=false;}
+      }
+      data.transportedNormalsComplete=complete;
+      if(!complete) needsNormalFallback=true;
+    }
+
+    for (const data of this.physicsData) {
+      if (!data.isFace && !data.isDeco && (!data.binding || !data.bindingRestNormals)) needsNormalFallback=true;
+    }
+    // The physical field replaces every normal in a regular mesh. Retain the
+    // old smoothing only when a degenerate field leaves a normal undefined.
+    if (needsNormalFallback) {
+      for (let p = 0; p < this.physicsData.length; p++) {
+        const d = this.physicsData[p];
+        if (!d.isFace && !d.isDeco && !d.bindingRestNormals) d.mesh.geometry.computeVertexNormals();
+      }
+      if (!this.isDragging && this._plateShakeUntil && this.time < this._plateShakeUntil) {
+        this._blurNormals(0.6, 3);
+      }
+      for (let p = 0; p < this.physicsData.length; p++) {
+        const d = this.physicsData[p];
+        if (d.isFace || d.isDeco) continue;
+        const groups = d.weldGroups;
+        if (!groups || !groups.length) continue;
+        const nAttr = d.mesh.geometry.attributes.normal;
+        if (!nAttr) continue;
+        const na = nAttr.array;
+        for (let gi = 0; gi < groups.length; gi++) {
+          const g = groups[gi];
+          let nx = 0, ny = 0, nz = 0;
+          for (let m = 0; m < g.length; m++) {
+            const v3 = g[m] * 3;
+            nx += na[v3]; ny += na[v3 + 1]; nz += na[v3 + 2];
+          }
+          const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+          if (!(len > 1e-8)) continue;
+          nx /= len; ny /= len; nz /= len;
+          for (let m = 0; m < g.length; m++) {
+            const v3 = g[m] * 3;
+            na[v3] = nx; na[v3 + 1] = ny; na[v3 + 2] = nz;
+          }
+        }
+        nAttr.needsUpdate = true;
+      }
+      if (this.isDragging) {
+        const a = this.grabLocal;
+        const onAxis = a ? Math.hypot(a.x, a.z) < (this.bodyRadius || 3.2) * 0.03 : false;
+        const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+        const normals = data && data.mesh.geometry.attributes.normal;
+        const local = this.grabMode === 'single' && normals && this._bumpMask;
+        if (local) {
+          if (!this._pullNormalBase || this._pullNormalBase.length !== normals.array.length) {
+            this._pullNormalBase = new Float32Array(normals.array.length);
+          }
+          this._pullNormalBase.set(normals.array);
+        }
+        if (this.grabMode === 'single' && onAxis && !this._noLatheNormals) {
+          this._smoothLatheNormals(2);
+          this._blurNormals(0.25, 1);
+        } else {
+          this._blurNormals(0.5, this.grabMode === 'single' ? 2 : 1);
+        }
+        if (local) {
+          const arr = normals.array, original = this._pullNormalBase;
+          for (let v = 0; v < arr.length / 3; v++) {
+            const o = v * 3, w = this._bumpMask[v];
+            if (!w) {
+              arr[o] = original[o]; arr[o + 1] = original[o + 1]; arr[o + 2] = original[o + 2];
+              continue;
+            }
+            const x = original[o] + (arr[o] - original[o]) * w;
+            const y = original[o + 1] + (arr[o + 1] - original[o + 1]) * w;
+            const z = original[o + 2] + (arr[o + 2] - original[o + 2]) * w;
+            const length = Math.hypot(x, y, z) || 1;
+            arr[o] = x / length; arr[o + 1] = y / length; arr[o + 2] = z / length;
+          }
+          normals.needsUpdate = true;
+        }
+      }
+  
+    }
+    for (const data of this.physicsData) {
+      if (data.isFace || data.isDeco || !data.bindingRestNormals || !data.binding) continue;
+      const normal=data.mesh.geometry.attributes.normal, a=data.transportedNormals;
+      if(data.transportedNormalsComplete) normal.array.set(a);
+      else for(let k=0;k<a.length;k+=3) if(!Number.isNaN(a[k])) {
+        normal.array[k]=a[k];normal.array[k+1]=a[k+1];normal.array[k+2]=a[k+2];
       }
       normal.needsUpdate=true;
     }

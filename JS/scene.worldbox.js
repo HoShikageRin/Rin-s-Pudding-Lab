@@ -23,6 +23,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROOM } from './scene.room.config.js';
+import { NOON_SKY_STOPS } from './scene.presets.js';
+import { createQuadField, makeSoftDotTexture, makeMoonTexture } from './scene.particles.js';
 
 /** 世界盒参数（相机 far = 2000，穹顶 150 保证任何机位都在盒内） */
 export const WORLD = {
@@ -67,7 +69,7 @@ function pushPart(parts, geo, matrix, color) {
  *   0.52~1.00  沙色 → 浅沙色    （地平线以下，大部分被地面圆盘挡住）
  * 横向（u）：几团棉花糖云 + 糖霜星屑；云按左右各画一份，接缝处不会断。
  */
-function makeSkyDomeTexture(anisotropy) {
+function makeSkyDomeTexture(anisotropy, stops = NOON_SKY_STOPS, opts = {}) {
   const W = 2048;
   const H = 1024;
   const cv = document.createElement('canvas');
@@ -76,25 +78,12 @@ function makeSkyDomeTexture(anisotropy) {
   const ctx = cv.getContext('2d');
 
   const sky = ctx.createLinearGradient(0, 0, 0, H);
-  // 【为什么蓝色的范围要压到地平线】窗口很小，站在房间里看出去只覆盖 v≈0.45~0.55
-  // 这一条。蓝色一早就收进奶油色，整块窗口就是一片灰白 —— 那就是用户说的「暗」。
-  // 现在让蓝色一直兜到 0.505，暖色只留一条很窄的地平线亮带。
   // 【色标怎么来的】整套渲染是 ACES + 曝光 1.3，任何"淡蓝"画上去都会被洗成灰白：
   // 实测把材质颜色设成线性 (0.06,0.18,0.45)（即 sRGB #4476B2）出屏才是
-  // 一块真正的蓝 (157,182,211)。所以下面这条渐变是按实测反推的，
+  // 一块真正的蓝 (157,182,211)。所以下面的色标都是按实测反推的，
   // 越往上越暗、越饱和，窗口里才收得住颜色。
-  sky.addColorStop(0.00, '#3a69a6');
-  sky.addColorStop(0.18, '#4a7cb5');
-  sky.addColorStop(0.32, '#5789c3');
-  sky.addColorStop(0.40, '#6396cc');
-  sky.addColorStop(0.46, '#6b9bd2');
-  sky.addColorStop(0.530, '#74a1d6');
-  sky.addColorStop(0.548, '#9bbadd');
-  sky.addColorStop(0.560, '#efe4ca');
-  sky.addColorStop(0.585, '#fbeccd');
-  sky.addColorStop(0.665, '#fdf0d6');
-  sky.addColorStop(0.820, '#fff4e0');
-  sky.addColorStop(1.00, '#fff8ea');
+  // 具体颜色由 scene.presets.js 给，这里只负责把色标铺成渐变。
+  for (const [at, color] of stops) sky.addColorStop(at, color);
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, W, H);
 
@@ -107,6 +96,58 @@ function makeSkyDomeTexture(anisotropy) {
     haze.addColorStop(1.00, 'rgba(255,224,186,0)');
     ctx.fillStyle = haze;
     ctx.fillRect(0, H * 0.515, W, H * 0.05);
+  }
+
+  // 极光：几条贴着地平线上方（v≈0.44~0.50 才是窗口里看得见的那一条）的发光飘带，
+  // 再竖着拉几道「帘子」下来。用 lighter 叠加，在深色夜空上才有透光感。
+  if (opts.aurora) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const bands = [
+      { y: 0.451, amp: 0.0060, thick: 0.016, rgb: '150,255,214', a: 0.46, freq: 2.1, ph: 0.6 },
+      { y: 0.463, amp: 0.0075, thick: 0.012, rgb: '180,236,255', a: 0.34, freq: 1.6, ph: 2.4 },
+      { y: 0.475, amp: 0.0055, thick: 0.010, rgb: '196,168,255', a: 0.30, freq: 3.0, ph: 4.1 },
+    ];
+    for (const b of bands) {
+      const path = new Path2D();
+      for (let x = 0; x <= W; x += 12) {
+        const t = (x / W) * Math.PI * 2;
+        const y = H * (b.y
+          + Math.sin(t * b.freq + b.ph) * b.amp
+          + Math.sin(t * b.freq * 2.6 + b.ph * 1.7) * b.amp * 0.35);
+        if (x === 0) path.moveTo(x, y);
+        else path.lineTo(x, y);
+      }
+      // 三遍由宽到窄叠上去：边缘自己就化开了，不用 shadowBlur
+      for (let pass = 0; pass < 3; pass++) {
+        ctx.strokeStyle = `rgba(${b.rgb},${b.a * (pass === 0 ? 0.32 : 0.24)})`;
+        ctx.lineWidth = H * b.thick * (1 - pass * 0.30);
+        ctx.stroke(path);
+      }
+    }
+
+    // 竖帘子：从极光带往下淡淡地垂到山脊线后面
+    let seed = 60617;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 14; i++) {
+      const x = rnd() * W;
+      const w = 30 + rnd() * 90;
+      const top = H * (0.442 + rnd() * 0.012);
+      const bottom = H * (0.487 + rnd() * 0.008);
+      const g = ctx.createLinearGradient(0, top, 0, bottom);
+      g.addColorStop(0.0, `rgba(170,255,222,${0.10 + rnd() * 0.10})`);
+      g.addColorStop(0.6, `rgba(150,220,255,${0.05 + rnd() * 0.06})`);
+      g.addColorStop(1.0, 'rgba(150,220,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(x - w / 2, top, w, bottom - top);
+    }
+    ctx.restore();
   }
 
   // 【为什么铺噪点】ACES 会把一条平滑渐变压成肉眼可见的水平色带（8bit 量化）；
@@ -289,16 +330,24 @@ export function buildWorldBox(o = {}) {
   const textures = [];
 
   // ---------- ① 天穹 ----------
-  const skyTex = makeSkyDomeTexture(anisotropy);
+  // 【为什么要造新材质而不是改 map】MeshBasicNodeMaterial 在第一次渲染时
+  // 就把 texture 编进节点图；之后只改 material.map 贴图不会跟着换。
+  // 每次换场景重建一个小材质（几毫秒）比赌节点图重建的时机稳得多。
+  const makeSkyMaterial = (tex) => {
+    const m = new THREE.MeshBasicNodeMaterial({
+      map: tex,
+      side: THREE.BackSide,
+      fog: false,
+      depthWrite: false,      // 它是最远的一层：不写深度，永远被房间和景物盖住
+    });
+    // 【整体压一档】天空贴图是按 ACES 反推的，这里再乘一个中性灰做微调
+    m.color = new THREE.Color(0xFFFFFF);
+    return m;
+  };
+
+  let skyTex = makeSkyDomeTexture(anisotropy);
   textures.push(skyTex);
-  const skyMat = new THREE.MeshBasicNodeMaterial({
-    map: skyTex,
-    side: THREE.BackSide,
-    fog: false,
-    depthWrite: false,      // 它是最远的一层：不写深度，永远被房间和景物盖住
-  });
-  // 【整体压一档】天空贴图是按 ACES 反推的，这里再乘一个中性灰做微调
-  skyMat.color = new THREE.Color(0xFFFFFF);
+  let skyMat = makeSkyMaterial(skyTex);
   materials.push(skyMat);
 
   const skyGeo = new THREE.SphereGeometry(WORLD.radius, 48, 32);
@@ -308,6 +357,71 @@ export function buildWorldBox(o = {}) {
   sky.renderOrder = -10;    // 最先画，任何实体都盖在它上面
   sky.frustumCulled = false;
   group.add(sky);
+
+  // ---------- ① b. 星空 + 月亮（只在夜晚/极光预设里出现） ----------
+  // 星星：160 个朝向房间的四边形，铺在穹顶内侧一条「窗口能看见」的带上。
+  // 高度带 -3°~55°，但真正能透过窗户看到的只有最下面几度，所以随机分布做了偏置。
+  const starField = createQuadField(160);
+  {
+    const R = 132;
+    let seed = 314159;
+    const rnd = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 160; i++) {
+      const az = ((-70 + rnd() * 140) * Math.PI) / 180;
+      const el = ((-3 + Math.pow(rnd(), 1.4) * 58) * Math.PI) / 180;
+      const x = R * Math.sin(az) * Math.cos(el);
+      const y = WORLD.centerY + R * Math.sin(el);
+      const z = -R * Math.cos(az) * Math.cos(el);
+      const size = 0.28 + Math.pow(rnd(), 2) * 0.6;
+      starField.setQuad(i, x, y, z, size, size);
+    }
+    starField.commit();
+  }
+  const starTex = makeSoftDotTexture(anisotropy);
+  textures.push(starTex);
+  const starMat = new THREE.MeshBasicNodeMaterial({
+    map: starTex,
+    color: 0xf6f0df,
+    transparent: true,
+    opacity: 0.85,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  materials.push(starMat);
+  const stars = new THREE.Mesh(starField.geometry, starMat);
+  stars.name = 'worldStars';
+  stars.visible = false;
+  stars.frustumCulled = false;
+  group.add(stars);
+
+  // 月亮：一块贴了月盘贴图的方片，朝着窗口
+  const moonTex = makeMoonTexture(anisotropy);
+  textures.push(moonTex);
+  const moonMat = new THREE.MeshBasicNodeMaterial({
+    map: moonTex,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+  materials.push(moonMat);
+  const moonGeo = new THREE.PlaneGeometry(2.6, 2.6);
+  const moon = new THREE.Mesh(moonGeo, moonMat);
+  moon.name = 'worldMoon';
+  moon.visible = false;
+  moon.frustumCulled = false;
+  {
+    // 【为什么放在窗口后面 7 个单位、而不是天穹边缘】
+    // 默认机位（y≈5.6、朝下看果冻）里，穿过窗洞上排窗格的视线是向下斜的：
+    // 真放到 118 单位外的天穹边缘，月亮在窗里只剩地平线上一条细缝，几乎看不见。
+    // 放在窗后 -14 处，坐着看窗外时它正好落在上排窗格中间，稍微环绕一圈也不会出画。
+    moon.position.set(-5.5, 2.8, -14);
+  }
+  group.add(moon);
 
   // ---------- ② 大地圆盘 ----------
   const groundTex = makeGroundTexture(anisotropy);
@@ -344,13 +458,67 @@ export function buildWorldBox(o = {}) {
   const triangles =
     (skyGeo.index ? skyGeo.index.count : skyGeo.attributes.position.count) / 3 +
     (groundGeo.index ? groundGeo.index.count : groundGeo.attributes.position.count) / 3 +
-    (hills.geometry.index ? hills.geometry.index.count : hills.geometry.attributes.position.count) / 3;
+    (hills.geometry.index ? hills.geometry.index.count : hills.geometry.attributes.position.count) / 3 +
+    (stars.geometry.index ? stars.geometry.index.count : stars.geometry.attributes.position.count) / 3 +
+    2;
+
+  let spin = 0.0012;
+  let time = 0;
+  let lastPreset = null;
+
+  /**
+   * 换一个场景预设：重建天穹贴图（带不带极光）、改三类材质的染色、开关星星月亮
+   * @param {import('./scene.presets.js').SCENE_PRESETS[number]} preset
+   */
+  function setPreset(preset) {
+    if (!preset) return;
+    spin = preset.skySpin == null ? 0.0012 : preset.skySpin;
+    // 同一个预设（比如只是改天气浓度）不用重画 2048×1024 的天空画布
+    if (lastPreset === preset) {
+      stars.visible = !!preset.stars;
+      moon.visible = !!preset.moon;
+      return;
+    }
+    lastPreset = preset;
+
+    // 天穹是程序化画布：颜色变了必须重画，旧贴图要顺手释放
+    const oldTex = skyTex;
+    skyTex = makeSkyDomeTexture(anisotropy, preset.skyStops, { aurora: preset.aurora });
+    const texIdx = textures.indexOf(oldTex);
+    if (texIdx >= 0) textures[texIdx] = skyTex;
+    oldTex.dispose();
+
+    const oldMat = skyMat;
+    skyMat = makeSkyMaterial(skyTex);
+    skyMat.color.set(preset.skyTint == null ? 0xffffff : preset.skyTint);
+    sky.material = skyMat;
+    const matIdx = materials.indexOf(oldMat);
+    if (matIdx >= 0) materials[matIdx] = skyMat;
+    oldMat.dispose();
+
+    groundMat.color.set(preset.groundTint == null ? 0xffffff : preset.groundTint);
+    hillMat.color.set(preset.hillTint == null ? 0xffffff : preset.hillTint);
+    stars.visible = !!preset.stars;
+    moon.visible = !!preset.moon;
+    time = 0;
+  }
+
+  /** 轻微自转：天穹慢慢转（云会飘），星空转得更慢 */
+  function update(dt) {
+    if (!group.visible || !(dt > 0)) return;
+    time += dt;
+    sky.rotation.y += spin * dt;
+    stars.rotation.y = sky.rotation.y * 0.55;
+    if (stars.visible) starMat.opacity = 0.72 + 0.18 * Math.sin(time * 2.1);
+  }
 
   return {
     group,
     materials,
     textures,
     triangles,
+    setPreset,
+    update,
     dispose() {
       if (group.parent) group.parent.remove(group);
       group.traverse((c) => { if (c.geometry) c.geometry.dispose(); });

@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
@@ -840,6 +840,41 @@
       </details>
 
       <details class="ui-group">
+        <summary><i class="fa-solid fa-cloud-sun"></i> <span data-i18n="group_window">窗外场景</span></summary>
+        <div class="ui-group-content">
+          <div class="ctrl">
+            <label data-i18n="window_preset">场景预设</label>
+            <select id="windowPresetSelect">
+              <option value="sugarNoon" data-i18n="window_preset_noon">糖霜晴午</option>
+              <option value="strawberrySunset" data-i18n="window_preset_sunset">草莓黄昏</option>
+              <option value="moonMochi" data-i18n="window_preset_moon">月见麻薯夜</option>
+              <option value="snowParfait" data-i18n="window_preset_snow">雪顶芭菲</option>
+              <option value="rainTruffle" data-i18n="window_preset_rain">雨窗松露</option>
+              <option value="sakuraDrift" data-i18n="window_preset_sakura">樱吹雪</option>
+              <option value="auroraPudding" data-i18n="window_preset_aurora">极光布丁</option>
+              <option value="dawnMilk" data-i18n="window_preset_dawn">晨雾奶昔</option>
+            </select>
+          </div>
+
+          <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
+            <label data-i18n="window_weather">气候动画</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggleWindowWeather" checked>
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="ctrl">
+            <label data-i18n="window_weather_concentration">天气浓度</label>
+            <span id="valWindowWeather">100</span>
+            <input type="range" id="sliderWindowWeather" min="0" max="150" value="100">
+          </div>
+
+          <div class="props-hint" data-i18n="window_hint">换个窗外风景 · 预设自带雨雪、极光、晨雾，浓度可以单独调</div>
+        </div>
+      </details>
+
+      <details class="ui-group">
         <summary><i class="fa-solid fa-lightbulb"></i> <span data-i18n="group_light">房间灯光</span></summary>
         <div class="ui-group-content">
           <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
@@ -854,6 +889,12 @@
             <label data-i18n="light_intensity">灯光亮度</label>
             <span id="valLightIntensity">165</span>
             <input type="range" id="sliderLightIntensity" min="0" max="260" value="165">
+          </div>
+
+          <div class="ctrl">
+            <label data-i18n="light_temperature">色温</label>
+            <span id="valLightTemperature">3800 K</span>
+            <input type="range" id="sliderLightTemperature" min="2200" max="6500" step="50" value="3800">
           </div>
 
           <div class="ctrl">
@@ -874,7 +915,16 @@
             <input type="range" id="sliderLightZ" min="-120" max="120" step="1" value="14">
           </div>
 
+          <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
+            <label data-i18n="decor_on">房间装饰</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggleRoomDecor" checked>
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
           <div class="props-hint" data-i18n="light_hint">三轴都能调负数 · 灯会跟着移动，地板 / 墙面的贴图依旧清晰</div>
+          <div class="props-hint" data-i18n="decor_hint">甜甜圈垫、蘑菇凳、糖果罐会真的挡住果冻 —— 把它推上去会被压出凹陷</div>
         </div>
       </details>
 
@@ -916,7 +966,7 @@
             </div>
             <div class="ctrl">
               <label data-i18n="sfx_pitch">角色音调</label>
-              <span id="valSfxPitch">32</span>
+              <span id="valSfxPitch">1.00×</span>
               <input type="range" id="sliderSfxPitch" min="0" max="100" value="32">
             </div>
             <div class="ctrl">
