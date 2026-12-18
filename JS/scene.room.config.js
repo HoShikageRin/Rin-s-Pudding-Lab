@@ -42,6 +42,60 @@ export const WINDOW = {
   y: ROOM.floorY + 3.6,
   width: 3.4,
   height: 4.2,
+  sillDepth: 0.62,
+  sillInset: 0.02,
+};
+
+/**
+ * 右墙上的门（开场镜头的入口）
+ *
+ * 【为什么门也要写进配置】门洞要在后墙上抠一个洞、门框要按门洞画、
+ * 门扇的开合角度又要和门窗店的摆动区分开；三处用同一份数字才不会对不齐。
+ *   x        门洞中心（世界坐标 x）
+ *   width    门洞宽
+ *   height   门洞高（从 floorY 量起，和墙的坐标一致）
+ *   sillY    门口那一级台阶的顶面高 —— 院子里的门廊平台和它齐平，
+ *            所以门扇底边正好落在台阶上，从外面看进来不会悬空
+ *   openAngle 全开时的旋转角（弧度，绕左侧门轴向屋里开）
+ */
+export const DOOR = {
+  x: ROOM.halfX,
+  z: -0.8,
+  width: 2.7,
+  height: 5.9,
+  sillY: ROOM.floorY + 0.185,
+  openAngle: (100 * Math.PI) / 180,
+  leafThickness: 0.17,
+  // 右墙入口。x / z 是洞口中心的世界坐标。
+  wall: 'right',
+};
+
+/**
+ * 门坐标框架，intro / 门扇 / 院子共用。
+ * 局部原点在洞口中心地面；局部 +x 沿墙朝世界 -Z，+y 朝上，+z 朝屋外 +X。
+ * y 参数是离室内地面的高度；门槛使用 DOOR.sillY - ROOM.floorY。
+ */
+export const DOOR_FRAME = {
+  origin: { x: DOOR.x, y: ROOM.floorY, z: DOOR.z },
+  rotationY: Math.PI / 2,
+  tangent: { x: 0, y: 0, z: -1 },
+  upward: { x: 0, y: 1, z: 0 },
+  outward: { x: 1, y: 0, z: 0 },
+};
+
+export function doorLocalToWorld(x = 0, y = 0, z = 0) {
+  return { x: DOOR_FRAME.origin.x + z, y: DOOR_FRAME.origin.y + y, z: DOOR_FRAME.origin.z - x };
+}
+
+/** 门墙世界位置及方向；新代码请使用 frame / outward 而非旧的 z / out 标量。 */
+export const DOOR_WALL = {
+  x: DOOR.x,
+  z: DOOR.z,
+  out: 1,
+  rotationY: DOOR_FRAME.rotationY,
+  tangent: DOOR_FRAME.tangent,
+  outward: DOOR_FRAME.outward,
+  frame: DOOR_FRAME,
 };
 
 /** 房间里的可活动范围（道具 / 碰撞用）—— 比墙面内缩，物体不会贴到墙里 */

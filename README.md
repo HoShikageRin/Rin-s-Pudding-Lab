@@ -62,3 +62,15 @@
 - **场景**：`JS/scene.worldbox.js` 世界盒（天穹 + 大地圆环 + 远景丘陵环），任何机位都不露白底；盘面有跟随灯光移动的地面光斑（焦散）；道具按表面高度场托在果冻顶面，不会穿透
 - **程序化音效**（`audio.js`）：纯 WebAudio 合成，无音频文件；果冻拍击声、53 套表情各自的角色声线、音符旋律、待机音，独立开关与音量，可调音调与角色声延后
 - **工程结构**：`index.html` 只留一行 module 入口，逻辑全部在 `JS/`，根目录只剩 `index.html` / `style.css` / `README.md` 与资源目录
+
+## 📄 第三方许可
+
+渲染库 three.js（r187）通过 CDN 引入，按 MIT 许可使用；许可原文见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+表情图标库 Twemoji 通过 CDN 引入，按 MIT 许可使用；许可原文见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+
+## License
+This project is **source-available, NON-COMMERCIAL ONLY**.
+You are allowed to view, run, modify and fork for personal learning.
+Commercial use, monetization, selling or integration into commercial products is prohibited.
+See [LICENSE](./LICENSE) and [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md) for details.
+> Note: Third-party dependencies (three.js, Twemoji, fonts) retain their original licenses independently.

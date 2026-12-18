@@ -79,19 +79,40 @@ function pointed(width,height,thickness) {
   };
 }
 function hangingEar(side,rabbit) {
-  const scale=3.15,angle=-side*(rabbit?2.75:2.12);
-  const c=Math.cos(angle),s=Math.sin(angle);
+  if (rabbit) return (t,u,v) => {
+    // Reverse the section coordinate with the mirrored centerline so both
+    // sides retain outward surface winding, including their colour patches.
+    u*=-side;
+    // A plump oval paddle slopes outward and down beside the cheek. A nearly
+    // straight centerline keeps both edges rounded instead of curling to a hook.
+    const dx=side<0?1.40:1.36,dy=side<0?-1.96:-1.90;
+    const length=Math.hypot(dx,dy),r=sectionRadius(t);
+    const q=Math.max(0,Math.min(1,t/.34)),shoulder=q*q*(3-2*q);
+    const width=r*(.65+.04*t);
+    return [side*(dx*t+.90*shoulder-dy/length*width*u),dy*t+dx/length*width*u,
+      r*v*.36+.50*shoulder+.07*Math.sin(Math.PI*t)];
+  };
+  // Broad upper-side puppy lobes have a full rounded base and short soft crown.
+  // Both animals retain the same closed swept-disk surface and coarse solid.
   return (t,u,v) => {
-    const r=sectionRadius(t);
-    const halfWidth=rabbit?.14*(1-t)+.22*t:.15+.09*Math.sin(t*Math.PI*.85);
-    const x=r*u*halfWidth+side*(rabbit?-.06:-.05)*Math.sin(t*Math.PI);
-    const y=t*(rabbit?.92:.66),z=r*v*(rabbit?.11:.10);
-    // Keep the attached root in place, then turn the wide free lobe past
-    // the body's shoulder. The old centerline left half the lobe inside it.
-    const q=Math.max(0,Math.min(1,(t-.08)/.16));
-    const clearance=.72*q*q*(3-2*q);
-    return [(x*c-y*s)*scale+side*((rabbit?.18*t*t:0)+clearance),
-      (x*s+y*c)*scale,z*scale+(rabbit?.20*Math.sin(t*Math.PI*.5):0)];
+    u*=-side;
+    const r=sectionRadius(t),dx=.90,dy=.92,length=Math.hypot(dx,dy);
+    const width=r*(1.02-.12*t);
+    return [side*(dx*t-dy/length*width*u),dy*t+dx/length*width*u,
+      r*v*.40+.05*Math.sin(Math.PI*t)];
+  };
+}
+// A softly curved, tapered tube with hemispherical ends. Its section stays
+// perpendicular to the centerline, so a bent stem never becomes a flat stick.
+function antlerTube(side, points, radius) {
+  const curve = new THREE.CubicBezierCurve3(...points.map(([x,y,z=0])=>new THREE.Vector3(side*x,y,z)));
+  return (t,u,v) => {
+    const p=curve.getPoint(t), tangent=curve.getTangent(t);
+    const normal=new THREE.Vector3(tangent.y,-tangent.x,0).normalize();
+    const total=curve.getLength(), cap=Math.min(.22,radius/total);
+    const q=t<cap?t/cap:t>1-cap?(1-t)/cap:1;
+    const r=radius*(1-.32*t)*Math.sqrt(Math.max(0,q*(2-q)));
+    return [p.x+normal.x*r*u,p.y+normal.y*r*u,p.z+r*v];
   };
 }
 function cowHorn(side) {
@@ -221,7 +242,7 @@ export function buildEars(type,h) {
   const result={outer:[],inner:[],solids:[]},cfg=PRESETS[type];
   if(!cfg)return result;
   let nextPart=1;
-  const append=(map,{patch=null,steps=9,segments=8,rootLimit=.24,bodyContact=false}={})=> {
+  const append=(map,{patch=null,steps=9,segments=8,rootLimit=.24,bodyContact=false,parentPart=null}={})=> {
     const part=nextPart++,outer=surface(map);
     outer.userData.softPart=part;
     result.outer.push(outer);
@@ -229,15 +250,17 @@ export function buildEars(type,h) {
       const inner=frontPatch(map,...patch);inner.userData.softPart=part;
       result.inner.push(inner);
     }
-    result.solids.push({...solid(map,part,steps,segments,rootLimit),bodyContact});
+    result.solids.push({...solid(map,part,steps,segments,rootLimit),bodyContact,parentPart});
+    return part;
   };
   for(const side of [-1,1]) {
     const hanging=type==='codeDog'||type==='codeLopRabbit';
     let map,patch;
     if(hanging) {
-      map=placed(hangingEar(side,type==='codeLopRabbit'),0,
-        side*(type==='codeLopRabbit'?2.18:1.73),h*(type==='codeLopRabbit'?.80:.87),.62);
-      patch=[.12,.88,.62,0];
+      const lop=type==='codeLopRabbit';
+      map=placed(hangingEar(side,lop),0,
+        side*(lop?2.02:1.65),h*(lop?.76:.80),lop?.78:.40);
+      patch=lop?[.14,.88,.69,.25]:[.18,.82,.58,.25];
     } else {
       if(type==='codeRabbit') {
         map=capsule(.62,.98,t=>.77+.23*Math.sin(Math.min(1,t*1.6)*Math.PI*.5),.58);
@@ -251,11 +274,20 @@ export function buildEars(type,h) {
       }
       map=placed(map,cfg.angle*side,side*cfg.x,h*cfg.y,0);
     }
-    append(map,{patch,rootLimit:cfg.shape==='round'?.34:.24,bodyContact:hanging});
+    append(map,{patch,rootLimit:hanging?.34:cfg.shape==='round'?.34:.24,bodyContact:hanging});
     if(type==='codeCow')append(placed(cowHorn(side),0,side*1.28,h*.92,.02),{steps:5,segments:6});
     if(type==='codeDeer') {
-      append(placed(capsule(.075,.58,()=>1,1,-.365),0,side*.85,h*1.04,-.06),{steps:5,segments:6});
-      append(placed(capsule(.06,.24,()=>1,1,-.18),-side*.65,side*1.00,h*1.08,-.06),{steps:5,segments:6});
+      // 鹿角：一根主枝 + 三根分叉，分叉根部分开落在主枝不同高度，
+      // 避免两根分叉的根部挨在一起融成一坨（m49764/m50297 截图里黄框那块）。
+      const origin=[side*.87,h*.94,-.08];
+      const tube=(points,radius)=>placed(antlerTube(side,points,radius),0,...origin);
+      const stem=append(tube([[0,-.22],[.00,.22],[.16,.66],[.34,1.10],[.30,1.50]],.20),{steps:10,segments:8,rootLimit:.28});
+      // 下外侧长枝：从主枝低处往外上走，拉开和上面两根分叉的距离
+      append(tube([[.12,.44],[.30,.58],[.60,.80],[.78,1.06]],.135),{steps:7,segments:8,rootLimit:.30,parentPart:stem});
+      // 上外侧分叉：根部高、朝外上方，末端超过主枝
+      append(tube([[.30,1.02],[.46,1.16],[.60,1.32],[.64,1.50]],.11),{steps:6,segments:8,rootLimit:.30,parentPart:stem});
+      // 内侧小分叉：短、细、只微微向内，不再绕回主枝形成闭环
+      append(tube([[.27,1.24],[.20,1.36],[.14,1.50]],.08),{steps:4,segments:8,rootLimit:.30,parentPart:stem});
     }
   }
   if(type==='codeSheep')for(let i=0;i<5;i++) {

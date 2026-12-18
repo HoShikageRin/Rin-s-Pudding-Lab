@@ -1,34 +1,17 @@
 // Pure photon tracer: no DOM, Three.js, import maps, or rendering backend.
 import { Vec3 } from './caustics.math.js';
+import { refract, fresnel, sampleNormal } from './caustics-optics.js';
+import { rayGridDegree, reconstructRayGrid } from './caustics-reconstruction.js';
 const clamp01 = v => Math.max(0, Math.min(1, v));
-function halton(index, base) {
-  let f = 1, r = 0;
-  while (index > 0) {
-    f /= base;
-    r += f * (index % base);
-    index = Math.floor(index / base);
-  }
-  return r;
-}
 
-// n points into the incident medium. False means total internal reflection.
-function refract(dir, n, eta, out) {
-  const c = Math.max(0, Math.min(1, -dir.dot(n)));
-  const k = 1 - eta * eta * (1 - c * c);
-  if (k < 0) return false;
-  out.copy(dir).multiplyScalar(eta).addScaledVector(n, eta * c - Math.sqrt(k)).normalize();
-  return true;
-}
-function fresnel(c, n1, n2) {
-  const sin2 = (n1 / n2) ** 2 * Math.max(0, 1 - c * c);
-  if (sin2 >= 1) return 1;
-  const ct = Math.sqrt(1 - sin2);
-  const rs = (n1 * c - n2 * ct) / Math.max(1e-12, n1 * c + n2 * ct);
-  const rp = (n1 * ct - n2 * c) / Math.max(1e-12, n1 * ct + n2 * c);
-  return (rs * rs + rp * rp) * 0.5;
-}
-function splat(buf, res, x, z, e) {
-  if (x >= 0 && z >= 0 && x < res && z < res) buf[z * res + x] += e;
+// Concentric square-to-disk mapping has constant area density and preserves
+// grid neighbors. The equal-area sphere map below makes source cells uniform
+// in solid angle without a polar seam or a collapsed row at the light axis.
+function lightDisk(u, v) {
+  if (u === 0 && v === 0) return [0, 0];
+  const r = Math.abs(u) > Math.abs(v) ? u : v;
+  const angle = Math.abs(u) > Math.abs(v) ? Math.PI/4*(v/u) : Math.PI/2-Math.PI/4*(u/v);
+  return [r*Math.cos(angle),r*Math.sin(angle)];
 }
 function blur(src, dst, res) {
   // Zero outside the texture: filtering never creates energy at its edges.
@@ -36,13 +19,13 @@ function blur(src, dst, res) {
     let sum = 0;
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const xx = x + dx, zz = z + dz;
-      if (xx >= 0 && zz >= 0 && xx < res && zz < res) sum += src[zz * res + xx];
+      // A small unit-weight binomial filter antialiases reconstructed cell
+      // edges. Continuity comes from projected ray footprints, not this blur.
+      const weight = (dx === 0 ? 2 : 1) * (dz === 0 ? 2 : 1);
+      if (xx >= 0 && zz >= 0 && xx < res && zz < res) sum += src[zz * res + xx] * weight;
     }
-    dst[z * res + x] = sum / 9;
+    dst[z * res + x] = sum / 16;
   }
-}
-function srgb(linear) {
-  return linear <= 0.0031308 ? linear * 12.92 : 1.055 * linear ** (1 / 2.4) - 0.055;
 }
 
 
@@ -50,7 +33,7 @@ function attribute(array) { return { array, count: array.length, getX(i) {return
 function xyzAttribute(array) { const a = attribute(array); a.count = array.length / 3; a.itemSize = 3; return a; }
 export class CausticEngine {
   constructor() {
-    for (const key of ['origin','dir','out','normal','geoNormal','point','center','axis','basisU','basisV']) this['_' + key] = new Vec3();
+    for (const key of ['origin','dir','out','normal','geoNormal','point','center','axis','basisU','basisV','tangent','bitangent','mapNormal']) this['_' + key] = new Vec3();
     this._stack = []; this._hit = {t:Infinity, triangle:-1,u:0,v:0};
     this._geometry = {attributes:{position:xyzAttribute(new Float32Array())}, index:null};
   }
@@ -59,7 +42,19 @@ export class CausticEngine {
     geometry.attributes.position.array = state.positions;
     geometry.attributes.position.count = state.positions.length / 3;
     geometry.attributes.normal = state.normals ? xyzAttribute(state.normals) : null;
-    if (state.indices) geometry.index = attribute(state.indices);
+    if (state.indices) {
+      // Keep the attribute object stable while the topology is unchanged.
+      if (!geometry.index) geometry.index = attribute(state.indices);
+      else { geometry.index.array = state.indices; geometry.index.count = state.indices.length; }
+    }
+    if (state.uvs) this._uvs = state.uvs;
+    if (state.triangleParts) this._triangleParts = state.triangleParts;
+    const map = state.normalMap;
+    if (map?.data) this._normalPixels = {key:map.key, data:map.data};
+    if (map && !map.data && this._normalPixels?.key !== map.key) throw new Error('Normal texture pixels were not supplied for this upload');
+    this._normalMap = map ? {...map, data:map.data ?? this._normalPixels.data} : null;
+    this._colors = state.vertexColors && state.colors ? state.colors : null;
+    this._materialColor = state.materialColor || {r:1,g:1,b:1};
     const mesh = { matrixWorld: {elements: state.matrix}, updateWorldMatrix() {} };
     const position = geometry?.attributes?.position;
     if (!position || position.count < 3) return false;
@@ -70,7 +65,7 @@ export class CausticEngine {
     let b = this._bvh;
     // Rebuild only for topology changes. Deformation/world transforms refit bounds.
     const rebuild = !b || b.geometry !== geometry || b.position !== position ||
-      b.index !== index || b.indexVersion !== index?.version || b.count !== count;
+      b.index !== index || b.indexVersion !== index?.version || b.count !== count || b.vertices.length !== position.count * 3;
     if (rebuild) {
       b = this._bvh = {
         geometry, position, index, indexVersion: index?.version, count,
@@ -102,6 +97,8 @@ export class CausticEngine {
     }
     b.hasNormals = Boolean(nAttr);
     let volume = 0;
+    const partVolumes = new Map();
+    // Each closed part can have its own winding (mirrored ears reverse it).
     // Relative coordinates keep the winding test stable far from the origin.
     const rx = v[0], ry = v[1], rz = v[2];
     for (let i = 0; i < count; i++) {
@@ -115,9 +112,13 @@ export class CausticEngine {
       const ax = v[a] - rx, ay = v[a + 1] - ry, az = v[a + 2] - rz;
       const bx = v[c] - rx, by = v[c + 1] - ry, bz = v[c + 2] - rz;
       const cx = v[d] - rx, cy = v[d + 1] - ry, cz = v[d + 2] - rz;
-      volume += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+      const signedVolume = ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
+      volume += signedVolume;
+      const part = this._triangleParts?.[i] ?? 0;
+      partVolumes.set(part, (partVolumes.get(part) ?? 0) + signedVolume);
     }
     b.sign = volume < 0 ? -1 : 1;
+    b.partSigns = new Map(Array.from(partVolumes, ([part, value]) => [part, value < 0 ? -1 : 1]));
     if (rebuild) this._buildNode(0, count);
     this._refit(0);
     const root = b.nodes[0];
@@ -218,7 +219,8 @@ export class CausticEngine {
     const c = b.triangles[hit.triangle * 3 + 1] * 3, d = b.triangles[hit.triangle * 3 + 2] * 3;
     const ex = v[c] - v[a], ey = v[c + 1] - v[a + 1], ez = v[c + 2] - v[a + 2];
     const fx = v[d] - v[a], fy = v[d + 1] - v[a + 1], fz = v[d + 2] - v[a + 2];
-    const g = this._geoNormal.set(ey * fz - ez * fy, ez * fx - ex * fz, ex * fy - ey * fx).multiplyScalar(b.sign).normalize();
+    const sign = b.partSigns.get(this._triangleParts?.[hit.triangle] ?? 0) ?? b.sign;
+    const g = this._geoNormal.set(ey * fz - ez * fy, ez * fx - ex * fz, ex * fy - ey * fx).multiplyScalar(sign).normalize();
     const n = this._normal.copy(g);
     if (b.hasNormals) {
       const w = 1 - hit.u - hit.v;
@@ -228,6 +230,33 @@ export class CausticEngine {
       if (n.dot(g) < 0) n.negate();
       if (n.dot(g) < 0.2) n.copy(g);
     }
+    const map = this._normalMap, uv = this._uvs;
+    if (!map?.data || !uv || !(map.width > 0 && map.height > 0) ||
+      (map.scale?.[0] === 0 && map.scale?.[1] === 0)) return n;
+    const ai = a / 3 * 2, ci = c / 3 * 2, di = d / 3 * 2;
+    const m = map.matrix ?? [1,0,0,0,1,0,0,0,1];
+    const transformU = i => m[0] * uv[i] + m[3] * uv[i + 1] + m[6];
+    const transformV = i => m[1] * uv[i] + m[4] * uv[i + 1] + m[7];
+    const ua = transformU(ai), va = transformV(ai);
+    const uc = transformU(ci), vc = transformV(ci), ud = transformU(di), vd = transformV(di);
+    if (Math.abs((uc - ua) * (vd - va) - (ud - ua) * (vc - va)) < 1e-12) return n;
+    // Three's derivative cotangent frame, evaluated on the deformed world
+    // triangle. It preserves mirrored UV handedness and smooth shading normals.
+    const q1x = fy * n.z - fz * n.y, q1y = fz * n.x - fx * n.z, q1z = fx * n.y - fy * n.x;
+    const q0x = n.y * ez - n.z * ey, q0y = n.z * ex - n.x * ez, q0z = n.x * ey - n.y * ex;
+    const t = this._tangent.set(q1x * (uc - ua) + q0x * (ud - ua),
+      q1y * (uc - ua) + q0y * (ud - ua), q1z * (uc - ua) + q0z * (ud - ua));
+    const bt = this._bitangent.set(q1x * (vc - va) + q0x * (vd - va),
+      q1y * (vc - va) + q0y * (vd - va), q1z * (vc - va) + q0z * (vd - va));
+    const length = Math.max(t.length(), bt.length());
+    if (!(length > 1e-12)) return n;
+    const w = 1 - hit.u - hit.v;
+    const mapped = sampleNormal(map, ua * w + uc * hit.u + ud * hit.v,
+      va * w + vc * hit.u + vd * hit.v, this._mapNormal);
+    t.multiplyScalar(sign / length); bt.multiplyScalar(sign / length);
+    n.multiplyScalar(mapped.z).addScaledVector(t, mapped.x).addScaledVector(bt, mapped.y).normalize();
+    // An inverted shading normal cannot change which side is solid.
+    if (n.dot(g) <= 0) n.copy(g);
     return n;
   }
 
@@ -267,16 +296,21 @@ export class CausticEngine {
   trace(state) {
     const started = performance.now();
     this.res = state.res;
-    if (this._topology !== state.topology) { this._bvh = null; this._geometry.index = null; this._topology = state.topology; }
+    if (this._topology !== state.topology) { this._bvh = null; this._geometry.index = null; this._uvs = null; this._triangleParts = null; this._topology = state.topology; }
     if (!this._prepareMesh(state)) return {stats:{hits:0}, targets:[], traceMs:performance.now()-started};
     const amount = clamp01(state.transmission), index = Math.max(1, Math.min(3, state.ior));
     const intensity = Math.max(0, state.lightIntensity), absorptionDistance = state.absorbDistance;
     const absorbDistance = absorptionDistance;
-    const S = state.samples, res = state.res;
-    const st = {total:S, hits:0, noEntry:0, noExit:0, tir:0, bounded:0, missPlate:0,
-      outOfRim:0, blockedPlate:0, bvhTests:0, triangleTests:0, triangles:this._bvh.count};
+    const columns = Math.max(2, Math.floor(Math.sqrt(state.samples)));
+    const rows = Math.max(2, Math.floor(state.samples / columns));
+    const S = columns * rows, cells = (columns-1)*(rows-1), res = state.res;
+    const rays = new Array(S);
+    const st = {total:S, requestedSamples:state.samples, gridColumns:columns, gridRows:rows, hits:0, noEntry:0, noExit:0, tir:0, bounded:0, missPlate:0,
+      outOfRim:0, blockedPlate:0, bvhTests:0, triangleTests:0, triangles:this._bvh.count,
+      emittedEnergy:0, entryEnergy:0, transmittedEnergy:0, fresnelEnergy:0,
+      absorbedEnergy:0, landedEnergy:0, escapedEnergy:0, discardedEnergy:0, boundedEnergy:0};
     const target = (kind, x, z, width, depth, y) => ({kind, minX:x, minZ:z, width, depth, y,
-      rgb:Array.from({length:3},()=>new Float32Array(res*res)), hits:0, energy:0, weightX:0, weightZ:0});
+      rgb:Array.from({length:3},()=>new Float32Array(res*res)), hits:0, energy:0, weightX:0, weightZ:0, weightXX:0, weightZZ:0});
     const R = state.plateRadius;
     this._plateTarget = state.plateVisible ? target('plate',state.plateX-R,state.plateZ-R,2*R,2*R,state.plateTop) : null;
     const fb = state.floorBounds;
@@ -293,91 +327,160 @@ export class CausticEngine {
     // Fixed point-source radiant intensity. Uniform solid-angle photon sampling
     // supplies inverse-square falloff naturally (no per-frame peak normalization).
     const photonEnergy = 12 * solidAngle * amount * intensity / S;
+    const triangleEnergy = 12 * solidAngle * amount * intensity / (2*cells);
     st.photonEnergy = photonEnergy; st.solidAngle = solidAngle;
     const absorption = 1 / Math.max(0.01, absorbDistance);
     const sigma = [state.tint?.r ?? 1, state.tint?.g ?? 1, state.tint?.b ?? 1].map(c => -Math.log(Math.max(1e-4, clamp01(c))) * absorption);
+    const lamp = state.lightColor;
+    const lr = Math.max(0, lamp?.r ?? 1), lg = Math.max(0, lamp?.g ?? 1), lb = Math.max(0, lamp?.b ?? 1);
+    const luminance = (r,g,b) => .2126*r + .7152*g + .0722*b;
+    st.emittedEnergy = photonEnergy * S * luminance(lr,lg,lb);
+    const occupied = new Set();
     let hits = 0;
     for (let i = 0; i < S && amount > 0; i++) {
-      const cos = 1 - halton(i + 1, 2) * (1 - cosMax);
-      const sin = Math.sqrt(Math.max(0, 1 - cos * cos)), angle = halton(i + 1, 3) * Math.PI * 2;
-      dir.copy(axis).multiplyScalar(cos).addScaledVector(this._basisU, sin * Math.cos(angle)).addScaledVector(this._basisV, sin * Math.sin(angle)).normalize();
-      origin.copy(state.lightPos);
-      let inside = false, entered = false, path = 0, energy = photonEnergy, tirCount = 0;
-      let landed = false;
-      // Every interface consumes an iteration, including TIR. Concave meshes can
-      // re-enter after exiting; the next closest triangle wins over the plate.
-      for (let step = 0; step < 12; step++) {
+      const gx = i % columns, gy = Math.floor(i / columns);
+      const degree = rayGridDegree(gx,gy,columns,rows);
+      const rayEnergy = triangleEnergy * degree / 3;
+      const [du,dv] = lightDisk(2*gx/(columns-1)-1,2*gy/(rows-1)-1);
+      const cos = 1 - (du*du+dv*dv) * (1 - cosMax);
+      const scale = Math.sqrt(Math.max(0,(1-cosMax)*(1+cos)));
+      dir.copy(axis).multiplyScalar(cos).addScaledVector(this._basisU,du*scale).addScaledVector(this._basisV,dv*scale).normalize();
+      origin.copy(state.lightPos); occupied.clear();
+      let inside = false, entered = false, tirCount = 0, path = '';
+      let exitX=0,exitY=0,exitZ=0;
+      let er = rayEnergy * lr, eg = rayEnergy * lg, eb = rayEnergy * lb;
+      const mediumColor = {...this._materialColor};
+      const nextMediumColor = {...this._materialColor};
+      const attenuate = length => {
+        const before = luminance(er,eg,eb);
+        er *= Math.exp(-(sigma[0]-Math.log(Math.max(1e-4,clamp01(mediumColor.r)))*absorption)*length);
+        eg *= Math.exp(-(sigma[1]-Math.log(Math.max(1e-4,clamp01(mediumColor.g)))*absorption)*length);
+        eb *= Math.exp(-(sigma[2]-Math.log(Math.max(1e-4,clamp01(mediumColor.b)))*absorption)*length);
+        st.absorbedEnergy += before - luminance(er,eg,eb);
+      };
+      // Window panes and the opening between curtains clip incoming rays.
+      const blocked = state.apertures?.some(a => {
+        if (!a || (!a.rects && !a.bands)) return false;
+        const t = (a.z - origin.z) / dir.z;
+        // Light starts room-side of its own aperture plane: only test planes
+        // strictly between the source and jelly, in the travel direction.
+        if (!(t > eps) || !Number.isFinite(t)) return false;
+        const x = origin.x + dir.x * t, y = origin.y + dir.y * t;
+        // An explicit empty opening blocks all rays. Missing aperture data
+        // means unrestricted light; those two states must remain distinct.
+        if (a.bands) return !a.bands.some(b => {
+          if (y < b[0] || y > b[1]) return false;
+          const v = (y-b[0])/(b[1]-b[0]);
+          const left=b[2]+(b[4]-b[2])*v, right=b[3]+(b[5]-b[3])*v;
+          return x >= left && x <= right;
+        });
+        return !a.rects.some(r => x >= r[0] && x <= r[1] && y >= r[2] && y <= r[3]);
+      });
+      if (blocked) {
+        st.blockedAperture = (st.blockedAperture || 0) + 1;
+        st.discardedEnergy += luminance(er,eg,eb);
+        continue;
+      }
+      // Bound every interface, including internal overlap boundaries and TIR.
+      for (let step = 0; step < 24; step++) {
         const receiver = !inside ? this._receiver(origin, dir, state, eps, entered) : null;
-        const limit = receiver ? Math.max(0, receiver.t) : Infinity;
-        const hit = this._intersect(origin, dir, limit, st);
+        const hit = this._intersect(origin, dir, receiver ? Math.max(0, receiver.t) : Infinity, st);
         if (!hit) {
-          if (!entered) { st.noEntry++; break; }
-          if (inside) { st.noExit++; break; }
-          if (!receiver) { st.missPlate++; break; }
-          if (receiver.blocked) { st.blockedPlate++; break; }
+          const remaining = luminance(er,eg,eb);
+          if (!entered) { st.noEntry++; st.escapedEnergy += remaining; break; }
+          if (inside) { st.noExit++; st.discardedEnergy += remaining; break; }
+          if (!receiver) { st.missPlate++; st.escapedEnergy += remaining; break; }
+          if (receiver.blocked) { st.blockedPlate++; st.discardedEnergy += remaining; break; }
           const {hx, hz, target} = receiver;
-          const ux = ((hx - target.minX) / target.width) * res - 0.5;
-          const uz = ((hz - target.minZ) / target.depth) * res - 0.5;
-          const x = Math.floor(ux), z = Math.floor(uz), fx = ux - x, fz = uz - z;
-          let luminance = 0;
-          for (let channel = 0; channel < 3; channel++) {
-            const color = state.lightColor;
-            const lampChannel = color ? (channel === 0 ? color.r : channel === 1 ? color.g : color.b) : 1;
-            const e = energy * Math.exp(-sigma[channel] * path) * Math.max(0, lampChannel);
-            const buf = target.rgb[channel];
-            splat(buf, res, x, z, e * (1 - fx) * (1 - fz));
-            splat(buf, res, x + 1, z, e * fx * (1 - fz));
-            splat(buf, res, x, z + 1, e * (1 - fx) * fz);
-            splat(buf, res, x + 1, z + 1, e * fx * fz);
-            luminance += e * [0.2126, 0.7152, 0.0722][channel];
-          }
-          target.hits++; target.energy += luminance;
-          target.weightX += hx * luminance; target.weightZ += hz * luminance;
-          hits++; landed = true; break;
+          // One unresolved source cell remains a finite ray bundle. Project its
+          // angular extent to the receiver, including the grazing-plane stretch.
+          const sourcePitch=2*b.radius/Math.min(columns-1,rows-1);
+          const bundleRadius=Math.min(4*sourcePitch,Math.sqrt(solidAngle/(cells*Math.PI)) *
+            (Math.hypot(exitX-state.lightPos.x,exitY-state.lightPos.y,exitZ-state.lightPos.z)+receiver.t) /
+            Math.sqrt(Math.max(.1,-dir.y)));
+          rays[i] = {hx,hz,target,degree,path,exitX,exitY,exitZ,bundleRadius,
+            dx:dir.x,dy:dir.y,dz:dir.z,r:er,g:eg,b:eb};
+          target.hits++; target.energy += remaining;
+          target.weightX += hx * remaining; target.weightZ += hz * remaining;
+          target.weightXX += hx * hx * remaining; target.weightZZ += hz * hz * remaining;
+          st.landedEnergy += remaining; hits++; break;
         }
         point.copy(origin).addScaledVector(dir, hit.t);
         const n = this._hitNormal(hit), g = this._geoNormal;
-        // Geometric winding determines the medium; shading normals determine
-        // the Snell angle. This also supports a source initially inside a body.
-        const entering = dir.dot(g) < 0;
-        if (!entered && !entering) inside = true;
-        if (inside) path += hit.t;
-        const n1 = entering ? 1 : index, n2 = entering ? index : 1;
-        if (!entering) n.negate();
-        if (dir.dot(n) >= -1e-6) n.copy(g).multiplyScalar(entering ? 1 : -1);
-        const cosine = Math.max(0, -dir.dot(n));
-        if (refract(dir, n, n1 / n2, out)) {
-          // Smooth normals must not send the ray back into the same medium.
-          if (out.dot(g) * (entering ? -1 : 1) <= 0) {
-            n.copy(g).multiplyScalar(entering ? 1 : -1);
-            if (!refract(dir, n, n1 / n2, out)) {
-              out.copy(dir).addScaledVector(n, -2 * dir.dot(n));
-              st.tir++; tirCount++;
-            } else {
-              energy *= 1 - fresnel(Math.max(0, -dir.dot(n)), n1, n2);
-              inside = entering; entered = true;
-            }
-          } else {
-            energy *= 1 - fresnel(cosine, n1, n2);
-            inside = entering; entered = true;
-          }
-        } else {
-          out.copy(dir).addScaledVector(n, -2 * dir.dot(n));
-          if (out.dot(g) * (entering ? 1 : -1) <= 0) {
-            n.copy(g).multiplyScalar(entering ? 1 : -1);
-            out.copy(dir).addScaledVector(n, -2 * dir.dot(n));
-          }
-          st.tir++; tirCount++;
+        const entering = dir.dot(g) < 0, part = this._triangleParts?.[hit.triangle] ?? 0;
+        if (this._colors) {
+          const bvh = this._bvh, a=bvh.triangles[hit.triangle*3]*3, c=bvh.triangles[hit.triangle*3+1]*3, d=bvh.triangles[hit.triangle*3+2]*3, w=1-hit.u-hit.v;
+          nextMediumColor.r=this._materialColor.r*(this._colors[a]*w + this._colors[c]*hit.u + this._colors[d]*hit.v);
+          nextMediumColor.g=this._materialColor.g*(this._colors[a+1]*w + this._colors[c+1]*hit.u + this._colors[d+1]*hit.v);
+          nextMediumColor.b=this._materialColor.b*(this._colors[a+2]*w + this._colors[c+2]*hit.u + this._colors[d+2]*hit.v);
         }
-        if (tirCount > 4 || energy < 1e-10) { st.bounded++; break; }
+        // Each closed body/ear is one volume. Overlap belongs to their union:
+        // crossing a hidden interior wall must not invent an air interface.
+        if (!entered && !entering && !occupied.has(part)) {
+          occupied.add(part); inside = true;
+          Object.assign(mediumColor,nextMediumColor);
+        }
+        if (inside) attenuate(hit.t);
+        const nextCount = occupied.size + (entering ? (occupied.has(part) ? 0 : 1) : (occupied.has(part) ? -1 : 0));
+        const nextInside = nextCount > 0;
+        if (inside === nextInside) {
+          if (entering) occupied.add(part); else occupied.delete(part);
+          out.copy(dir);
+        } else {
+          const n1 = inside ? index : 1, n2 = nextInside ? index : 1;
+          if (!entering) n.negate();
+          if (dir.dot(n) >= -1e-6) n.copy(g).multiplyScalar(entering ? 1 : -1);
+          let transmitted = refract(dir, n, n1 / n2, out);
+          // A shading normal cannot send a transmitted ray into the old solid.
+          if (transmitted && out.dot(g) * (entering ? -1 : 1) <= 0) {
+            n.copy(g).multiplyScalar(entering ? 1 : -1);
+            transmitted = refract(dir, n, n1 / n2, out);
+          }
+          if (transmitted) {
+            const before = luminance(er,eg,eb), pass = 1 - fresnel(Math.max(0, -dir.dot(n)), n1, n2);
+            er *= pass; eg *= pass; eb *= pass; st.fresnelEnergy += before - luminance(er,eg,eb);
+            if (nextInside && !inside) Object.assign(mediumColor,nextMediumColor);
+            if (nextInside && !entered) st.entryEnergy += luminance(er,eg,eb);
+            if (!nextInside) {
+              st.transmittedEnergy += luminance(er,eg,eb);
+              exitX=point.x; exitY=point.y; exitZ=point.z;
+            }
+            path += nextInside ? `i${part};` : `o${part};`;
+            if (entering) occupied.add(part); else occupied.delete(part);
+            inside = nextInside; entered = true;
+          } else {
+            out.copy(dir).addScaledVector(n, -2 * dir.dot(n));
+            if (out.dot(g) * (entering ? 1 : -1) <= 0) {
+              n.copy(g).multiplyScalar(entering ? 1 : -1);
+              out.copy(dir).addScaledVector(n, -2 * dir.dot(n));
+            }
+            st.tir++; tirCount++; path += `r${part};`;
+          }
+        }
+        const remaining = luminance(er,eg,eb);
+        if (tirCount > 4 || remaining < rayEnergy * 1e-8 || step === 23) {
+          st.bounded++; st.boundedEnergy += remaining; st.discardedEnergy += remaining; break;
+        }
         dir.copy(out).normalize();
-        // Offset toward the actual medium, never toward a visible ring/receiver.
-        origin.copy(point).addScaledVector(g, inside ? -eps : eps);
-        if (step === 11) st.bounded++;
+        // Moving along the ray preserves its exact line at IOR=1. Include the
+        // skipped internal segment in Beer attenuation so path length is stable.
+        origin.copy(point).addScaledVector(dir, eps);
+        if (inside) attenuate(eps);
       }
-      if (!landed) continue;
     }
 
+    Object.assign(st,reconstructRayGrid(rays,columns,rows,res,{
+      sourcePitch:2*b.radius/Math.min(columns-1,rows-1),
+      acceptsFootprint:(ray,hx,hz)=> {
+        // Follow the finite bundle to this pixel. The first solid receiver must
+        // still be the same one, so floor footprints cannot cross an opaque rim.
+        this._origin.set(ray.exitX,ray.exitY,ray.exitZ);
+        this._dir.set(hx-ray.exitX,ray.target.y-ray.exitY,hz-ray.exitZ).normalize();
+        if (Math.abs(ray.target.y-ray.exitY)<eps) return Math.hypot(hx-ray.hx,hz-ray.hz)<2*b.radius/Math.min(columns-1,rows-1);
+        const receiver=this._receiver(this._origin,this._dir,state,eps,true);
+        return receiver && !receiver.blocked && receiver.target===ray.target;
+      },
+    }));
     st.hits = hits;
     const targets = [this._plateTarget, this._floorTarget].filter(Boolean);
     for (const target of targets) {
@@ -401,10 +504,15 @@ export class CausticEngine {
       target.peakPosition={x:peakX,z:peakZ};target.litArea=litPixels*area;
       target.peakToLitMean=peak/Math.max(1e-12,sum/Math.max(area,target.litArea));
       target.centroid=target.energy>0 ? {x:target.weightX/target.energy,z:target.weightZ/target.energy} : null;
+      target.spotVariance = target.energy > 0 ? Math.max(0,
+        (target.weightXX + target.weightZZ) / target.energy - target.centroid.x ** 2 - target.centroid.z ** 2) : 0;
       delete target.rgb;
     }
     st.plateHits=this._plateTarget?.hits??0; st.floorHits=this._floorTarget?.hits??0;
     st.receivedEnergy=targets.reduce((s,t)=>s+t.sum,0);
+    st.reconstructionLoss = st.landedEnergy - st.receivedEnergy;
+    st.energyBalanceError = st.emittedEnergy - st.fresnelEnergy - st.absorbedEnergy - st.landedEnergy - st.escapedEnergy - st.discardedEnergy;
     return {stats:st, targets, traceMs:performance.now()-started};
   }
 }
+

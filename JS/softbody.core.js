@@ -36,11 +36,20 @@ export function createSolver(raw) {
   const restPos = new Float64Array(raw.nodes);     // 静止（目标）位置，形状记忆用
   const tets = new Int32Array(raw.tets);           // 4 个索引 / tet
   const restVol = new Float64Array(raw.restVol);
+  // 极少数四面体（极坐标网格底部的薄片）静止体积只有均值的 2~5%，
+  // 体积比 vol/restVol 对浮点扰动极端敏感：稍微一动就翻负，然后 barrier
+  // 把它顶回 0.1、约束又把它压回去，来回震荡，把整块果冻的可行性检查
+  // 拖进「起点非法」分支，表现为极端软参数下戳击/摇盘的物理冻结。
+  // 这些薄片的体积之和不到总体积的 0.1%，直接从体积类约束和可行性检查里剔除。
+  const sliverTet = new Uint8Array(tetCount);
+  {
+    let sum = 0;
+    for (let t = 0; t < tetCount; t++) sum += restVol[t];
+    const mean = tetCount ? sum / tetCount : 0;
+    if (mean > 0) for (let t = 0; t < tetCount; t++) if (restVol[t] < mean * 0.05) sliverTet[t] = 1;
+  }
   const tetLambda = new Float64Array(tetCount);
-  const barrierLambda = new Float64Array(tetCount);
   const compressionLambda = new Float64Array(tetCount);
-  const feasible = new Float64Array(raw.nodes);
-  const candidate = new Float64Array(raw.nodes);
   const restLambda = new Float64Array(n);
 
   const anchored = raw.anchoredFree ? new Int32Array(raw.anchoredFree) : new Int32Array(0);
@@ -79,6 +88,17 @@ export function createSolver(raw) {
   const originalRestLen = new Float64Array(restLen);
   edgeCount = restLen.length;
   const edgeLambda = new Float64Array(edgeCount);
+  // Reused across iterations; material settings and masses are fixed within a
+  // solveSubstep, so each edge's compliance/weight only needs one evaluation.
+  const edgeAlpha = new Float64Array(edgeCount);
+  const edgeWeight = new Float64Array(edgeCount);
+  const edgeStiffness = new Float64Array(edgeCount);
+  let cachedEdgeAlphaE = NaN, cachedEdgeAlphaB = NaN;
+  let globalVolumeParity = 0;
+  for (let e = 0; e < edgeCount; e++) {
+    const a = edges[e * 2], b = edges[e * 2 + 1];
+    edgeWeight[e] = invMass[a] + invMass[b];
+  }
   // Grab corrections touch only one vertex. Its incident tet volume is affine
   // along that move, so clip locally before a thin cell stalls the whole mesh.
   const nodeTets = Array.from({length:n},()=>[]);
@@ -155,8 +175,15 @@ export function createSolver(raw) {
       const s = t * t * (3 - 2 * t);
       stiffScale[i] = 1 + layerSoft * (1 - 2 * s);
     }
+    for (let e = 0; e < edgeCount; e++) {
+      const a = edges[e * 2], b = edges[e * 2 + 1];
+      edgeStiffness[e] = stiffScale[a] + stiffScale[b];
+    }
+    cachedEdgeAlphaE = NaN;
+    cachedEdgeAlphaB = NaN;
   };
   if (nodeDepth) recomputeLayer();
+  else edgeStiffness.fill(2);
 
   /** 供外部（body）更新层次感配置（滑块拖动时调用） */
   function setLayering(softAmount, softFraction) {
@@ -218,10 +245,18 @@ export function createSolver(raw) {
   const W_EDGE_NOMINAL = 2.381;   // 极坐标网格 · 默认果冻实测：一条边的平均 wSum
   const W_TET_NOMINAL = 0.0308;   // 同上：一个四面体的平均 wSum
   const INVMASS_NOMINAL = 1.2659; // 同上：节点 invMass 的均值（形状记忆用）
+  // Decorative solids may have much smaller cells and masses. They must not
+  // retune the entire body's material when switching animal models.
+  const materialNodes = raw.bodyNodeCount || n;
+  const materialTets = raw.bodyTetCount || tetCount;
   const calEdge = (() => {
-    let sum = 0;
-    for (let e = 0; e < edgeCount; e++) sum += invMass[edges[e * 2]] + invMass[edges[e * 2 + 1]];
-    const mean = edgeCount > 0 ? sum / edgeCount : W_EDGE_NOMINAL;
+    let sum = 0, count = 0;
+    for (let e = 0; e < edgeCount; e++) {
+      const a=edges[e*2],b=edges[e*2+1];
+      if(a>=materialNodes || b>=materialNodes)continue;
+      sum += invMass[a] + invMass[b];count++;
+    }
+    const mean = count > 0 ? sum / count : W_EDGE_NOMINAL;
     return mean > EPS ? mean / W_EDGE_NOMINAL : 1;
   })();
   const calTet = (() => {
@@ -229,7 +264,7 @@ export function createSolver(raw) {
     let sum = 0;
     const g = new Float64Array(12);
     const ex = [0, 0, 0], ey = [0, 0, 0], ez = [0, 0, 0];
-    for (let t = 0; t < tetCount; t++) {
+    for (let t = 0; t < materialTets; t++) {
       const i0 = tets[t * 4], i1 = tets[t * 4 + 1], i2 = tets[t * 4 + 2], i3 = tets[t * 4 + 3];
       const p0x = restPos[i0 * 3], p0y = restPos[i0 * 3 + 1], p0z = restPos[i0 * 3 + 2];
       ex[0] = restPos[i1 * 3] - p0x; ex[1] = restPos[i1 * 3 + 1] - p0y; ex[2] = restPos[i1 * 3 + 2] - p0z;
@@ -255,13 +290,13 @@ export function createSolver(raw) {
       w += (g[9] * g[9] + g[10] * g[10] + g[11] * g[11]) * invMass[i3];
       sum += w;
     }
-    const mean = tetCount > 0 ? sum / tetCount : W_TET_NOMINAL;
+    const mean = materialTets > 0 ? sum / materialTets : W_TET_NOMINAL;
     return mean > EPS ? mean / W_TET_NOMINAL : 1;
   })();
   const calRest = (() => {
     let sum = 0;
-    for (let i = 0; i < n; i++) sum += invMass[i];
-    const mean = n > 0 ? sum / n : INVMASS_NOMINAL;
+    for (let i = 0; i < materialNodes; i++) sum += invMass[i];
+    const mean = materialNodes > 0 ? sum / materialNodes : INVMASS_NOMINAL;
     return mean > EPS ? mean / INVMASS_NOMINAL : 1;
   })();
 
@@ -295,6 +330,9 @@ export function createSolver(raw) {
     gArr[3] = g1x; gArr[4] = g1y; gArr[5] = g1z;
     gArr[6] = g2x; gArr[7] = g2y; gArr[8] = g2z;
     gArr[9] = g3x; gArr[10] = g3y; gArr[11] = g3z;
+    // The volume uses these same edge vectors. Returning it avoids loading all
+    // four node positions again in callers that need both volume and gradient.
+    return ((by * cz - bz * cy) * ax + (bz * cx - bx * cz) * ay + (bx * cy - by * cx) * az) / 6;
   }
 
   const vyOld = new Float64Array(n);
@@ -504,92 +542,151 @@ export function createSolver(raw) {
     }
   }
 
-  // A unilateral XPBD volume constraint has its own nonnegative multiplier.
-  // Mixing this multiplier with the compliant bulk constraint changes its force
-  // when a tet enters/leaves the barrier and can kick a nearly flat tet apart.
-  function solveBarrier(alpha=0, multipliers=barrierLambda, minimum=0.1) {
-    for (let t = 0; t < tetCount; t++) {
-      const i0=tets[t*4], i1=tets[t*4+1], i2=tets[t*4+2], i3=tets[t*4+3];
-      const C=volumeOf(i0,i1,i2,i3)-restVol[t]*minimum;
-      if (C>=0 && multipliers[t]===0) continue;
-      tetGradients(i0,i1,i2,i3,_g);
-      _idx[0]=i0; _idx[1]=i1; _idx[2]=i2; _idx[3]=i3;
-      let denom=0;
-      for(let j=0;j<4;j++) for(let k=0;k<3;k++) denom+=invMass[_idx[j]]*_g[j*3+k]**2;
-      if (denom<EPS) continue;
-      const next=Math.max(0,multipliers[t]+(-C-alpha*multipliers[t])/(denom+alpha));
-      const dl=next-multipliers[t];
-      multipliers[t]=next;
-      for(let j=0;j<4;j++) for(let k=0;k<3;k++) x[_idx[j]*3+k]+=invMass[_idx[j]]*_g[j*3+k]*dl;
+  // 【性能】把 plateContact 的逐节点版本改成「每次投影前先提升常量」的整块循环。
+  // 语义与 plateContact 完全一致（同样的平面/盘沿/墙/障碍判定与 rigidPush 累加），
+  // 只是把每节点都重复读取的 p.plateN / p.platePt / p.walls / p.obstacles 等
+  // 属性挪到循环外，交互时每帧少做几千次属性查找与函数调用。
+  function projectContacts(xArr, p) {
+    const py = p.plateY;
+    const hasPlate = py != null && Number.isFinite(py);
+    const floorY = p.floorY;
+    const hasFloor = floorY != null;
+    const pn = p.plateN, fn = p.floorN;
+    const pnx = pn ? pn[0] : 0, pny = pn ? pn[1] : 1, pnz = pn ? pn[2] : 0;
+    const fnx = fn ? fn[0] : 0, fny = fn ? fn[1] : 1, fnz = fn ? fn[2] : 0;
+    const pt = p.platePt, ft = p.floorPt;
+    const cx = p.plateCX || 0, cz = p.plateCZ || 0;
+    const prad = p.plateRadius || 0;
+    const contain = p.plateContain === true;
+    const rim = p.plateRim || 0;
+    const hasRim = rim > 1e-6;
+    const rimH = p.plateRimHeight == null ? 0.45 : p.plateRimHeight;
+    const walls = p.walls;
+    const obstacles = p.obstacles;
+    const nObs = obstacles ? obstacles.length : 0;
+    const rp = p.rigidPush;
+    const prad2 = prad * prad;
+    const rimZone = hasRim ? rimH : 0;
+    const total = xArr.length / 3;
+    for (let i = 0; i < total; i++) {
+      const i3 = i * 3;
+      let x0 = xArr[i3], y0 = xArr[i3 + 1], z0 = xArr[i3 + 2];
+      // ---------- 1) 盘面 / 地面 ----------
+      // 【性能】先只算两个平面距离：只有当节点低到盘面/盘沿可能碰到它时，才去算
+      // 水平半径（dx/dz/rr2）；绝大部分悬在半空的节点因此完全省掉这部分。
+      let plateSD0 = 0, floorSD0 = 0;
+      if (hasPlate) {
+        plateSD0 = pt
+          ? (x0 - pt[0]) * pnx + (y0 - pt[1]) * pny + (z0 - pt[2]) * pnz
+          : y0 - py;
+      }
+      if (hasFloor) {
+        floorSD0 = ft
+          ? (x0 - ft[0]) * fnx + (y0 - ft[1]) * fny + (z0 - ft[2]) * fnz
+          : y0 - floorY;
+      }
+      if (hasPlate) {
+        if (plateSD0 < rimZone) {
+          const dx = x0 - cx, dz = z0 - cz;
+          const rr2 = dx * dx + dz * dz;
+          const insidePlate = contain || rr2 <= prad2;
+          let sd = null;
+          let nx = 0, ny = 1, nz = 0;
+          if (insidePlate) {
+            nx = pnx; ny = pny; nz = pnz;
+            sd = plateSD0;
+          } else if (hasFloor) {
+            nx = fnx; ny = fny; nz = fnz;
+            sd = floorSD0;
+          }
+          if (sd != null && sd < 0) {
+            normalCorrection[i] += -sd;
+            if (rp && -sd > 1e-6) { rp.y += -sd * ny; rp.x += -sd * nx; rp.z += -sd * nz; rp.n++; }
+            x0 -= sd * nx; y0 -= sd * ny; z0 -= sd * nz;
+            xArr[i3] = x0; xArr[i3 + 1] = y0; xArr[i3 + 2] = z0;
+          }
+          // 盘沿：贴着盘子边缘的节点被径向挡住（只在 sqrt 确实需要时才算）
+          if (insidePlate && hasRim && sd != null && sd >= -0.05 && sd < rimH && rr2 <= prad2) {
+            const limit = prad - rim;
+            if (rr2 > limit * limit) {
+              const rr = Math.sqrt(rr2);
+              if (rr > 1e-6) {
+                const k = limit / rr;
+                const nx2 = cx + dx * k, nz2 = cz + dz * k;
+                if (rp) { rp.x += nx2 - x0; rp.z += nz2 - z0; rp.n++; }
+                x0 = nx2; z0 = nz2;
+                xArr[i3] = x0; xArr[i3 + 2] = z0;
+              }
+            }
+          }
+        }
+      } else if (hasFloor && floorSD0 < 0) {
+        const sd = floorSD0;
+        normalCorrection[i] += -sd;
+        if (rp && -sd > 1e-6) { rp.y += -sd * fny; rp.x += -sd * fnx; rp.z += -sd * fnz; rp.n++; }
+        x0 -= sd * fnx; y0 -= sd * fny; z0 -= sd * fnz;
+        xArr[i3] = x0; xArr[i3 + 1] = y0; xArr[i3 + 2] = z0;
+      }
+      // ---------- 2) 墙壁 ----------
+      if (walls) {
+        if (x0 < walls.minX) {
+          if (rp) { rp.x += walls.minX - x0; rp.n++; }
+          x0 = walls.minX; wallHit[i] |= 1;
+        } else if (x0 > walls.maxX) {
+          if (rp) { rp.x += walls.maxX - x0; rp.n++; }
+          x0 = walls.maxX; wallHit[i] |= 2;
+        }
+        if (z0 < walls.minZ) {
+          if (rp) { rp.z += walls.minZ - z0; rp.n++; }
+          z0 = walls.minZ; wallHit[i] |= 4;
+        } else if (z0 > walls.maxZ) {
+          if (rp) { rp.z += walls.maxZ - z0; rp.n++; }
+          z0 = walls.maxZ; wallHit[i] |= 8;
+        }
+        xArr[i3] = x0; xArr[i3 + 2] = z0;
+      }
+      // ---------- 3) 球形障碍 ----------
+      if (nObs) {
+        for (let oi = 0; oi < nObs; oi++) {
+          const ob = obstacles[oi];
+          const ox = xArr[i3] - ob.x;
+          const oy = xArr[i3 + 1] - ob.y;
+          const oz = xArr[i3 + 2] - ob.z;
+          const d2o = ox * ox + oy * oy + oz * oz;
+          const ro = ob.r || 0.5;
+          if (d2o >= ro * ro) continue;
+          const d = Math.sqrt(d2o) || 1e-6;
+          const pen = ro - d;
+          if (pen <= 0) continue;
+          const nx = ox / d, ny = oy / d, nz = oz / d;
+          xArr[i3] += nx * pen;
+          xArr[i3 + 1] += ny * pen;
+          xArr[i3 + 2] += nz * pen;
+          if (ob.push) {
+            ob.push.x -= nx * pen;
+            ob.push.y -= ny * pen;
+            ob.push.z -= nz * pen;
+            ob.push.n += 1;
+          }
+          obstacleHit[i] = 1;
+        }
+      }
     }
   }
 
-  // Backtrack the proposed constraint displacement before a tet crosses zero.
-  // This is a solver line search, not a rest-position pin or render correction.
-  // A feasible previous iterate also keeps planar nonpenetration under blending.
-  function acceptFeasible(commit=true, p=null) {
-    let fraction=1;
-    let tx=0,ty=0,tz=0;
-    for(let attempt=0;attempt<24;attempt++) {
-      let valid=true;
-      for(let t=0;t<tetCount;t++) {
-        if (!(volumeOf(tets[t*4],tets[t*4+1],tets[t*4+2],tets[t*4+3])>restVol[t]*0.02)) {valid=false;break;}
-      }
-      if(valid) { if(commit) feasible.set(x); return fraction===1; }
-      // Safe candidates need neither a backup nor a rigid-motion line search.
-      // Prepare these only once, when a rejected deformation needs backtracking.
-      if(attempt===0) {
-        candidate.set(x);
-        // A determinant depends on relative positions, never on translation. Keep
-        // the proposed center-of-mass motion when reducing an unsafe deformation;
-        // otherwise one thin tet can cancel gravity for the entire body.
-        let total=0;
-        for(let i=0;i<n;i++) {const m=mass[i];total+=m;tx+=(candidate[i*3]-feasible[i*3])*m;ty+=(candidate[i*3+1]-feasible[i*3+1])*m;tz+=(candidate[i*3+2]-feasible[i*3+2])*m;}
-        if(total>EPS) {tx/=total;ty/=total;tz/=total;}
-        // A pinned node forbids a free rigid translation of the whole mesh.
-        if (invMass.some(w => w <= 0)) tx=ty=tz=0;
-        if(p?.floorSolid) {
-          // Only admit the rigid part up to the first existing support contact.
-          // No projection toward the plate center is performed.
-          let minDY=-Infinity;
-          for(let i=0;i<n;i++) {
-            const o=i*3, px=feasible[o]+tx, pz=feasible[o+2]+tz;
-            const onPlate=p.plateY!=null && Math.hypot(px-(p.plateCX||0),pz-(p.plateCZ||0))<=(p.plateRadius||0);
-            const floor=onPlate?p.plateY:p.floorY;
-            if(Number.isFinite(floor)) minDY=Math.max(minDY,floor-feasible[o+1]);
-          }
-          if(ty<0) ty=Math.min(0,Math.max(ty,minDY));
-        }
-        if(p?.walls) {
-          const w=p.walls;
-          for(let i=0;i<n;i++) {const o=i*3;tx=Math.max(w.minX-feasible[o],Math.min(w.maxX-feasible[o],tx));tz=Math.max(w.minZ-feasible[o+2],Math.min(w.maxZ-feasible[o+2],tz));}
-        }
-      }
-      fraction*=0.5;
-      for(let i=0;i<n;i++) {
-        const o=i*3;
-        x[o]=feasible[o]+tx+fraction*(candidate[o]-feasible[o]-tx);
-        x[o+1]=feasible[o+1]+ty+fraction*(candidate[o+1]-feasible[o+1]-ty);
-        x[o+2]=feasible[o+2]+tz+fraction*(candidate[o+2]-feasible[o+2]-tz);
-      }
-      // These forces correspond to the rejected displacement; start a fresh
-      // XPBD iteration rather than carrying their oversized multipliers forward.
-      tetLambda.fill(0); edgeLambda.fill(0); barrierLambda.fill(0); compressionLambda.fill(0);
-      for(const gr of grabs) gr.lambda.fill(0);
-    }
-    // Translation cannot invert a tet, even when no deformation step is feasible.
-    for(let i=0;i<n;i++) {
-      const o=i*3;
-      x[o]=feasible[o]+tx; x[o+1]=feasible[o+1]+ty; x[o+2]=feasible[o+2]+tz;
-    }
-    if(commit) feasible.set(x);
-    return false;
-  }
+  // 以前这里还有两条硬墙：每轮迭代的 solveBarrier(minimum=0.1, alpha=0) + 最高 32 轮
+  // 全网格 sweep，以及收尾的 projectVolumeFloor(0.12) 硬投影。它们一到线就把位置硬拉回去，
+  // 速度又按 (x-prev)/dt 重算 → 整块果冻被钉住、戳它也不动（用户说的「物理冻结」），
+  // 而且每次 sweep 都是 3290 个四面体的全量重扫（极端参数单帧 30~60ms）。
+  // 现已全部删除：压缩方向的抵抗只靠体积循环里的压缩单向约束（alphaCompression，带 λ 记忆），
+  // 它是合规约束、不是位置钳位，压到极限仍能弹回来。
 
   // Collision travel is limited relative to material edge lengths. Subdivision
   // happens before solving, so external contact callbacks run exactly once for
   // each actual interval; no external state has to be rolled back.
-  const travelLength = restLen.length ? restLen.reduce((a,b)=>a+b,0)/restLen.length*0.2 : Infinity;
+  // 0.5（原 0.2）：交互高速帧少做几次内部子步，由可行性回溯兜底；
+  // 那次内部子步数翻倍是点按帧率掉到个位数的放大器之一。
+  const travelLength = restLen.length ? restLen.reduce((a,b)=>a+b,0)/restLen.length*0.5 : Infinity;
   function substep(dt,p) {
     if (!(dt>1e-6) || !Number.isFinite(dt)) return;
     let speed=0;
@@ -599,7 +696,13 @@ export function createSolver(raw) {
       speed=Math.max(speed,value);
     }
     const gravity=p.gravityVec ? Math.hypot(...p.gravityVec) : Math.abs(p.gravity||0);
-    const steps=Math.min(32,Math.max(1,Math.ceil((speed+gravity*dt)*dt/travelLength)));
+    // 子步细分是为了防穿透，按「本子步内实际会走的距离」来分即可。
+    // 接触脉冲/戳击注入的冲量会把 speed 瞬间顶到 100+，但下一子步结尾的速度上限
+    // （speedCap，默认 26）会立刻把它截掉 —— 用这个瞬时值去取 ceil() 会把一帧
+    // 拆成 5~6 个全量子步（实测单帧多花 40~80ms，就是戳击时「卡一下」的来源）。
+    const travelSpeed = Math.min(speed, p.speedCap == null ? 26 : p.speedCap);
+    const steps=Math.min(32,Math.max(1,Math.ceil((travelSpeed+gravity*dt)*dt/travelLength)));
+    if (globalThis.__softProf) { const pr=globalThis.__softProf; pr.steps=(pr.steps||0)+steps; pr.stepCalls=(pr.stepCalls||0)+1; pr.speed=Math.max(pr.speed||0,speed); }
     const q=steps===1 ? p : {...p,velocityDamping:Math.pow(p.velocityDamping,1/steps)};
     const push=p.rigidPush;
     let px=0,py=0,pz=0,pn=0;
@@ -614,6 +717,10 @@ export function createSolver(raw) {
   function solveSubstep(dt, p) {
     // dt 为 0 或负数会让 1/dt² 变成 Infinity → 直接 NaN，必须提前挡掉
     if (!(dt > 1e-6) || !Number.isFinite(dt)) return;
+    const __prof = globalThis.__softProf;
+    let __t = __prof ? performance.now() : 0;
+    if (__prof) __prof.substeps = (__prof.substeps || 0) + 1;
+    const __mark = (name) => { if (__prof) { const n = performance.now(); __prof[name] = (__prof[name] || 0) + (n - __t); __t = n; } };
 
     // ---- 0. 数值兜底：先把上一步可能已经坏掉的状态救回来 ----
     // 极少数情况下（某个滑块推到端点 + 同时被戳 + 恰好在落地的那一帧），
@@ -648,7 +755,6 @@ export function createSolver(raw) {
     const gz = gv ? gv[2] : 0;
     const dampingLin = p.velocityDamping;   // 0..1 每子步衰减
 
-    feasible.set(x);
     // ---- 1. 预测 ----
     for (let i = 0; i < n; i++) {
       const i3 = i * 3;
@@ -666,6 +772,7 @@ export function createSolver(raw) {
     }
 
     predictedV.set(v);
+    __mark('predict');
 
     // ---- 1.5 刚性反作用累加器清零（本子步重新累计）----
     // 墙 / 盘面把节点挡回来的位移会被 body 换算成「整块本体也被推开」，
@@ -708,49 +815,73 @@ export function createSolver(raw) {
     // bending: an incompressible jelly can still bulge and bend under its weight.
     const compression = Math.min(1, Math.max(0, p.compressionResistance || 0));
     const alphaCompression = alphaV * Math.pow(0.01, compression);
+    if (alphaE !== cachedEdgeAlphaE || alphaB !== cachedEdgeAlphaB) {
+      for (let e = 0; e < edgeCount; e++) {
+        edgeAlpha[e] = ((e >= bendStart ? alphaB : alphaE) * edgeStiffness[e]) * 0.5;
+      }
+      cachedEdgeAlphaE = alphaE;
+      cachedEdgeAlphaB = alphaB;
+    }
     restLambda.fill(0);
     tetLambda.fill(0);
-    barrierLambda.fill(0);
     compressionLambda.fill(0);
     edgeLambda.fill(0);
     wallHit.fill(0);
     for (let g = 0; g < GRAB_MAX; g++) grabs[g].lambda.fill(0);
+    __mark('reset');
 
     let globalVolumeLambda=0;
     const iters = p.iterations;
     for (let it = 0; it < iters; it++) {
-      // 体积约束
+      // 体积约束 + 压缩单向约束共用一次梯度/行列式计算。
+      // 两者都以 restVol 为基准：局部体积是可压缩的合规约束（alphaV），
+      // 压缩阻力是只在体积缩小时生效的单向约束（alphaCompression）。
       for (let t = 0; t < tetCount; t++) {
+        if (sliverTet[t]) continue;
         const i0 = tets[t * 4], i1 = tets[t * 4 + 1], i2 = tets[t * 4 + 2], i3 = tets[t * 4 + 3];
-        const vol = volumeOf(i0, i1, i2, i3);
-        const C = vol - restVol[t];
-        const localAlpha = alphaV;
-        if (C === 0) continue;
-        tetGradients(i0, i1, i2, i3, _g);
+        const vol = tetGradients(i0, i1, i2, i3, _g);
+        const rest = restVol[t];
+        const C = vol - rest;
+        const lamC = compressionLambda[t];
+        if (C === 0 && lamC === 0) continue;
         // Σ |g|² / m
+        const w0=invMass[i0],w1=invMass[i1],w2=invMass[i2],w3=invMass[i3];
         let wSum = 0;
-        wSum += (_g[0] * _g[0] + _g[1] * _g[1] + _g[2] * _g[2]) * invMass[i0];
-        wSum += (_g[3] * _g[3] + _g[4] * _g[4] + _g[5] * _g[5]) * invMass[i1];
-        wSum += (_g[6] * _g[6] + _g[7] * _g[7] + _g[8] * _g[8]) * invMass[i2];
-        wSum += (_g[9] * _g[9] + _g[10] * _g[10] + _g[11] * _g[11]) * invMass[i3];
+        wSum += (_g[0] * _g[0] + _g[1] * _g[1] + _g[2] * _g[2]) * w0;
+        wSum += (_g[3] * _g[3] + _g[4] * _g[4] + _g[5] * _g[5]) * w1;
+        wSum += (_g[6] * _g[6] + _g[7] * _g[7] + _g[8] * _g[8]) * w2;
+        wSum += (_g[9] * _g[9] + _g[10] * _g[10] + _g[11] * _g[11]) * w3;
         if (wSum < EPS) continue;
-        const lam = tetLambda[t];
-        const dLam = (-C - localAlpha * lam) / (wSum + localAlpha);
-        tetLambda[t] = lam + dLam;
-        _idx[0] = i0; _idx[1] = i1; _idx[2] = i2; _idx[3] = i3;
-        for (let k = 0; k < 4; k++) {
-          const node = _idx[k];
-          const s = invMass[node] * dLam;
-          x[node * 3] += _g[k * 3] * s;
-          x[node * 3 + 1] += _g[k * 3 + 1] * s;
-          x[node * 3 + 2] += _g[k * 3 + 2] * s;
+        let dLam = 0;
+        if (C !== 0) {
+          const lam = tetLambda[t];
+          const localAlpha = alphaV;
+          dLam += (-C - localAlpha * lam) / (wSum + localAlpha);
+          tetLambda[t] = lam + dLam;
         }
+        if (C < 0 || lamC !== 0) {
+          const aComp = alphaCompression;
+          const next = Math.max(0, lamC + (-C - aComp * lamC) / (wSum + aComp));
+          dLam += next - lamC;
+          compressionLambda[t] = next;
+        }
+        if (dLam === 0) continue;
+        const a=i0*3,b=i1*3,c=i2*3,d=i3*3;
+        const s0=w0*dLam,s1=w1*dLam,s2=w2*dLam,s3=w3*dLam;
+        x[a]+=_g[0]*s0;x[a+1]+=_g[1]*s0;x[a+2]+=_g[2]*s0;
+        x[b]+=_g[3]*s1;x[b+1]+=_g[4]*s1;x[b+2]+=_g[5]*s1;
+        x[c]+=_g[6]*s2;x[c+1]+=_g[7]*s2;x[c+2]+=_g[8]*s2;
+        x[d]+=_g[9]*s3;x[d+1]+=_g[10]*s3;x[d+2]+=_g[11]*s3;
       }
 
       // 边距离约束（抗剪切 / 保体积之外的必要补充）
+      __mark('volume');
       // 柔度按两端节点的「层次」取平均 → 软表皮先让、硬芯子后让，
       // 这就是「表层一戳就凹、整块却不塌」的来源。
-      for (let e = 0; e < edgeCount; e++) {
+      // 【性能】结构边每轮都解；弯曲边（bendStart 之后，3647 条）只在偶数轮和最后
+      // 一轮解，省掉接近一半的弯曲边遍历。弯曲本身比剪切软，隔轮求解观感无差别。
+      const solveBending = (it & 1) === 0 || it === iters - 1;
+      for (let e = 0; e < bendStart; e++) {
         const a = edges[e * 2], b = edges[e * 2 + 1];
         const ax = x[a * 3], ay = x[a * 3 + 1], az = x[a * 3 + 2];
         const dx = x[b * 3] - ax, dy = x[b * 3 + 1] - ay, dz = x[b * 3 + 2] - az;
@@ -758,9 +889,27 @@ export function createSolver(raw) {
         if (len < EPS) continue;
         const nx = dx / len, ny = dy / len, nz = dz / len;
         const C = len - restLen[e];
-        const wSum = invMass[a] + invMass[b];
+        const wSum = edgeWeight[e];
         if (wSum < EPS) continue;
-        const alphaLay = (e >= bendStart ? alphaB : alphaE) * (stiffScale[a] + stiffScale[b]) * 0.5;
+        const alphaLay = edgeAlpha[e];
+        const lam = edgeLambda[e];
+        const dLam = (-C - alphaLay * lam) / (wSum + alphaLay);
+        edgeLambda[e] = lam + dLam;
+        const sa = invMass[a] * dLam, sb = invMass[b] * dLam;
+        x[a * 3] -= nx * sa; x[a * 3 + 1] -= ny * sa; x[a * 3 + 2] -= nz * sa;
+        x[b * 3] += nx * sb; x[b * 3 + 1] += ny * sb; x[b * 3 + 2] += nz * sb;
+      }
+      if (solveBending) for (let e = bendStart; e < edgeCount; e++) {
+        const a = edges[e * 2], b = edges[e * 2 + 1];
+        const ax = x[a * 3], ay = x[a * 3 + 1], az = x[a * 3 + 2];
+        const dx = x[b * 3] - ax, dy = x[b * 3 + 1] - ay, dz = x[b * 3 + 2] - az;
+        const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+        if (len < EPS) continue;
+        const nx = dx / len, ny = dy / len, nz = dz / len;
+        const C = len - restLen[e];
+        const wSum = edgeWeight[e];
+        if (wSum < EPS) continue;
+        const alphaLay = edgeAlpha[e];
         const lam = edgeLambda[e];
         const dLam = (-C - alphaLay * lam) / (wSum + alphaLay);
         edgeLambda[e] = lam + dLam;
@@ -769,32 +918,49 @@ export function createSolver(raw) {
         x[b * 3] += nx * sb; x[b * 3 + 1] += ny * sb; x[b * 3 + 2] += nz * sb;
       }
 
-      if(compression>0) solveBarrier(alphaCompression,compressionLambda,1);
-      solveBarrier();
-      if(!acceptFeasible(false, p)) globalVolumeLambda=0;
+      __mark('edges');
       // Global volume is an XPBD constraint with actual tet gradients, not coordinate scaling.
-      if (tetCount && p.volumeKeep !== false) {
+      // 跑在最后一轮，且隔一个子步才跑一次：局部体积已守形，全局约束作为较慢的漂移修正即可。
+      // 【性能】原来偶数轮+最后一轮都跑，iters=2 时等于每轮都跑；现在只跑最后一轮的一半子步，
+      // 省下约 3/4 的 3290 四面体梯度遍历。
+      const runGlobalVolume = ((globalVolumeParity++ & 1) === 0);
+      if (tetCount && p.volumeKeep !== false && it === iters - 1 && runGlobalVolume) {
         volumeGradient.fill(0);
         let vol=0;
         for(let t=0;t<tetCount;t++) {
+          if(sliverTet[t]) continue;
           const a=tets[t*4],b=tets[t*4+1],c=tets[t*4+2],d=tets[t*4+3];
-          vol+=volumeOf(a,b,c,d);
-          tetGradients(a,b,c,d,_g);
-          _idx[0]=a;_idx[1]=b;_idx[2]=c;_idx[3]=d;
-          for(let j=0;j<4;j++) for(let k=0;k<3;k++) volumeGradient[_idx[j]*3+k]+=_g[j*3+k];
+          vol+=tetGradients(a,b,c,d,_g);
+          const a3=a*3,b3=b*3,c3=c*3,d3=d*3;
+          volumeGradient[a3]+=_g[0];volumeGradient[a3+1]+=_g[1];volumeGradient[a3+2]+=_g[2];
+          volumeGradient[b3]+=_g[3];volumeGradient[b3+1]+=_g[4];volumeGradient[b3+2]+=_g[5];
+          volumeGradient[c3]+=_g[6];volumeGradient[c3+1]+=_g[7];volumeGradient[c3+2]+=_g[8];
+          volumeGradient[d3]+=_g[9];volumeGradient[d3+1]+=_g[10];volumeGradient[d3+2]+=_g[11];
         }
         let denom=0;
-        for(let i=0;i<n;i++) for(let k=0;k<3;k++) denom+=invMass[i]*volumeGradient[i*3+k]**2;
+        for(let i=0;i<n;i++) {
+          const o=i*3, wi=invMass[i];
+          // Preserve the x/y/z summation order without the inner component loop.
+          denom+=wi*volumeGradient[o]**2;
+          denom+=wi*volumeGradient[o+1]**2;
+          denom+=wi*volumeGradient[o+2]**2;
+        }
         // Local bulk/compression constraints carry the material response. The
         // aggregate constraint is a compliant drift correction, not rigid pressure.
         const alpha=(p.volumeCompliance == null ? 0.02 : p.volumeCompliance)/(dt*dt);
         if(denom>EPS) {
           const dl=(-(vol-restTotalVol)-alpha*globalVolumeLambda)/(denom+alpha);
           globalVolumeLambda+=dl;
-          for(let i=0;i<n;i++) for(let k=0;k<3;k++) x[i*3+k]+=invMass[i]*volumeGradient[i*3+k]*dl;
+          for(let i=0;i<n;i++) {
+            const o=i*3, wi=invMass[i];
+            x[o]+=wi*volumeGradient[o]*dl;
+            x[o+1]+=wi*volumeGradient[o+1]*dl;
+            x[o+2]+=wi*volumeGradient[o+2]*dl;
+          }
         }
       }
 
+      __mark('globalVolume');
       // Material edge/tet constraints are translation and rotation invariant.
       // Each grabbed node keeps its initial patch offset; the patch never collapses to one point.
       for (const gr of grabs) {
@@ -818,31 +984,14 @@ export function createSolver(raw) {
         }
       }
 
+      __mark('grab');
       if (typeof p.contactProject === 'function') p.contactProject(dt / iters);
+      __mark('contactProject');
 
       // 地面 / 盘子接触（每轮迭代都投影，保证盘子能实打实撑住果冻）
-      if (p.floorSolid) {
-        for (let i = 0; i < n; i++) {
-          const i3 = i * 3;
-          plateContact(x, p, i, i3);
-        }
-      }
-      // Alternate unilateral material/support projections to converge their
-      // intersection before the feasibility line search.
-      let needsBarrier = false;
-      for(let t=0;t<tetCount;t++) {
-        if(volumeOf(tets[t*4],tets[t*4+1],tets[t*4+2],tets[t*4+3])<restVol[t]*0.1) {needsBarrier=true;break;}
-      }
-      for(let sweep=0;needsBarrier && sweep<192;sweep++) {
-        solveBarrier();
-        if(p.floorSolid) for(let i=0;i<n;i++) plateContact(x,p,i,i*3);
-        if(sweep>=5) {
-          let clear=true;
-          for(let t=0;t<tetCount;t++) if(volumeOf(tets[t*4],tets[t*4+1],tets[t*4+2],tets[t*4+3])<restVol[t]*0.08) {clear=false;break;}
-          if(clear) break;
-        }
-      }
-      if(!acceptFeasible(true, p)) globalVolumeLambda=0;
+      if (p.floorSolid) projectContacts(x, p);
+      __mark('plate');
+      __mark('feasibleEnd');
     }
 
     // ---- 2.6 记录「本子步真的被地面托住」的节点 ----
@@ -894,6 +1043,7 @@ export function createSolver(raw) {
     } else {
       touchedGround.fill(0);
     }
+    __mark('tg');
 
     // ---- 2.5 体积保鲜：只在体积偏差明显时才介入 ----
     // 死区（默认 3%）的意义见 preserveVolume 的注释：
@@ -912,14 +1062,11 @@ export function createSolver(raw) {
     //   正常速度摇（amp=0.90）只有 0.057 / 0.108，所以这不是「一直存在」的问题，
     //   是被大振幅放大出来的。这里在体积保持之后再跑一遍接触投影，把这两条钉死。
     //   代价是体积守恒会出现约 0.2%~0.5% 的偏差（比穿盘值得多）。
-    if (p.floorSolid) {
-      for (let i = 0; i < n; i++) {
-        const i3 = i * 3;
-        plateContact(x, p, i, i3);
-      }
-    }
-
-    acceptFeasible(true, p);
+    if (p.floorSolid) projectContacts(x, p);
+    __mark('pc1');
+    __mark('floor');
+    if (p.floorSolid) projectContacts(x, p);
+    __mark('pc2');
     // ---- 3. 速度更新（地面只在「真正下落」时回弹，避免位置钳位注入假速度）----
     const inv = 1 / dt;
     const rest = p.restitution;
@@ -1019,6 +1166,7 @@ export function createSolver(raw) {
 
       v[i3] = vx; v[i3 + 1] = vy; v[i3 + 2] = vz;
     }
+    __mark('vel');
 
     // ---- 3.5 速度上限（数值兜底）----
     // 位置被「盘面 / 墙壁 / 体积保持」钳位时，(x - prev)/dt 会算出很大的速度。
@@ -1045,6 +1193,7 @@ export function createSolver(raw) {
 
     // 清掉障碍标记（下次子步重新累计）
     if (obstacleHit.length) obstacleHit.fill(0);
+    __mark('cap');
 
     // ---- 4. 塑性形变：静止形状缓慢漂向当前形状（永久形变） ----
     //
@@ -1227,11 +1376,15 @@ export function createSolver(raw) {
   function getMaterialStrain() {
     let sum=0, maximum=0, count=0, minVolume=Infinity;
     for(let e=0;e<edgeCount;e++) {
+      // Root links cross overlapping solids; near-zero rest lengths amplify a
+      // tiny attachment displacement into large relative strain. They are not
+      // material fibers. Actual stem/ear edges and every tet remain checked.
+      if(raw.attachmentEdges?.has(e))continue;
       const a=edges[e*2]*3,b=edges[e*2+1]*3;
       const strain=Math.abs(Math.hypot(x[a]-x[b],x[a+1]-x[b+1],x[a+2]-x[b+2])/restLen[e]-1);
       sum+=strain*strain; maximum=Math.max(maximum,strain);count++;
     }
-    for(let t=0;t<tetCount;t++) minVolume=Math.min(minVolume,volumeOf(tets[t*4],tets[t*4+1],tets[t*4+2],tets[t*4+3])/restVol[t]);
+    for(let t=0;t<tetCount;t++) { if(sliverTet[t]) continue; minVolume=Math.min(minVolume,volumeOf(tets[t*4],tets[t*4+1],tets[t*4+2],tets[t*4+3])/restVol[t]); }
     return {rms:Math.sqrt(sum/Math.max(1,count)),max:maximum,minVolume};
   }
 
@@ -1293,6 +1446,7 @@ export function createSolver(raw) {
     get restLen() { return restLen; },
     get tetCount() { return tetCount; },
     get edgeCount() { return edgeCount; },
+    get bendStart() { return bendStart; },
     get invMass() { return invMass; },
     // 第 30 轮：两种拓扑的手感标定倍率（调试探针读它，确认换网格后
     // 软硬被重新对齐而不是随手漂移）

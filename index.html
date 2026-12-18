@@ -3,14 +3,73 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>星糖凛的果冻工坊</title>
+  <title data-i18n="page_title">星糖凛的果冻工坊</title>
   <meta name="description" content="星糖凛的果冻工坊：一坨在半透明陶瓷盘里晃动、可以被揪起来、会挤压回弹的实时软体果冻，附带表情、灯光、装饰物与摇盘互动。">
   <meta name="author" content="Hoshikage Rin星糖凛">
   <link rel="icon" type="image/svg+xml" href="./icon.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png">
   <meta name="theme-color" content="#710a50">
+  <!-- Critical loading styles stay inline so the waiting screen needs no assets or modules. -->
+  <style>
+    .scene-loading, .scene-loading * { box-sizing: border-box; font-family: 'MyMainFont', system-ui, -apple-system, "Microsoft YaHei", sans-serif; }
+    .scene-loading { position: absolute; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; overflow: auto; background: radial-gradient(ellipse at 50% 38%, #fffdf7, #fcf0f4 72%); color: #725263; text-align: center; opacity: 1; transition: opacity .3s ease; }
+    .scene-loading[hidden] { display: none; }
+    .scene-loading.is-ready { opacity: 0; pointer-events: none; }
+    .scene-loading__card { width: min(100%, 460px); }
+    /* 等待画面：果冻伙伴和甜点间隔排成一列，按顺序一个升起、前一个落下（接力式）。
+       每个道具一个 2.94 秒循环，彼此用负延迟错开 0.42 秒，7 个刚好错满一圈，
+       所以「亮点」会从最左边一路滚到最右边，再接着来。
+       负延迟是为了页面一出现就已经是「滚到一半」的状态，不用等第一轮。 */
+    .scene-loading__friends { position: relative; display: flex; justify-content: center; align-items: flex-end; gap: 9px; height: 168px; margin-bottom: 24px; }
+    .scene-loading__sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+    .scene-loading__friend { position: relative; display: block; flex: 0 0 auto; }
+    .scene-loading__friend--jelly { width: 78px; height: 100px; }
+    .scene-loading__friend--treat { width: 32px; height: 62px; }
+    .scene-loading__hop { display: block; width: 100%; height: 100%; transform-origin: center bottom; animation: pudding-wait-hop 2.94s ease-in-out infinite; animation-delay: calc(var(--i) * 0.42s); }
+    .scene-loading__hop svg { display: block; width: 100%; height: 100%; overflow: visible; }
+    .scene-loading__friend--treat .scene-loading__hop { display: flex; align-items: flex-end; justify-content: center; font-size: 31px; line-height: 1; }
+    /* 影子单独画：果冻升起来的时候影子同步缩小变淡，这样才是「离地」，不是连影子一起飞。 */
+    .scene-loading__shadow { position: absolute; left: 50%; bottom: -5px; width: 46px; height: 10px; border-radius: 50%; background: radial-gradient(ellipse at center, rgba(198, 160, 170, .55), rgba(198, 160, 170, 0) 72%); transform: translateX(-50%); animation: pudding-wait-shadow 2.94s ease-in-out infinite; animation-delay: calc(var(--i) * 0.42s); }
+    .scene-loading__friend--treat .scene-loading__shadow { width: 21px; height: 5px; bottom: -1px; }
+    /* 同一套造型换两种果冻色，免得四个伙伴长得一模一样 */
+    .scene-loading__friend--mint { filter: hue-rotate(118deg) saturate(.92); }
+    .scene-loading__friend--berry { filter: hue-rotate(-26deg) saturate(1.06); }
+    .scene-loading__title { margin: 0 0 14px; font-size: clamp(23px, 2.6vw, 29px); font-weight: 700; line-height: 1.5; }
+    .scene-loading__detail { margin: 0; font-size: 16px; line-height: 1.8; color: #806575; }
+    .scene-loading__retry { margin: 22px auto 0; padding: 11px 24px; border: 1px solid #b56783; border-radius: 999px; background: #fff7fa; color: #834660; font-size: 15px; font-weight: 600; cursor: pointer; }
+    .scene-loading__retry[hidden] { display: none; }
+    .scene-loading__retry:focus-visible { outline: 3px solid #945173; outline-offset: 4px; }
+    .scene-loading.is-failed .scene-loading__hop, .scene-loading.is-failed .scene-loading__shadow { animation: none; }
+    @keyframes pudding-wait-hop {
+      0%, 100% { transform: translateY(0) scale(1, 1); }
+      4%   { transform: translateY(0) scale(1.09, .91); }
+      9%   { transform: translateY(-27px) scale(.93, 1.09); }
+      14%  { transform: translateY(-30px) scale(.98, 1.03); }
+      19%  { transform: translateY(0) scale(1.07, .92); }
+      24%  { transform: translateY(0) scale(1, 1); }
+    }
+    @keyframes pudding-wait-shadow {
+      0%, 24%, 100% { transform: translateX(-50%) scale(1); opacity: .62; }
+      9%, 14% { transform: translateX(-50%) scale(.68); opacity: .28; }
+    }
+    @media (prefers-reduced-motion: reduce) { .scene-loading { transition: none; } .scene-loading__hop, .scene-loading__shadow { animation: none; } }
+    .scene-loading__card { max-width: 100%; }
+    .scene-loading__friends { max-width: 100%; }
+    /* 窄屏手机：一排 7 个伙伴按原尺寸要 462px，竖屏 390 会横向溢出把标题也顶出去，这里整体收小。 */
+    @media (max-width: 520px) {
+      .scene-loading { padding: 16px; }
+      .scene-loading__friends { gap: 5px; height: 128px; margin-bottom: 18px; }
+      .scene-loading__friend--jelly { width: 58px; height: 76px; }
+      .scene-loading__friend--treat { width: 24px; height: 48px; }
+      .scene-loading__friend--treat .scene-loading__hop { font-size: 22px; }
+      .scene-loading__shadow { width: 34px; height: 7px; }
+      .scene-loading__title { font-size: 20px; }
+      .scene-loading__detail { font-size: 14px; }
+    }
+  </style>
   <link rel="stylesheet" href="style.css">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Icons must not hold the waiting screen behind a slow CDN stylesheet. -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'">
   <!--
     渲染协议：WebGPU（three.js r187 WebGPURenderer + NodeMaterial）
     同一个 URL 同时注册成 `three` 与 `three/webgpu`，保证只加载一份模块实例；
@@ -30,7 +89,7 @@
 <body>
   <div class="wrap">
     <!-- 手机端打开菜单按钮 -->
-    <button id="mobileMenuBtn" class="mobile-only-btn"><i class="fa-solid fa-bars"></i></button>
+    <button id="mobileMenuBtn" class="mobile-only-btn" aria-label="打开设置" data-i18n-aria-label="menu_open"><i class="fa-solid fa-bars"></i></button>
 
     <!-- 帧率 / 物理状态指示 -->
     <div id="perfHud" class="perf-hud">
@@ -45,15 +104,10 @@
 
     <div id="ui">
       <div class="ui-header">
-        <div class="lang-switch">
-          <i class="fa-solid fa-cake-candles"></i>
-          <span style="font-weight:bold; color:var(--primary-dark);">Pudding Lab</span>
-        </div>
-        
         <!-- 语言选择区域 -->
         <div style="display: flex; align-items: center; gap: 6px;">
           <i class="fa-solid fa-globe" style="color: var(--primary); font-size: 14px;"></i>
-          <select id="langSelect" class="lang-select">
+          <select id="langSelect" class="lang-select" aria-label="界面语言" data-i18n-aria-label="language_label">
             <option value="zh-CN">简中</option>
             <option value="zh-TW">繁中</option>
             <option value="en">EN</option>
@@ -63,17 +117,20 @@
         <!-- 渲染后端切换：优先 WebGPU，可手动切回 WebGL2（保底方案） -->
         <div style="display: flex; align-items: center; gap: 6px;">
           <i class="fa-solid fa-microchip" style="color: var(--primary); font-size: 13px;"></i>
-          <select id="rendererSelect" class="lang-select" title="渲染后端">
-            <option value="auto">渲染: 自动 (WebGPU)</option>
-            <option value="webgl">渲染: WebGL2</option>
+          <select id="rendererSelect" class="lang-select" title="渲染后端" aria-label="渲染后端" data-i18n-title="renderer_title" data-i18n-aria-label="renderer_title">
+            <option value="auto" data-i18n="renderer_auto">渲染: 自动 (WebGPU)</option>
+            <option value="webgl" data-i18n="renderer_webgl">渲染: WebGL2</option>
           </select>
         </div>
 
         <!-- 手机端关闭菜单按钮 (默认隐藏，由 CSS 控制) -->
-        <button id="closeMenuBtn" class="mobile-only-btn close-btn" style="display:none;"><i class="fa-solid fa-xmark"></i></button>
+        <button id="closeMenuBtn" class="mobile-only-btn close-btn" style="display:none;" aria-label="关闭设置" data-i18n-aria-label="menu_close"><i class="fa-solid fa-xmark"></i></button>
       </div>
 
       <div class="main-title" data-i18n="main_title">星糖凛的<br>果冻工坊</div>
+      <a class="project-link" href="https://github.com/HoShikageRin/Rin-s-Pudding-Lab" target="_blank" rel="noopener noreferrer">
+        <i class="fa-brands fa-github"></i><span data-i18n="project_link">项目地址</span>
+      </a>
 
       <!-- ================= 1. 模型与外观 ================= -->
 
@@ -278,8 +335,20 @@
       <details class="ui-group">
         <summary><i class="fa-solid fa-wand-sparkles"></i> <span data-i18n="group_face_deco">特效与配饰</span></summary>
         <div class="ui-group-content">
+          <div class="ctrl expr-block">
+            <label data-i18n="jelly_effects">果冻周围特效</label>
+            <select id="jellyEffectSelect">
+              <option value="none" data-i18n="jelly_fx_none">关闭</option>
+              <option value="sparkles" data-i18n="jelly_fx_sparkles">星光环绕</option>
+              <option value="hearts" data-i18n="jelly_fx_hearts">爱心飘飘</option>
+              <option value="bubbles" data-i18n="jelly_fx_bubbles">泡泡升起</option>
+              <option value="petals" data-i18n="jelly_fx_petals">花瓣纷飞</option>
+            </select>
+          </div>
+          <div class="props-hint" data-i18n="jelly_fx_hint">环绕果冻的动态特效，独立于表情；截图和录像也会保留。</div>
+
           <div class="expr-block">
-            <label class="expr-subtitle" data-i18n="expr_effects">特效</label>
+            <label class="expr-subtitle" data-i18n="expr_effects">表情特效</label>
             <div id="effectGrid" class="expr-grid expr-grid-effect"></div>
           </div>
 
@@ -295,7 +364,7 @@
             <div id="accDrawer" class="float-drawer">
               <div class="drawer-head">
                 <span data-i18n="expr_acc_drawer">配饰 / 特效逐项调节</span>
-                <button type="button" class="drawer-close" id="accDrawerClose">×</button>
+                <button type="button" class="drawer-close" id="accDrawerClose" aria-label="关闭配饰编辑" data-i18n-aria-label="drawer_close">×</button>
               </div>
               <div class="drawer-tabs">
                 <button type="button" class="drawer-tab active" data-tab="acc" data-i18n="expr_accessories">小配饰</button>
@@ -412,7 +481,7 @@
           <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
             <label data-i18n="poke_range_on">戳击范围指示环</label>
             <label class="toggle-switch">
-              <input type="checkbox" id="chkPokeRange">
+              <input type="checkbox" id="chkPokeRange" checked>
               <span class="toggle-slider"></span>
             </label>
           </div>
@@ -542,6 +611,31 @@
             </select>
           </div>
 
+          <div class="ctrl plate-pattern-toggle">
+            <label id="platePatternToggleLabel" for="togglePlatePattern" data-i18n="plate_pattern_on">盘子花纹</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="togglePlatePattern" aria-labelledby="platePatternToggleLabel" checked>
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="ctrl">
+            <label id="platePatternLabel" for="platePatternSelect" data-i18n="plate_pattern_theme">甜点花纹</label>
+            <select id="platePatternSelect" aria-describedby="platePatternHint">
+              <option value="strawberry" data-i18n="plate_pattern_strawberry">草莓奶油</option>
+              <option value="cherry" data-i18n="plate_pattern_cherry">樱桃下午茶</option>
+              <option value="candy" data-i18n="plate_pattern_candy">糖果派对</option>
+              <option value="sakura" data-i18n="plate_pattern_sakura">樱花奶霜</option>
+              <option value="daisy" data-i18n="plate_pattern_daisy">雏菊花园</option>
+              <option value="lemon" data-i18n="plate_pattern_lemon">柠檬气泡</option>
+              <option value="blueberry" data-i18n="plate_pattern_blueberry">蓝莓果酱</option>
+              <option value="matcha" data-i18n="plate_pattern_matcha">抹茶时光</option>
+              <option value="stars" data-i18n="plate_pattern_stars">星月糖霜</option>
+              <option value="ribbon" data-i18n="plate_pattern_ribbon">蝴蝶结礼物</option>
+            </select>
+          </div>
+          <div class="props-hint" id="platePatternHint" data-i18n="plate_pattern_hint">花纹围在盘沿，关闭后恢复素色；不会改变果冻花纹。</div>
+
           <div class="ctrl" id="frictionRow">
             <label data-i18n="phys_friction">盘子 / 地板摩擦力</label>
             <span id="valFriction">22</span>
@@ -581,7 +675,7 @@
 
           <div class="ctrl">
             <label data-i18n="plate_shake_burst">摇一下</label>
-            <button type="button" id="btnPlateShake">摇一下</button>
+            <button type="button" id="btnPlateShake" data-i18n="plate_shake_burst">摇一下</button>
           </div>
         </div>
       </details>
@@ -686,6 +780,55 @@
             <span id="valSheenRoughness">50</span>
             <input type="range" id="sliderSheenRoughness" min="0" max="100" value="50">
           </div>
+        </div>
+      </details>
+
+      <details class="ui-group">
+        <summary><i class="fa-solid fa-candy-cane"></i> <span data-i18n="group_fillings">果冻内馅</span></summary>
+        <div class="ui-group-content">
+          <div class="ctrl filling-types">
+            <label data-i18n="fillings_type">内馅类型（可多选）</label>
+            <div class="filling-grid">
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_pearl"><span data-i18n="filling_pearl">白色圆球</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_boba"><span data-i18n="filling_boba">爆爆珠</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_redbean"><span data-i18n="filling_redbean">红豆</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_nata"><span data-i18n="filling_nata">椰果粒</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_strawberry"><span data-i18n="filling_strawberry">草莓果碎</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_halfStrawberry"><span data-i18n="filling_halfStrawberry">半切草莓</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_halfPeach"><span data-i18n="filling_halfPeach">半切黄桃</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_heart"><span data-i18n="filling_heart">爱心</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_star"><span data-i18n="filling_star">星星</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_flower"><span data-i18n="filling_flower">花花</span></label>
+            </div>
+          </div>
+
+          <div class="ctrl">
+            <label data-i18n="fillings_density">内馅密度</label>
+            <span id="valFillingDensity">55</span>
+            <input type="range" id="sliderFillingDensity" min="0" max="100" value="55">
+          </div>
+
+          <div class="ctrl">
+            <label data-i18n="fillings_size">内馅大小</label>
+            <span id="valFillingSize">100</span>
+            <input type="range" id="sliderFillingSize" min="50" max="160" value="100">
+          </div>
+
+          <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
+            <label data-i18n="fillings_inertia">内馅惯性晃动</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggleFillingInertia" checked>
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="ctrl">
+            <label data-i18n="fillings_inertiaAmt">惯性幅度</label>
+            <span id="valFillingInertia">100</span>
+            <input type="range" id="sliderFillingInertia" min="0" max="250" value="100">
+          </div>
+
+          <div class="props-hint" data-i18n="fillings_hint">被冻在果冻胶体里的视觉配料，不参与碰撞，会跟着果冻一起拉伸、压缩和晃动</div>
         </div>
       </details>
 
@@ -870,6 +1013,30 @@
             <input type="range" id="sliderWindowWeather" min="0" max="150" value="100">
           </div>
 
+          <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
+            <label data-i18n="window_curtain">拉上窗帘</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggleCurtains">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="ctrl">
+            <label data-i18n="window_scene_style">演出场景</label>
+            <select id="windowSceneStyle">
+              <option value="fireworks" data-i18n="window_scene_style_fireworks">迷你烟花</option>
+              <option value="petals" data-i18n="window_scene_style_petals">樱花飘落</option>
+              <option value="fireflies" data-i18n="window_scene_style_fireflies">夏夜萤火</option>
+              <option value="lanterns" data-i18n="window_scene_style_lanterns">许愿灯升空</option>
+            </select>
+          </div>
+
+          <div class="ctrl">
+            <button type="button" class="mini-btn" id="windowSceneLaunch" data-i18n="window_fireworks_launch" style="width:100%;padding:8px;font-size:12px;">放一场烟花</button>
+          </div>
+
+          <div class="props-hint" data-i18n="window_scenes_group">窗外小剧场 · 挑一个场景，按下面的按钮，窗外就开始演出</div>
+
           <div class="props-hint" data-i18n="window_hint">换个窗外风景 · 预设自带雨雪、极光、晨雾，浓度可以单独调</div>
         </div>
       </details>
@@ -932,6 +1099,21 @@
         <summary><i class="fa-solid fa-comment-dots"></i> <span data-i18n="group_interact">互动与声音</span></summary>
         <div class="ui-group-content">
           <div class="expr-block">
+            <label class="expr-subtitle" data-i18n="bgm_label">背景音乐</label>
+            <div class="ctrl" style="display:flex;align-items:center;justify-content:space-between;">
+              <label data-i18n="bgm_toggle_label">播放背景音乐</label>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggleBgm" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="ctrl">
+              <label data-i18n="bgm_volume">音乐音量</label>
+              <span id="valBgmVol">55</span>
+              <input type="range" id="sliderBgmVol" min="0" max="100" value="55">
+            </div>
+          </div>
+          <div class="expr-block">
             <label class="expr-subtitle" data-i18n="sfx_title">音效</label>
             <div class="ctrl" style="display:flex;align-items:center;justify-content:space-between;">
               <label data-i18n="sfx_master">总开关</label>
@@ -993,9 +1175,33 @@
             </div>
             <div class="props-hint" data-i18n="sfx_idle_rate_hint">往左更安静、往右更爱出声 · 拉到最左就完全不叫了</div>
             <div class="ctrl" style="display:flex;align-items:center;justify-content:space-between;">
+              <label data-i18n="sfx_ambient">环境音（窗帘等）</label>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggleSfxAmbient" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="ctrl">
+              <label data-i18n="sfx_ambient_vol">环境音量</label>
+              <span id="valSfxAmbientVol">60</span>
+              <input type="range" id="sliderSfxAmbientVol" min="0" max="100" value="60">
+            </div>
+            <div class="ctrl" style="display:flex;align-items:center;justify-content:space-between;">
+              <label data-i18n="sfx_window">窗外演出音效</label>
+              <label class="toggle-switch">
+                <input type="checkbox" id="toggleSfxWindow" checked>
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div class="ctrl">
+              <label data-i18n="sfx_window_vol">演出音量</label>
+              <span id="valSfxWindowVol">70</span>
+              <input type="range" id="sliderSfxWindowVol" min="0" max="100" value="70">
+            </div>
+            <div class="ctrl" style="display:flex;align-items:center;justify-content:space-between;">
               <label data-i18n="speech_on">台词气泡</label>
               <label class="toggle-switch">
-                <input type="checkbox" id="toggleSpeech">
+                <input type="checkbox" id="toggleSpeech" checked>
                 <span class="toggle-slider"></span>
               </label>
             </div>
@@ -1009,6 +1215,11 @@
               <span id="valSpeechHold">50</span>
               <input type="range" id="sliderSpeechHold" min="0" max="100" value="50">
             </div>
+            <div class="ctrl">
+              <label data-i18n="voice_speed">说话语速</label>
+              <span id="valVoiceSpeed">80</span>
+              <input type="range" id="sliderVoiceSpeed" min="50" max="130" value="80">
+            </div>
             <div class="props-hint" data-i18n="speech_hint">开启后：待机、揪起来、戳一下都会冒出一句和当前情绪对得上的台词，声音会跟着念出来</div>
           </div>
 
@@ -1019,6 +1230,38 @@
               <span class="toggle-slider"></span>
             </label>
           </div>
+
+          <div class="ctrl expr-block">
+            <label for="toggleCuteMotion" data-i18n="expr_cute_motion">卖萌小动作</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggleCuteMotion">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="ctrl expr-block">
+            <label for="cuteMotionStyleSelect" data-i18n="expr_cute_style">动作风格</label>
+            <select id="cuteMotionStyleSelect">
+              <option value="auto" data-i18n="expr_cute_auto">跟着表情自动挑</option>
+              <option value="bounce" data-i18n="expr_cute_bounce">上下轻弹</option>
+              <option value="sway" data-i18n="expr_cute_sway">左右摇摆</option>
+              <option value="hop" data-i18n="expr_cute_hop">偶尔蹦一下</option>
+              <option value="squash" data-i18n="expr_cute_squash">被压扁又松开</option>
+            </select>
+          </div>
+
+          <div class="ctrl expr-block">
+            <label for="sliderCuteAmp" data-i18n="expr_cute_amp">动作幅度</label>
+            <span id="valCuteAmp">100</span>
+            <input type="range" id="sliderCuteAmp" min="0.4" max="1.6" step="0.05" value="1">
+          </div>
+
+          <div class="ctrl expr-block">
+            <label for="sliderCuteFreq" data-i18n="expr_cute_freq">动作频率</label>
+            <span id="valCuteFreq">100</span>
+            <input type="range" id="sliderCuteFreq" min="0.5" max="2" step="0.05" value="1">
+          </div>
+          <div class="props-hint" data-i18n="expr_cute_hint">默认关闭；开启后它会隔一阵自己轻轻弹一下或晃一下，动作仍然受果冻物理和盘子约束，不会飘起来</div>
 
           <div class="ctrl expr-block">
             <label data-i18n="expr_poke_react">戳击反应</label>
@@ -1039,6 +1282,20 @@
             <input type="range" id="sliderPokeHold" min="10" max="300" step="2" value="50">
           </div>
           <div class="props-hint" data-i18n="expr_poke_hold_hint">戳一下之后这张脸保留多久（秒）；数值越大越久，0.1 秒到 3 秒可调</div>
+
+          <div class="ctrl expr-block">
+            <label for="toggleGrabReact" data-i18n="expr_grab_react">被揪起时换表情</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggleGrabReact" checked>
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="ctrl expr-block">
+            <label for="grabPresetSelect" data-i18n="expr_grab_preset">揪起时变成</label>
+            <select id="grabPresetSelect" aria-describedby="grabFaceHint"></select>
+          </div>
+          <div class="props-hint" id="grabFaceHint" data-i18n="expr_grab_hint">拎高后切换，揪着时保持，松手后恢复原来的表情</div>
 
           <div class="ctrl expr-block">
             <label data-i18n="expr_fall_react">坠落自动切换表情</label>
@@ -1081,7 +1338,7 @@
           <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
             <label data-i18n="phys_delaunay_mesh">全身 Delaunay 网格</label>
             <label class="toggle-switch">
-              <input type="checkbox" id="toggleDelaunayMesh">
+              <input type="checkbox" id="toggleDelaunayMesh" checked>
               <span class="toggle-slider"></span>
             </label>
           </div>
@@ -1118,8 +1375,23 @@
           <div class="ctrl" id="recDurationRow">
             <label data-i18n="cap_duration">录制时长</label>
             <span id="valRecDuration">3</span>
-            <input type="range" id="sliderRecDuration" min="1" max="10" value="3">
+            <input type="range" id="sliderRecDuration" min="2" max="10" value="3">
           </div>
+
+          <div class="ctrl">
+            <label for="sliderRecCountdown" data-i18n="cap_countdown">录制前倒计时</label>
+            <span id="valRecCountdown">3s</span>
+            <input type="range" id="sliderRecCountdown" min="0" max="10" step="1" value="3">
+          </div>
+
+          <div class="ctrl" style="display:flex;align-items:center;justify-content:space-between;">
+            <label id="recAudioLabel" for="toggleRecAudio" data-i18n="cap_audio">视频录入声音</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggleRecAudio" aria-labelledby="recAudioLabel" aria-describedby="recAudioHint">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+          <div class="props-hint" id="recAudioHint" data-i18n="cap_audio_hint">录入当前开启的角色声和音效，音量跟随声音设置；GIF 不含声音。</div>
 
           <div class="ctrl" style="display:flex;gap:8px;">
             <button type="button" class="mini-btn" id="btnRecMp4" style="flex:1;padding:8px;font-size:12px;">
@@ -1132,7 +1404,7 @@
 
           <div class="ctrl">
             <button type="button" class="mini-btn" id="btnRecCancel" style="width:100%;padding:8px;font-size:12px;" disabled>
-              <i class="fa-solid fa-stop"></i> <span data-i18n="cap_stop">停止并保存</span>
+              <i class="fa-solid fa-stop"></i> <span data-i18n="cap_stop">停止并预览</span>
             </button>
           </div>
 
@@ -1147,10 +1419,10 @@
       <div class="footer-links-wrapper">
         <div class="footer-title" data-i18n="follow_me">🐱 关注我 💖</div>
         <div class="footer-links-container">
-          <a href="https://weibo.com/u/7908815355" target="_blank" rel="noopener" class="foot-btn" title="微博" aria-label="微博">
+          <a href="https://weibo.com/u/7908815355" target="_blank" rel="noopener" class="foot-btn" title="微博" aria-label="微博" data-i18n-title="social_weibo" data-i18n-aria-label="social_weibo">
             <i class="fa-brands fa-weibo"></i>
           </a>
-          <a href="https://www.xiaohongshu.com/user/profile/6ac0f4a00000000013032402" target="_blank" rel="noopener" class="foot-btn" title="小红书" aria-label="小红书" style="color: #FF2442;">
+          <a href="https://www.xiaohongshu.com/user/profile/6ac0f4a00000000013032402" target="_blank" rel="noopener" class="foot-btn" title="小红书" aria-label="小红书" data-i18n-title="social_xiaohongshu" data-i18n-aria-label="social_xiaohongshu" style="color: #FF2442;">
             <i class="fa-solid fa-book-open"></i>
           </a>
           <a href="https://space.bilibili.com/443578543" target="_blank" rel="noopener" class="foot-btn" title="Bilibili" aria-label="Bilibili">
@@ -1169,7 +1441,126 @@
     </div> <!-- 结束 id="ui" -->
 
     <div class="canvasWrap">
-      <div id="threeContainer"></div>
+      <div id="threeContainer" aria-busy="true"></div>
+      <button id="introSkipButton" class="intro-skip-button" type="button" hidden data-i18n="intro_skip">跳过开场</button>
+      <div id="sceneLoading" class="scene-loading" data-state="loading">
+        <div class="scene-loading__card">
+          <div class="scene-loading__friends" aria-hidden="true">
+            <svg class="scene-loading__sprite" width="0" height="0" aria-hidden="true" focusable="false">
+              <defs>
+                <linearGradient id="loadingBearGlaze" x1="0" y1="0" x2="0.12" y2="1">
+                  <stop offset="0" stop-color="#ff766f"/><stop offset=".35" stop-color="#e94b51"/><stop offset=".57" stop-color="#f6b7aa"/><stop offset=".72" stop-color="#fff0d9"/><stop offset="1" stop-color="#f4d9be"/>
+                </linearGradient>
+                <radialGradient id="loadingBearShine" cx=".28" cy=".18" r=".8"><stop stop-color="#fff" stop-opacity=".6"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient>
+                <linearGradient id="loadingBunnyGlaze" x1="0" y1="0" x2="0.12" y2="1">
+                  <stop offset="0" stop-color="#eebd95"/><stop offset=".35" stop-color="#d69d75"/><stop offset=".58" stop-color="#f2d1ae"/><stop offset=".72" stop-color="#fff4df"/><stop offset="1" stop-color="#f3ddc5"/>
+                </linearGradient>
+                <radialGradient id="loadingBunnyShine" cx=".28" cy=".18" r=".8"><stop stop-color="#fff" stop-opacity=".65"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient>
+                <linearGradient id="loadingCatGlaze" x1="0" y1="0" x2="0.12" y2="1">
+                  <stop offset="0" stop-color="#f7b98d"/><stop offset=".35" stop-color="#e79a68"/><stop offset=".58" stop-color="#f8d3ae"/><stop offset=".72" stop-color="#fff3dd"/><stop offset="1" stop-color="#f4dcc1"/>
+                </linearGradient>
+                <radialGradient id="loadingCatShine" cx=".28" cy=".18" r=".8"><stop stop-color="#fff" stop-opacity=".62"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient>
+                <linearGradient id="loadingDeerGlaze" x1="0" y1="0" x2="0.12" y2="1">
+                  <stop offset="0" stop-color="#e8c39c"/><stop offset=".35" stop-color="#c99368"/><stop offset=".58" stop-color="#f0d6b6"/><stop offset=".72" stop-color="#fff6e6"/><stop offset="1" stop-color="#f6e3cb"/>
+                </linearGradient>
+                <radialGradient id="loadingDeerShine" cx=".28" cy=".18" r=".8"><stop stop-color="#fff" stop-opacity=".6"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient>
+              </defs>
+              <symbol id="loadingJellyBear" viewBox="0 0 88 112">
+                <circle cx="23" cy="43" r="10" fill="#efb6b9" stroke="#d9959c" stroke-width="1.2"/>
+                <circle cx="65" cy="43" r="10" fill="#efb6b9" stroke="#d9959c" stroke-width="1.2"/>
+                <circle cx="23" cy="43" r="6" fill="#fbd1d1"/><circle cx="65" cy="43" r="6" fill="#fbd1d1"/>
+                <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingBearGlaze)" stroke="#d7a5a2" stroke-width="1"/>
+                <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingBearShine)"/>
+                <ellipse cx="23" cy="58" rx="5" ry="2.2" transform="rotate(-32 23 58)" fill="#fff" opacity=".85"/>
+                <ellipse cx="26" cy="82" rx="6.2" ry="8.2" fill="#493f43"/><ellipse cx="62" cy="82" rx="6.2" ry="8.2" fill="#493f43"/>
+                <ellipse cx="24.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="27" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
+                <ellipse cx="60.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="63" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
+                <ellipse cx="17" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/><ellipse cx="71" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/>
+                <path d="M38 88Q41 93 44 89Q47 93 50 88" fill="none" stroke="#df8fa5" stroke-width="2.2" stroke-linecap="round"/>
+              </symbol>
+              <symbol id="loadingJellyBunny" viewBox="0 0 88 112">
+                <rect x="20" y="15" width="15" height="37" rx="7.5" transform="rotate(-12 27 50)" fill="#efc5c3" stroke="#dca5a6" stroke-width="1.2"/>
+                <rect x="54" y="15" width="15" height="37" rx="7.5" transform="rotate(12 61 50)" fill="#efc5c3" stroke="#dca5a6" stroke-width="1.2"/>
+                <rect x="24" y="20" width="7" height="27" rx="3.5" transform="rotate(-12 27 50)" fill="#f9dcda"/><rect x="58" y="20" width="7" height="27" rx="3.5" transform="rotate(12 61 50)" fill="#f9dcda"/>
+                <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingBunnyGlaze)" stroke="#d4b194" stroke-width="1"/>
+                <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingBunnyShine)"/>
+                <ellipse cx="23" cy="58" rx="5" ry="2.2" transform="rotate(-32 23 58)" fill="#fff" opacity=".85"/>
+                <ellipse cx="26" cy="82" rx="6.2" ry="8.2" fill="#493f43"/><ellipse cx="62" cy="82" rx="6.2" ry="8.2" fill="#493f43"/>
+                <ellipse cx="24.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="27" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
+                <ellipse cx="60.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="63" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
+                <ellipse cx="17" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/><ellipse cx="71" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/>
+                <path d="M38 88Q41 93 44 89Q47 93 50 88" fill="none" stroke="#df8fa5" stroke-width="2.2" stroke-linecap="round"/>
+              </symbol>
+              <symbol id="loadingJellyCat" viewBox="0 0 88 112">
+                <path d="M15 54C15 47 16 39 19 34C20 32 23 32 25 34C30 37 34 43 36 49Z" fill="#f3c19d" stroke="#d8b28f" stroke-width="1.2" stroke-linejoin="round"/>
+                <path d="M20 48C20 44 20 40 22 38C25 39 28 43 30 47Z" fill="#ffddca"/>
+                <path d="M73 54C73 47 72 39 69 34C68 32 65 32 63 34C58 37 54 43 52 49Z" fill="#f3c19d" stroke="#d8b28f" stroke-width="1.2" stroke-linejoin="round"/>
+                <path d="M68 48C68 44 68 40 66 38C63 39 60 43 58 47Z" fill="#ffddca"/>
+                <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingCatGlaze)" stroke="#d8b28f" stroke-width="1"/>
+                <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingCatShine)"/>
+                <ellipse cx="23" cy="58" rx="5" ry="2.2" transform="rotate(-32 23 58)" fill="#fff" opacity=".85"/>
+                <ellipse cx="26" cy="82" rx="6.2" ry="8.2" fill="#493f43"/><ellipse cx="62" cy="82" rx="6.2" ry="8.2" fill="#493f43"/>
+                <ellipse cx="24.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="27" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
+                <ellipse cx="60.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="63" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
+                <ellipse cx="17" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/><ellipse cx="71" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/>
+                <path d="M38 88Q41 93 44 89Q47 93 50 88" fill="none" stroke="#df8fa5" stroke-width="2.2" stroke-linecap="round"/>
+                <path d="M36 90Q30 95 24 92M52 90Q58 95 64 92" fill="none" stroke="#e0a982" stroke-width="1.6" stroke-linecap="round" opacity=".8"/>
+              </symbol>
+              <symbol id="loadingJellyDeer" viewBox="0 0 88 112">
+                <defs>
+                  <linearGradient id="loadingDeerAntler" x1="0" y1="0" x2=".2" y2="1"><stop stop-color="#f7dfbd"/><stop offset="1" stop-color="#d8b48e"/></linearGradient>
+                </defs>
+                <path d="M29 51C28 46 26 41 23 38C19 38 15 35 14 32C13 29 16 27 18 29C20 31 21 32 23 32L22 28C21 25 25 23 27 26C29 29 29 33 30 35C32 35 33 33 34 32C36 30 39 32 37 35C36 38 34 40 32 40C34 43 35 47 35 50Z" fill="url(#loadingDeerAntler)" stroke="#d1ad88" stroke-width="1" stroke-linejoin="round"/>
+                <path d="M59 51C60 46 62 41 65 38C69 38 73 35 74 32C75 29 72 27 70 29C68 31 67 32 65 32L66 28C67 25 63 23 61 26C59 29 59 33 58 35C56 35 55 33 54 32C52 30 49 32 51 35C52 38 54 40 56 40C54 43 53 47 53 50Z" fill="url(#loadingDeerAntler)" stroke="#d1ad88" stroke-width="1" stroke-linejoin="round"/>
+                <path d="M28 51C21 53 13 49 11 42C10 39 12 37 15 38C22 38 28 42 30 47Z" fill="#efc7a4" stroke="#d3ad8b" stroke-width="1.2"/>
+                <path d="M25 48C20 49 16 46 15 42C19 42 23 44 25 48Z" fill="#fbe0ca"/>
+                <path d="M60 51C67 53 75 49 77 42C78 39 76 37 73 38C66 38 60 42 58 47Z" fill="#efc7a4" stroke="#d3ad8b" stroke-width="1.2"/>
+                <path d="M63 48C68 49 72 46 73 42C69 42 65 44 63 48Z" fill="#fbe0ca"/>
+                <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingDeerGlaze)" stroke="#cfab88" stroke-width="1"/>
+                <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingDeerShine)"/>
+                <circle cx="34" cy="62" r="2.6" fill="#fff8ea" opacity=".9"/><circle cx="52" cy="58" r="2.2" fill="#fff8ea" opacity=".9"/><circle cx="44" cy="72" r="2" fill="#fff8ea" opacity=".85"/>
+                <ellipse cx="23" cy="58" rx="5" ry="2.2" transform="rotate(-32 23 58)" fill="#fff" opacity=".85"/>
+                <ellipse cx="26" cy="82" rx="6.2" ry="8.2" fill="#493f43"/><ellipse cx="62" cy="82" rx="6.2" ry="8.2" fill="#493f43"/>
+                <ellipse cx="24.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="27" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
+                <ellipse cx="60.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="63" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
+                <ellipse cx="17" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/><ellipse cx="71" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/>
+                <path d="M38 88Q41 93 44 89Q47 93 50 88" fill="none" stroke="#df8fa5" stroke-width="2.2" stroke-linecap="round"/>
+              </symbol>
+            </svg>
+            <!-- 四个果冻伙伴，各是一只不同的动物（小熊 / 小兔 / 小猫 / 小鹿），中间夹三样甜点 -->
+            <span class="scene-loading__friend scene-loading__friend--jelly" style="--i:0"><span class="scene-loading__shadow"></span><span class="scene-loading__hop"><svg viewBox="0 0 88 112"><use href="#loadingJellyBear"/></svg></span></span>
+            <span class="scene-loading__friend scene-loading__friend--treat" style="--i:1"><span class="scene-loading__shadow"></span><span class="scene-loading__hop">🍓</span></span>
+            <span class="scene-loading__friend scene-loading__friend--jelly" style="--i:2"><span class="scene-loading__shadow"></span><span class="scene-loading__hop"><svg viewBox="0 0 88 112"><use href="#loadingJellyBunny"/></svg></span></span>
+            <span class="scene-loading__friend scene-loading__friend--treat" style="--i:3"><span class="scene-loading__shadow"></span><span class="scene-loading__hop">🍬</span></span>
+            <span class="scene-loading__friend scene-loading__friend--jelly" style="--i:4"><span class="scene-loading__shadow"></span><span class="scene-loading__hop"><svg viewBox="0 0 88 112"><use href="#loadingJellyCat"/></svg></span></span>
+            <span class="scene-loading__friend scene-loading__friend--treat" style="--i:5"><span class="scene-loading__shadow"></span><span class="scene-loading__hop">🍰</span></span>
+            <span class="scene-loading__friend scene-loading__friend--jelly" style="--i:6"><span class="scene-loading__shadow"></span><span class="scene-loading__hop"><svg viewBox="0 0 88 112"><use href="#loadingJellyDeer"/></svg></span></span>
+          </div>
+          <div role="status" aria-live="polite" aria-atomic="true">
+            <p id="sceneLoadingTitle" class="scene-loading__title" data-i18n="loading_title">正在把小果冻请出来…</p>
+            <p id="sceneLoadingDetail" class="scene-loading__detail" data-i18n="loading_detail">布置甜甜的房间，马上就好</p>
+          </div>
+          <button id="sceneLoadingRetry" class="scene-loading__retry" type="button" data-i18n="loading_retry" onclick="window.location.reload()" hidden>重新试试</button>
+          <noscript><p class="scene-loading__detail">请开启 JavaScript，再重新打开果冻工坊。<br>Enable JavaScript and reload to meet your jelly.</p></noscript>
+        </div>
+      </div>
+      <div class="scene-toolbar">
+        <button type="button" id="bgmToggleBtn" class="scene-bgm-btn is-on" aria-pressed="true">
+          <svg class="scene-bgm-btn__icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4Z" fill="currentColor" fill-opacity=".12"/><g class="bgm-sound-waves"><path d="M15 8a6 6 0 0 1 0 8"/><path d="M18 5a10 10 0 0 1 0 14"/></g><path class="bgm-sound-muted" d="m16 9 5 6m0-6-5 6"/></svg>
+          <span class="scene-bgm-btn__text" data-i18n="bgm_label">背景音乐</span>
+        </button>
+        <button type="button" id="quickResetJellyBtn" class="scene-reset-btn">
+          <i class="fa-solid fa-rotate-left" aria-hidden="true"></i>
+          <span data-i18n="quick_reset_jelly">重置果冻</span>
+        </button>
+        <button type="button" id="cameraFingerModeBtn" class="scene-reset-btn camera-finger-btn" aria-pressed="false">
+          <i class="fa-solid fa-hand-pointer" aria-hidden="true"></i>
+          <span id="cameraFingerModeLabel" data-i18n="camera_finger_rotate">单指：旋转 / 戳击</span>
+        </button>
+      </div>
+      <div id="bgmHint" class="bgm-hint" hidden>
+        <span data-i18n="bgm_hint">背景音乐已开启 · 点右上角「背景音乐」可以随时关掉</span>
+      </div>
 
       <!-- 台词气泡：开启「台词气泡」后，待机 / 揪起 / 戳击时冒出和当前情绪对应的一句话 -->
       <div id="speechBubble" class="speech-bubble" aria-live="polite">
@@ -1178,7 +1569,7 @@
       </div>
       
       <div class="canvas-info">
-        <div class="credits" data-i18n="canvas_credits">开源及字体致谢：Three.js | 包图小白体 | 极影毁片和圆 | 濑户字体</div>
+        <div class="credits" data-i18n="canvas_credits">开源及字体致谢：Three.js | 包图小白体 | 极影毁片和圆 | 濑户字体 | Twemoji</div>
         <div class="disclaimer" data-i18n="sign_text">
           上传的图片只会在浏览器内处理<br>
           请勿使用侵犯第三方权利的图片或素材<br>
@@ -1191,6 +1582,81 @@
     </div>
   </div>
 
-  <script type="module" src="./JS/main.js"></script>
+  <!-- Keep the helper independent of imports: even a failed module download can show Retry. -->
+  <script>
+    (() => {
+      const overlay = document.getElementById('sceneLoading');
+      const container = document.getElementById('threeContainer');
+      const title = document.getElementById('sceneLoadingTitle');
+      const detail = document.getElementById('sceneLoadingDetail');
+      const retry = document.getElementById('sceneLoadingRetry');
+      // These tiny fallbacks also work before the main translation module has arrived.
+      const copy = {
+        'zh-CN': { loading_title: '正在把小果冻请出来…', loading_detail: '布置甜甜的房间，马上就好', loading_failed_title: '小果冻还没准备好', loading_failed_detail: '这次没能打开房间，请检查网络后再试一次。', loading_retry: '重新试试' },
+        'zh-TW': { loading_title: '正在把小果凍請出來…', loading_detail: '佈置甜甜的房間，馬上就好', loading_failed_title: '小果凍還沒準備好', loading_failed_detail: '這次沒能打開房間，請檢查網路後再試一次。', loading_retry: '重新試試' },
+        en: { loading_title: 'Inviting your little jelly…', loading_detail: 'Making the room sweet and cozy. Just a moment!', loading_failed_title: 'Your jelly could not arrive yet', loading_failed_detail: 'The room could not open. Check your connection, then try again.', loading_retry: 'Try again' }
+      };
+      let state = 'loading';
+      let hideTimer;
+      let language = 'zh-CN';
+      try { language = localStorage.getItem('pudding_lang') || language; } catch (_) { /* Storage may be unavailable. */ }
+      function translate(lang) {
+        language = copy[lang] ? lang : 'zh-CN';
+        const dict = copy[language];
+        title.dataset.i18n = state === 'failed' ? 'loading_failed_title' : 'loading_title';
+        detail.dataset.i18n = state === 'failed' ? 'loading_failed_detail' : 'loading_detail';
+        title.textContent = dict[title.dataset.i18n];
+        detail.textContent = dict[detail.dataset.i18n];
+        retry.textContent = dict.loading_retry;
+        overlay.lang = language;
+      }
+      function ready() {
+        if (state !== 'loading') return;
+        state = 'ready';
+        overlay.dataset.state = state;
+        container.setAttribute('aria-busy', 'false');
+        overlay.classList.add('is-ready');
+        const finish = () => { if (state === 'ready') overlay.hidden = true; };
+        overlay.addEventListener('transitionend', finish, { once: true });
+        hideTimer = setTimeout(finish, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 350);
+      }
+      function fail(error) {
+        if (state === 'ready') return;
+        state = 'failed';
+        clearTimeout(hideTimer);
+        overlay.dataset.state = state;
+        overlay.hidden = false;
+        overlay.classList.remove('is-ready');
+        overlay.classList.add('is-failed');
+        container.setAttribute('aria-busy', 'false');
+        retry.hidden = false;
+        translate(language);
+        if (error) console.error('Jelly startup failed:', error);
+      }
+      window.puddingLoading = Object.freeze({ ready, fail });
+      translate(language);
+      document.getElementById('langSelect').addEventListener('change', event => translate(event.target.value));
+    })();
+  </script>
+  <script type="module" src="./JS/twemoji.js"></script>
+  <script type="module">
+    // 冷启动时 CDN（three.js）偶尔会慢一拍，浏览器就把整张模块图判成 “Failed to fetch”。
+    // 这种情况重试一次基本就好；真正的语法/运行错误不重试，直接交给失败界面。
+    (async () => {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          await import('./JS/main.js');
+          return;
+        } catch (error) {
+          const retryable = /Failed to fetch|error loading dynamically imported module|Importing a module script failed/i.test(String(error && error.message));
+          if (!retryable || attempt === 2) {
+            window.puddingLoading.fail(error);
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 400));
+        }
+      }
+    })();
+  </script>
 </body>
 </html>

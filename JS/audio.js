@@ -16,9 +16,9 @@ export class PuddingAudio {
   constructor() {
     this.ctx = null;
     this.master = null;
-    this.ch = { slap: null, voice: null, idle: null };
-    this.enabled = { master: true, slap: true, voice: true, idle: true };
-    this.volume = { slap: 0.8, voice: 0.75, idle: 0.8 };
+    this.ch = { slap: null, voice: null, idle: null, ambient: null, window: null };
+    this.enabled = { master: true, slap: true, voice: true, idle: true, ambient: true, window: true };
+    this.volume = { slap: 0.8, voice: 0.75, idle: 0.8, ambient: 0.6, window: 0.7 };
     this.pitch = 1.0;              // 角色音音调总倍率（用户滑块）
     this.voiceDelay = 0.12;        // 角色声相对拍击声的延后（秒）
     this.noiseBuf = null;
@@ -44,7 +44,7 @@ export class PuddingAudio {
     this.master = this.ctx.createGain();
     this.master.gain.value = this.enabled.master ? 1 : 0;
     this.master.connect(this.ctx.destination);
-    for (const k of ['slap', 'voice', 'idle']) {
+    for (const k of ['slap', 'voice', 'idle', 'ambient', 'window']) {
       const g = this.ctx.createGain();
       g.gain.value = this.enabled[k] ? this.volume[k] : 0;
       g.connect(this.master);
@@ -57,6 +57,39 @@ export class PuddingAudio {
     this.noiseBuf = buf;
     this.ready = true;
     return true;
+  }
+
+  /**
+   * Capture the application mix after channel volume and master mute.
+   * Call ensure() and await ctx.resume() from the record button before countdown.
+   * Each take owns one branch; release never disconnects the speaker output.
+   */
+  createRecordingStream() {
+    if (!this.ctx || this.ctx.state !== 'running' || !this.master
+      || typeof this.ctx.createMediaStreamDestination !== 'function') {
+      throw new Error('Application audio is not ready for recording');
+    }
+    const master = this.master;
+    const destination = this.ctx.createMediaStreamDestination();
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      try { master.disconnect(destination); } catch (e) { /* Already disconnected. */ }
+      for (const track of destination.stream.getTracks()) {
+        try { track.stop(); } catch (e) { /* Release any remaining tracks. */ }
+      }
+    };
+    try {
+      master.connect(destination);
+      if (!destination.stream.getAudioTracks().some(track => track.readyState === 'live')) {
+        throw new Error('Application audio capture has no live track');
+      }
+    } catch (e) {
+      release();
+      throw e;
+    }
+    return { stream: destination.stream, release };
   }
 
   setEnabled(key, on) {
@@ -89,6 +122,7 @@ export class PuddingAudio {
   }
 
   _can(ch) {
+    if ((ch === 'voice' || ch === 'idle' || ch === 'slap') && this.jellyVisible && !this.jellyVisible()) return false;
     return this.ctx && this.enabled.master && this.enabled[ch];
   }
 
@@ -134,6 +168,150 @@ export class PuddingAudio {
     const vol = Math.max(0, Math.min(2, (p.volume == null ? 1 : p.volume)));
     if (live.gainNode) live.gainNode.gain.setTargetAtTime(vol, t, 0.05);
     live.pitchAtStart = p.pitch;
+  }
+
+  /**
+   * 甜软的入场提示：轻轻「啵」一下，接三颗渐高的糖果音。
+   * 只在已由用户激活的音频环境播放；首次打开页面不解锁、不积压声音。
+   * 走现有音效声道，所以总静音、音效开关/音量和录制混音都会生效。
+   */
+  playAppearance(intensity = 0.65) {
+    if (!this.ready || this.ctx?.state !== 'running' || !this._can('slap')) return false;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.008;
+    if (t - (this._lastAppearanceAt ?? -Infinity) < 0.35) return false;
+    this._lastAppearanceAt = t;
+    const amount = Number.isFinite(intensity) ? Math.max(0, Math.min(1, intensity)) : 0.65;
+    const level = 0.55 + amount * 0.45;
+    const mix = ctx.createGain();
+    mix.gain.value = level;
+    // Round off the tiny triangle overtones rather than making bright clicks.
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.value = 2400;
+    tone.Q.value = 0.55;
+    mix.connect(tone).connect(this.ch.slap);
+    const nodes = [mix, tone];
+    const oscillators = [];
+    const note = (frequency, start, duration, peak, type = 'sine', from = frequency) => {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.setValueAtTime(from, start);
+      osc.frequency.exponentialRampToValueAtTime(frequency, start + duration * 0.38);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, start);
+      env.gain.linearRampToValueAtTime(peak, start + 0.018);
+      env.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      osc.connect(env).connect(mix);
+      nodes.push(osc, env);
+      oscillators.push(osc);
+      osc.start(start);
+      osc.stop(start + duration + 0.025);
+      return osc;
+    };
+    note(260, t, 0.18, 0.15, 'sine', 440);
+    // C–E–G: soft, short and ascending, with a faint music-box overtone.
+    for (const [i, frequency] of [523.25, 659.25, 783.99].entries()) {
+      const start = t + 0.055 + i * 0.095;
+      note(frequency, start, 0.30, 0.085 - i * 0.009, 'sine', frequency * 0.97);
+      note(frequency * 2, start + 0.008, 0.20, 0.012, 'triangle');
+    }
+    // Release the whole temporary branch after the last source finishes.
+    // Each callback counts down so even unusual audio timing stays safe.
+    let remaining = oscillators.length;
+    for (const osc of oscillators) osc.onended = () => {
+      if (--remaining === 0) for (const node of nodes) node.disconnect();
+    };
+    return true;
+  }
+
+  /** A soft suction release followed by a tiny mold click; no character voice. */
+  playDemold(intensity = 0.65) {
+    if (!this.ready || this.ctx?.state !== 'running' || !this._can('slap')) return false;
+    const ctx = this.ctx, t = ctx.currentTime + 0.008;
+    if (t - (this._lastDemoldAt ?? -Infinity) < 0.35) return false;
+    this._lastDemoldAt = t;
+    const amount = Number.isFinite(intensity) ? Math.max(0, Math.min(1, intensity)) : 0.65;
+    const mix = ctx.createGain();
+    mix.gain.value = 0.5 + amount * 0.4;
+    mix.connect(this.ch.slap);
+    const nodes = [mix], sources = [];
+    const pop = ctx.createOscillator();
+    pop.type = 'sine';
+    pop.frequency.setValueAtTime(330, t);
+    pop.frequency.exponentialRampToValueAtTime(130, t + 0.11);
+    pop.frequency.exponentialRampToValueAtTime(210, t + 0.18);
+    const popGain = ctx.createGain();
+    popGain.gain.setValueAtTime(0.0001, t);
+    popGain.gain.linearRampToValueAtTime(0.17, t + 0.025);
+    popGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+    pop.connect(popGain).connect(mix);
+    nodes.push(pop, popGain); sources.push(pop);
+    pop.start(t); pop.stop(t + 0.24);
+    if (this.noiseBuf) {
+      const air = ctx.createBufferSource();
+      air.buffer = this.noiseBuf;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass'; filter.Q.value = 0.7;
+      filter.frequency.setValueAtTime(1400, t);
+      filter.frequency.exponentialRampToValueAtTime(500, t + 0.18);
+      const airGain = ctx.createGain();
+      airGain.gain.setValueAtTime(0.0001, t);
+      airGain.gain.linearRampToValueAtTime(0.09, t + 0.045);
+      airGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.19);
+      air.connect(filter).connect(airGain).connect(mix);
+      nodes.push(air, filter, airGain); sources.push(air);
+      air.start(t); air.stop(t + 0.22);
+    }
+    const click = ctx.createOscillator();
+    click.type = 'sine'; click.frequency.value = 940;
+    const clickGain = ctx.createGain();
+    clickGain.gain.setValueAtTime(0.0001, t + 0.09);
+    clickGain.gain.linearRampToValueAtTime(0.028, t + 0.094);
+    clickGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.17);
+    click.connect(clickGain).connect(mix);
+    nodes.push(click, clickGain); sources.push(click);
+    click.start(t + 0.09); click.stop(t + 0.19);
+    let remaining = sources.length;
+    for (const source of sources) source.onended = () => {
+      if (--remaining === 0) for (const node of nodes) node.disconnect();
+    };
+    return true;
+  }
+
+  /** 门口两音门铃与木门轻响走环境声道，不属于果冻角色声音。 */
+  playDoorbell() {
+    if (!this.ensure() || this.ctx.state !== 'running' || !this._can('ambient')) return false;
+    const ctx = this.ctx, t = ctx.currentTime + 0.01;
+    for (const [delay, frequency] of [[0, 1046.5], [0.24, 783.99]]) {
+      for (const [ratio, level] of [[1, 0.16], [2.01, 0.028]]) {
+        const osc = ctx.createOscillator(), gain = ctx.createGain();
+        osc.type = 'sine'; osc.frequency.value = frequency * ratio;
+        const at = t + delay;
+        gain.gain.setValueAtTime(0.0001, at);
+        gain.gain.exponentialRampToValueAtTime(level, at + 0.007);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.75);
+        osc.connect(gain).connect(this.ch.ambient);
+        osc.start(at); osc.stop(at + 0.8);
+        osc.onended = () => { osc.disconnect(); gain.disconnect(); };
+      }
+    }
+    return true;
+  }
+
+  playDoor(opening = true) {
+    if (!this.ensure() || this.ctx.state !== 'running' || !this._can('ambient')) return false;
+    const ctx = this.ctx, at = ctx.currentTime + 0.01;
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(opening ? 230 : 140, at);
+    osc.frequency.exponentialRampToValueAtTime(opening ? 155 : 75, at + 0.17);
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(0.04, at + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.23);
+    osc.connect(gain).connect(this.ch.ambient); osc.start(at); osc.stop(at + 0.25);
+    osc.onended = () => { osc.disconnect(); gain.disconnect(); };
+    return true;
   }
 
   /* =========================================================
@@ -812,6 +990,201 @@ export class PuddingAudio {
     }
 
     // Grab feedback is vocal only; impacts are emitted by actual contact events.
+  }
+
+  /* =========================================================
+   * 窗外小剧场
+   *   外面的动画很轻，声音也只垫一层：比拍打声小很多，不抢角色的话
+   * ========================================================= */
+
+  /**
+   * 烟花：一发「咻——啪」。
+   * 先是一段往上扫的气流，再是三颗很短的小火花。
+   * @param {number} intensity 0~1，离得近就大声一点
+   */
+  playFireworks(intensity = 0.6) {
+    if (!this.ensure() || !this._can('window')) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.01 + this.voiceDelay;
+    const I = Math.max(0.15, Math.min(1, intensity));
+
+    // ① 升空：带通噪声往上扫
+    if (this.noiseBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 1.6;
+      bp.frequency.setValueAtTime(420, t);
+      bp.frequency.exponentialRampToValueAtTime(1500, t + 0.3);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(0.05 * I, t + 0.06);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + 0.34);
+      src.connect(bp).connect(env).connect(this.ch.window);
+      src.start(t);
+      src.stop(t + 0.36);
+    }
+
+    // ② 炸开：三颗小火花，音高错开一点，尾巴很短
+    for (let i = 0; i < 3; i++) {
+      const at = t + 0.3 + i * 0.055;
+      const f = 780 * Math.pow(1.26, i) * (0.98 + Math.random() * 0.04);
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, at);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.62, at + 0.2);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.linearRampToValueAtTime(0.045 * I, at + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + 0.24);
+      osc.connect(g).connect(this.ch.window);
+      osc.start(at);
+      osc.stop(at + 0.26);
+      this._breathNoise(at, 0.16, 3200, 1800, 0.012 * I, 1.2, 'window');
+    }
+  }
+
+  /**
+   * 樱花雨 / 萤火 / 许愿灯：一小串玻璃风铃。
+   * 三个场景用不同音高，听感上也能分出来。
+   * @param {'petals'|'fireflies'|'lanterns'} style
+   */
+  playWindowChime(style = 'petals', intensity = 0.5) {
+    if (!this.ensure() || !this._can('window')) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.01 + this.voiceDelay;
+    const I = Math.max(0.1, Math.min(1, intensity));
+    const notes = style === 'lanterns' ? [523.25, 659.25, 783.99]
+      : style === 'fireflies' ? [880.0, 987.77, 1174.66]
+        : [659.25, 830.61, 987.77];
+    notes.forEach((f, i) => {
+      const at = t + i * 0.12;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = f;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.linearRampToValueAtTime(0.035 * I, at + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + 0.9);
+      osc.connect(g).connect(this.ch.window);
+      osc.start(at);
+      osc.stop(at + 0.95);
+    });
+  }
+
+  /**
+   * 窗帘开 / 合：布料摩擦的一口气，末尾带一声很轻的环扣碰撞。
+   * @param {boolean} closed true = 拉上（由开向合），false = 拉开
+   */
+  playCurtain(closed, intensity = 0.6) {
+    if (!this.ensure() || !this._can('ambient')) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.01;
+    const I = Math.max(0.15, Math.min(1, intensity));
+    if (this.noiseBuf) {
+      const dur = 0.62;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 1.05;
+      // 拉上：布料被带着走，音色由亮转闷；拉开：反过来
+      bp.frequency.setValueAtTime(closed ? 1600 : 620, t);
+      bp.frequency.linearRampToValueAtTime(closed ? 540 : 1450, t + dur);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(0.085 * I, t + 0.09);
+      env.gain.setValueAtTime(0.06 * I, t + dur * 0.6);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(bp).connect(env).connect(this.ch.ambient);
+      src.start(t);
+      src.stop(t + dur + 0.02);
+    }
+    // 挂环沿杆滑动：一串细细的高频刮擦，每颗环过杆时压出一个鼓包
+    if (this.noiseBuf) {
+      const slideStart = 0.04;
+      const slideDur = 0.68;
+      const rings = 6;
+      const src2 = ctx.createBufferSource();
+      src2.buffer = this.noiseBuf;
+      src2.loop = true;
+      const bp2 = ctx.createBiquadFilter();
+      bp2.type = 'bandpass';
+      bp2.Q.value = 4.2;
+      bp2.frequency.setValueAtTime(closed ? 3600 : 2700, t + slideStart);
+      bp2.frequency.linearRampToValueAtTime(closed ? 2500 : 3400, t + slideStart + slideDur);
+      const env2 = ctx.createGain();
+      env2.gain.setValueAtTime(0.0001, t + slideStart);
+      for (let i = 0; i <= rings; i++) {
+        const at = t + slideStart + (slideDur * i) / rings;
+        env2.gain.linearRampToValueAtTime(0.0001, at);
+        env2.gain.linearRampToValueAtTime(0.042 * I, at + 0.012);
+        env2.gain.linearRampToValueAtTime(0.0001, at + 0.052);
+      }
+      src2.connect(bp2).connect(env2).connect(this.ch.ambient);
+      src2.start(t + slideStart);
+      src2.stop(t + slideStart + slideDur + 0.02);
+
+      // 每颗环滑过杆子时的金属轻碰，贴在刮擦的鼓包上
+      for (let i = 0; i < rings; i++) {
+        const at = t + slideStart + (slideDur * i) / rings + 0.02;
+        const click = ctx.createOscillator();
+        click.type = 'triangle';
+        click.frequency.setValueAtTime(2350 + (i % 3) * 280, at);
+        const cg = ctx.createGain();
+        cg.gain.setValueAtTime(0.0001, at);
+        cg.gain.linearRampToValueAtTime(0.014 * I, at + 0.004);
+        cg.gain.exponentialRampToValueAtTime(0.0001, at + 0.075);
+        click.connect(cg).connect(this.ch.ambient);
+        click.start(at);
+        click.stop(at + 0.09);
+      }
+    }
+    // 末尾环扣轻碰
+    const at = t + 0.6;
+    const tick = ctx.createOscillator();
+    tick.type = 'sine';
+    tick.frequency.setValueAtTime(closed ? 1150 : 1460, at);
+    const tg = ctx.createGain();
+    tg.gain.setValueAtTime(0.0001, at);
+    tg.gain.linearRampToValueAtTime(0.022 * I, at + 0.006);
+    tg.gain.exponentialRampToValueAtTime(0.0001, at + 0.16);
+    tick.connect(tg).connect(this.ch.ambient);
+    tick.start(at);
+    tick.stop(at + 0.18);
+  }
+
+  /**
+   * 窗外演出切换：一层很轻的「呼——」铺底，接一句和场景对应的风铃，
+   * 正好盖住画面过渡的那零点几秒。
+   * @param {'fireworks'|'petals'|'fireflies'|'lanterns'} style
+   */
+  playSceneTransition(style = 'fireworks', intensity = 0.55) {
+    if (!this.ensure() || !this._can('window')) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.01;
+    const I = Math.max(0.1, Math.min(1, intensity));
+    if (this.noiseBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 0.9;
+      bp.frequency.setValueAtTime(420, t);
+      bp.frequency.linearRampToValueAtTime(1650, t + 0.9);
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, t);
+      env.gain.linearRampToValueAtTime(0.03 * I, t + 0.5);
+      env.gain.exponentialRampToValueAtTime(0.0001, t + 1.05);
+      src.connect(bp).connect(env).connect(this.ch.window);
+      src.start(t);
+      src.stop(t + 1.08);
+    }
+    this.playWindowChime(style === 'fireworks' ? 'petals' : style, intensity * 0.8);
   }
 
   playLaunch(strength = 0.6) {

@@ -13,6 +13,7 @@
  */
 
 import * as THREE from 'three';
+import { linearMipmap } from './tex.filters.js';
 
 /** 软边圆点：雪花 / 花瓣 / 萤火 / 星星共用（白色，颜色由材质染） */
 export function makeSoftDotTexture(anisotropy = 4) {
@@ -28,7 +29,7 @@ export function makeSoftDotTexture(anisotropy = 4) {
   g.addColorStop(1.0, 'rgba(255,255,255,0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, S, S);
-  const tex = new THREE.CanvasTexture(cv);
+  const tex = linearMipmap(new THREE.CanvasTexture(cv));
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = anisotropy;
   tex.needsUpdate = true;
@@ -54,7 +55,7 @@ export function makeStreakTexture(anisotropy = 4) {
   ctx.fillStyle = g;
   ctx.fillRect(8, 0, W - 16, H);
   ctx.restore();
-  const tex = new THREE.CanvasTexture(cv);
+  const tex = linearMipmap(new THREE.CanvasTexture(cv));
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = anisotropy;
   tex.needsUpdate = true;
@@ -98,7 +99,7 @@ export function makeMoonTexture(anisotropy = 4) {
     ctx.fill();
   }
 
-  const tex = new THREE.CanvasTexture(cv);
+  const tex = linearMipmap(new THREE.CanvasTexture(cv));
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = anisotropy;
   tex.needsUpdate = true;

@@ -642,10 +642,12 @@ function eyeChevronOld(ctx, o, rnd) {
   ], 2.1, o.eye, rnd, { jitter: 0.3 });
 }
 
-function eyeWide(ctx, o, rnd) {
+function eyeWide(ctx, o, rnd, opts) {
   // 惊讶眼：整块深色底盘 + 上面压一片白色圆片。
   // 白片比底盘小一圈，露出来的那圈底盘就是「描边」——不用 stroke，
   // 所以不存在「描边和白色之间露出缝隙」的问题。
+  // opts.insetScale 可调「描边」粗细（wideAngry/wideSad 用它把描边收细）。
+  const insetScale = opts && opts.insetScale != null ? opts.insetScale : 0.22;
   const rx = o.rx * 1.10, ry = o.ry * 1.06;
   // 异色瞳时底盘跟着左右眼各自的瞳色走；普通眼型保持单色（不能因为默认异色瞳色而变蓝）
   const body = o.hetero ? (o.side === 'L' ? o.eye : o.heteroR) : o.eye;
@@ -653,6 +655,17 @@ function eyeWide(ctx, o, rnd) {
   // 1) 墨色底盘（略粗糙的手绘边）
   ctx.save();
   organicPath(ctx, 0, 0, rx, ry, rnd, 0.05, 24);
+  if (opts && opts.thinOutline) {
+    // 细描边款：白底 + 一圈很细的墨线。wideAngry/wideSad 用它，
+    // 上半圈不再留一圈厚厚的黑边（用户要求去掉眼球上方那坨黑条，m50288）。
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.lineWidth = Math.max(1.4, rx * 0.05);
+    ctx.strokeStyle = body;
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
   ctx.fillStyle = body;
   ctx.shadowColor = withAlpha(body, 0.2);
   ctx.shadowBlur = 1.0;
@@ -660,32 +673,91 @@ function eyeWide(ctx, o, rnd) {
   ctx.restore();
 
   // 2) 白色圆片（留一圈黑边）
-  const inset = Math.max(1.6, rx * 0.22);
-  const hs = clamp(o.hlScale == null ? 1 : o.hlScale, 0.55, 1.2);
-  const holeCol = o.hlOn ? holeColor(o) : body;
-  pupilHole(ctx, 0, 0, Math.max(0.4, (rx - inset) * hs), Math.max(0.4, (ry - inset) * hs), holeCol, 1);
+  // 惊讶眼里面那块白是「眼白」，不是眼神高光：它不吃高光开关、高光颜色和高光大小。
+  // 以前这里沿用了瞳孔洞的参数，于是关掉高光整只眼会变成一团深色、
+  // 换高光颜色会把眼白染色、缩小高光连眼白一起缩。眼白现在固定是白的。
+  const inset = Math.max(1.2, rx * insetScale);
+  pupilHole(ctx, 0, 0, Math.max(0.4, rx - inset), Math.max(0.4, ry - inset), '#FFFFFF', 1);
+}
+
+/** 把眼睑线以下的区域设为裁剪区：整只眼在眼睑线以上的部分全部裁掉（眼眶上方不留眼白和描边） */
+function eyeLidClipBelow(ctx, pts, bottomY) {
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.lineTo(pts[pts.length - 1].x, bottomY);
+  ctx.lineTo(pts[0].x, bottomY);
+  ctx.closePath();
+  ctx.clip();
+}
+
+/** 二次曲线的两端向外延长，保证裁剪边界完整横穿整只眼（否则眼角会残留小尖角）。
+ *  注意：延长必须沿同一段抛物线把参数 t 取到 [-k, 1+k]，不能「把控制点不动、端点外推」
+ *  —— 那样得到的是另一条顶点更低的抛物线，会把上眼眶整段裁掉（wideSad 上眼睑消失、
+ *  wideAngry 眼白从眼睑线上面漏出来，m52280）。 */
+function extendQuad(p0, c, p1, k = 0.8) {
+  const out = [];
+  const N = 40;
+  for (let i = 0; i <= N; i++) {
+    const t = -k + (1 + 2 * k) * i / N;
+    const u = 1 - t;
+    out.push({
+      x: u * u * p0.x + 2 * u * t * c.x + t * t * p1.x,
+      y: u * u * p0.y + 2 * u * t * c.y + t * t * p1.y,
+    });
+  }
+  return out;
 }
 
 function eyeWideAngry(ctx, o, rnd) {
   // 在惊讶眼（黑底 + 白圆）基础上，用内低外高的斜眼睑压下来 → 又惊讶又生气
-  eyeWide(ctx, o, rnd);
+  // 眼睑以上整块裁掉：眼睛上半圈不保留（用户要求「眼眶上面的部分剔除」）
   const rx = o.rx * 1.12;
-  chalk(ctx, [
+  const lid = extendQuad(
     { x: rx, y: -o.ry * 0.95 },
     { x: 0, y: -o.ry * 0.30 },
     { x: -rx, y: o.ry * 0.10 },
-  ], Math.max(1.6, o.rx * 0.30), o.eye, rnd, { jitter: 0.18, taper: 0.3, blur: 1.1, alpha: 0.95 });
+  );
+  ctx.save();
+  eyeLidClipBelow(ctx, lid, o.ry * 3);
+  // 再收一道眼眶边界，免得眼睑线的收笔伸出眼角外
+  ctx.beginPath();
+  ctx.ellipse(0, 0, o.rx * 1.18, o.ry * 1.14, 0, 0, TAU);
+  ctx.clip();
+  eyeWide(ctx, o, rnd, { thinOutline: true });
+  // 眼睑线只需要一道和描边同细的线，勾出被眼皮压住的上沿；
+  // 以前 rx*0.30 的粗黑条横在眼球上（m50288 要求去掉）。
+  chalk(ctx, quadPts(
+    { x: rx, y: -o.ry * 0.95 },
+    { x: 0, y: -o.ry * 0.30 },
+    { x: -rx, y: o.ry * 0.10 }, 20
+  ), Math.max(1.4, o.rx * 0.05), o.eye, rnd, { jitter: 0.04, taper: 0.15, blur: 0.25, alpha: 0.9 });
+  ctx.restore();
 }
 
 function eyeWideSad(ctx, o, rnd) {
   // 惊讶眼基础上，上眼睑外侧下垂 → 又惊又难过
-  eyeWide(ctx, o, rnd);
+  // （内眼角高、外眼角低才是难过；之前写反成了内低外高）
+  // 同样把眼睑以上整块裁掉，只留下半只眼。
   const rx = o.rx * 1.10;
-  chalkArc(ctx, quadPts(
-    { x: -rx, y: -o.ry * 0.20 },
+  const lid = extendQuad(
+    { x: -rx, y: -o.ry * 0.55 },
     { x: 0, y: -o.ry * 0.95 },
-    { x: rx, y: -o.ry * 0.55 }, 14
-  ), Math.max(1.5, o.rx * 0.26), o.eye, rnd, { taper: 0.35, jitter: 0.2, blur: 1.0, alpha: 0.95 });
+    { x: rx, y: -o.ry * 0.20 },
+  );
+  ctx.save();
+  eyeLidClipBelow(ctx, lid, o.ry * 3);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, o.rx * 1.18, o.ry * 1.14, 0, 0, TAU);
+  ctx.clip();
+  eyeWide(ctx, o, rnd, { thinOutline: true });
+  // 上眼睑用同样细的线勾边（与 wideAngry 一致），不再压一根粗黑条
+  chalkArc(ctx, quadPts(
+    { x: -rx, y: -o.ry * 0.55 },
+    { x: 0, y: -o.ry * 0.95 },
+    { x: rx, y: -o.ry * 0.20 }, 14
+  ), Math.max(1.4, o.rx * 0.05), o.eye, rnd, { taper: 0.15, jitter: 0.04, blur: 0.25, alpha: 0.9 });
+  ctx.restore();
 }
 
 /** 睫毛：颜色跟随瞳孔色 o.eye；style = top / both */
@@ -950,7 +1022,8 @@ function drawEyes(ctx, o, style, blink, rndL, rndR) {
     // 闭眼造型（弯弯眼 / 星星弯眼 / 闭眼哭 / 困困眼 / 叉叉眼 / 生气眼 / ＞＜ / 刀片眯眼）
     // 本来就没有眼球上缘，不再画睫毛；单眼眨只有睁着的那侧画。
     const closedThisSide = CLOSED_EYES.has(orig) && !(orig === 'wink' && side === 'R');
-    const lashOn = o.lash && o.lash !== 'none' && !closedThisSide;
+    // 豆豆眼只有一颗圆点，没有眼皮可挂睫毛，一律不画
+    const lashOn = o.lash && o.lash !== 'none' && !closedThisSide && orig !== 'dot';
 
     const drawLashHere = () => {
       ctx.save();
@@ -1226,14 +1299,14 @@ function drawMouthByStyle(ctx, o, style) {
       break;
     }
     case 'wavy': {
-      // Two symmetric, softly rounded lobes with matching mouth corners.
+      // 紧张发抖的横向波浪：围绕同一水平线起伏三次，与两瓣猫嘴 w 区分。
       const pts = [];
-      const W = 3.05, A = 0.56;
-      for (let i = 0; i <= 40; i++) {
-        const t = i / 40;
-        pts.push({ x: -W + t * W * 2, y: 0.38 + A * (1 - Math.cos(t * Math.PI * 4)) });
+      const W = 3.8, A = 0.62;
+      for (let i = 0; i <= 60; i++) {
+        const t = i / 60;
+        pts.push({ x: -W + t * W * 2, y: 0.55 + A * Math.sin(t * TAU * 3) });
       }
-      chalk(ctx, pts, 1.3, o.mouth, rnd, { jitter: 0.06, blur: 0.65, alpha: 0.98 });
+      chalk(ctx, pts, 1.05, o.mouth, rnd, { jitter: 0.04, blur: 0.45, alpha: 0.98 });
       break;
     }
     case 'frown': {
@@ -1761,6 +1834,26 @@ function iconShape(ctx, drawPath, fill, lw) {
   ctx.stroke();
 }
 
+/**
+ * 圆角矩形路径（moveTo + arcTo 手拼）。
+ * 不用 ctx.roundRect：实测 Chrome 的 roundRect 在描边后会在路径起点再多留一个
+ * 「和 lineWidth 一样粗的小圆点」（创可贴 / 敷料垫 / 医用眼罩左上角那个黑点就是它），
+ * 手拼路径没有这个问题。调用前上下文必须已 beginPath。
+ */
+function roundRectPath(ctx, x, y, w, h, r) {
+  const rr = Math.max(0, Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2));
+  ctx.moveTo(x + rr, y);
+  ctx.lineTo(x + w - rr, y);
+  ctx.arcTo(x + w, y, x + w, y + rr, rr);
+  ctx.lineTo(x + w, y + h - rr);
+  ctx.arcTo(x + w, y + h, x + w - rr, y + h, rr);
+  ctx.lineTo(x + rr, y + h);
+  ctx.arcTo(x, y + h, x, y + h - rr, rr);
+  ctx.lineTo(x, y + rr);
+  ctx.arcTo(x, y, x + rr, y, rr);
+  ctx.closePath();
+}
+
 /** 图标先在透明层上画完整，再一次合成；半透明时接点不会重复累积 alpha。 */
 const iconLayers = new WeakMap();
 function iconGroup(ctx, draw) {
@@ -2216,7 +2309,7 @@ function drawAccessories(ctx, o, items, rnd) {
         }, c, 0.4);
         // 中间结
         iconShape(ctx, () => {
-          ctx.roundRect ? ctx.roundRect(-0.9, -0.85, 1.8, 1.7, 0.45) : ctx.rect(-0.9, -0.85, 1.8, 1.7);
+          roundRectPath(ctx, -0.9, -0.85, 1.8, 1.7, 0.45);
         }, shade(c, 0.12), 0.4);
         ctx.restore();
       }); break;
@@ -2358,7 +2451,7 @@ function drawAccessories(ctx, o, items, rnd) {
         }, c, 0.36);
         // 结心
         iconShape(ctx, () => {
-          ctx.roundRect ? ctx.roundRect(-0.72, -1.35, 1.44, 1.3, 0.35) : ctx.rect(-0.72, -1.35, 1.44, 1.3);
+          roundRectPath(ctx, -0.72, -1.35, 1.44, 1.3, 0.35);
         }, shade(c, 0.14), 0.36);
         ctx.restore();
       }); break;
@@ -2388,11 +2481,9 @@ function drawAccessories(ctx, o, items, rnd) {
         const bw = 5.4, bh = 2.0;
         ctx.save();
         ctx.translate(cx, L.eyeY);
-        ctx.rotate(0.42);
         ctx.scale(1.45 * accScale, 1.45 * accScale);
         const rr = (w, h, r) => {
-          if (ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, r);
-          else ctx.rect(-w / 2, -h / 2, w, h);
+          roundRectPath(ctx, -w / 2, -h / 2, w, h, r);
         };
         iconShape(ctx, () => rr(bw, bh, bh / 2), withAlpha(mixHex('#FFF4EC', o.blush, 0.22), 0.97), 0.28);
         iconShape(ctx, () => ctx.rect(-1.15, -bh / 2 + 0.42, 2.3, bh - 0.84), withAlpha('#FFFFFF', 0.94), 0.2);
@@ -2438,8 +2529,7 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.translate(gx, gy);
         ctx.rotate(-0.07);
         const rrect = (w, h, r) => {
-          if (ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, r);
-          else ctx.rect(-w / 2, -h / 2, w, h);
+          roundRectPath(ctx, -w / 2, -h / 2, w, h, r);
         };
         iconShape(ctx, () => rrect(gw, gh, gw * 0.18),
           withAlpha(mixHex('#FFFFFF', o.blush, 0.10), 0.97), 1.05);
@@ -2459,16 +2549,14 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.translate(mx, my);
         ctx.rotate(0.04);
         const rr2 = (w, h, r) => {
-          if (ctx.roundRect) ctx.roundRect(-w / 2, -h / 2, w, h, r);
-          else ctx.rect(-w / 2, -h / 2, w, h);
+          roundRectPath(ctx, -w / 2, -h / 2, w, h, r);
         };
         // 胶带（先画，压在棉垫下面），向左右伸出去
         for (const dir of [-1, 1]) {
           iconShape(ctx, () => {
             const w = mw * 0.52;
             const x0 = dir > 0 ? mw * 0.30 : -mw * 0.82;
-            ctx.roundRect ? ctx.roundRect(x0, -mh * 0.17, w, mh * 0.34, mh * 0.12)
-                          : ctx.rect(x0, -mh * 0.17, w, mh * 0.34);
+            roundRectPath(ctx, x0, -mh * 0.17, w, mh * 0.34, mh * 0.12);
           }, withAlpha(mixHex('#FFFFFF', o.blush, 0.05), 0.92), 0.3);
         }
         // 棉垫

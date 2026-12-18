@@ -9,7 +9,8 @@ self.onmessage = ({ data }) => {
     const transfer = result.targets.map(t => t.radiance.buffer);
     transfer.push(state.positions.buffer);
     if (state.normals) transfer.push(state.normals.buffer);
-    self.postMessage({ id, revision, result, positions:state.positions, normals:state.normals }, transfer);
+    if (state.colors) transfer.push(state.colors.buffer);
+    self.postMessage({ id, revision, result, positions:state.positions, normals:state.normals, colors:state.colors }, transfer);
   } catch (error) {
     self.postMessage({ id, revision, error:String(error?.message || error) });
   }

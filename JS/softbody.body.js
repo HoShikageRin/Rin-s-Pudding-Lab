@@ -15,8 +15,26 @@ import { bindSurface, bindingFrame, bindingNodeFrames } from './softbody.mesh.js
 import { appendSoftParts } from './softbody.parts.js';
 import { createSoftPartContact } from './softbody.selfcontact.js';
 import { createSolver } from './softbody.core.js';
+import { createContactPulse, advanceContactPulse } from './softbody.contact.js';
 
 const _tmpV = new THREE.Vector3();
+
+// 天花板碰撞面与天花板平面之间的余量（世界单位）。
+// 留一点点是因为渲染网格的顶点会略高于物理节点（表面鼓包 / 落体拉长），
+// 完全贴到 0 的话高速顶上去那一瞬间可能有一两帧穿进天花板平面里。
+// 0.05 在画面上看不出来（果冻总高 3.0 单位，约 1.7%），
+// 但足够吸收网格那点外扩，不会再有「离天花板还有一大截」的空隙。
+const CEILING_MARGIN = 0.05;
+// 天花板碰撞的恢复系数：接触瞬间向上的速度按这个比例反向弹回。
+// 0 = 完全非弹性（旧行为，顶上去像撞隐形墙，直接停住）；
+// 0.32 让果冻被天花板接住后还能弹一下再落回去。
+const CEILING_RESTITUTION = 0.32;
+// 天花板摩擦：接触的那一层节点，水平速度按 (1 - µ) 衰减。
+// 斜着甩上去不会贴着天花板滑行，而是被「磨」一下再掉。
+const CEILING_FRICTION = 0.38;
+// 接触层厚度（占整块世界高度的比例）：只有顶部这一薄层吃碰撞冲量，
+// 更深处继续往上顶，靠 XPBD 形状约束把果冻压扁 —— 这才是「撞」而不是「钉住」。
+const CEILING_BAND_FRAC = 0.075;
 // 重心倾斜用的一次性临时量（避免每帧 new）
 const _tiltV = new THREE.Vector3();
 const _tiltR = new THREE.Vector3();
@@ -26,6 +44,8 @@ const _tiltQ = new THREE.Quaternion();
 const _tiltQ2 = new THREE.Quaternion();
 const _tiltE = new THREE.Euler();
 const _qInv = new THREE.Quaternion();
+// 天花板石膏线凸壳碰撞用的临时量（避免每帧 new）
+const _moldInv = new THREE.Matrix4();
 
 /** 由 main.js 注入的环境（scene / plate / Config），避免循环依赖 */
 export const BodyEnv = {
@@ -37,6 +57,16 @@ export const BodyEnv = {
   roomFloorY: null,
   // 房间四面墙的可活动边界（世界坐标）：{ minX, maxX, minZ, maxZ }
   roomBounds: null,
+  // 房间天花板高度（世界坐标）。果冻整块顶到它就会被推回来 ——
+  // 0 重力下把果冻往上拖、或者松手后它自己往上飘，都不会穿过天花板飞出房间。
+  roomCeilingY: null,
+  // 顶部与天花板之间留出的余量（世界单位），默认见文件头 CEILING_MARGIN
+  ceilingMargin: null,
+  // 天花板碰撞的恢复系数 / 摩擦（不填就用文件头 CEILING_RESTITUTION / CEILING_FRICTION）
+  ceilingRestitution: null,
+  ceilingFriction: null,
+  // 天花板石膏线的粗略凸壳（世界坐标 AABB 数组，m46498）：每个盒子自身即凸体
+  ceilingMoldingHulls: null,
   // 天花板吊灯（球形障碍）：{ center: Vector3, home: Vector3, radius, push: {x,y,z,n} }
   // 果冻撞到它会被挤开，同时把反作用累计进 push，由 main.js / body 把灯顶得晃一下。
   lampObstacle: null,
@@ -201,7 +231,9 @@ export class XpbdBody {
       const geo = entry.geo.clone();
       geo.translate(-this.center.x, -this.center.y, -this.center.z);
       const mesh = new THREE.Mesh(geo, entry.mat);
-      mesh.castShadow = !entry.isFace;
+      // Transmissive bodies use the refracted-light pass; opaque materials
+      // still cast their regular shadow when the material is changed.
+      mesh.castShadow = !entry.isFace && !entry.isDeco && !(entry.mat.transmission > 0.05);
       mesh.receiveShadow = !entry.isFace;
       if (entry.isFace) mesh.renderOrder = 10;
       this.group.add(mesh);
@@ -233,6 +265,9 @@ export class XpbdBody {
       this._bindEntry(this.physicsData[this.physicsData.length - 1]);
     });
 
+    // Cache the primary body entry once. It is reused by every render writeback
+    // and avoids repeatedly scanning physicsData on the hot path.
+    this._bodyData = this.physicsData.find(d => !d.isFace && !d.isDeco) || null;
     this.group.position.copy(startPos);
     this.applyScaleAndHeight();
     if (BodyEnv.scene) BodyEnv.scene.add(this.group);
@@ -244,7 +279,7 @@ export class XpbdBody {
     // 第一帧已经是揪起状态，基线会被记成一个被撑胖的数，之后永远压不下去。
     this._restMeshVol = 0;
     {
-      const restBody = this.physicsData.find(d => !d.isFace && !d.isDeco);
+      const restBody = this._bodyData;
       if (restBody) this._restMeshVol = this._meshVolume(restBody);
     }
 
@@ -383,6 +418,9 @@ export class XpbdBody {
     this.solver = createSolver({
       nodes,
       nodeCount: phys.nodeCount,
+      bodyNodeCount: phys.bodyNodeCount,
+      bodyTetCount: phys.bodyTetCount,
+      attachmentEdges: phys.attachmentEdges,
       tets: phys.tets, tetCount: phys.tetCount, restVol: phys.restVol,
       edges: phys.edges, edgeCount: phys.edgeCount, restLen: phys.restLen,
       invMass: phys.invMass, totalMass: phys.totalMass,
@@ -391,6 +429,7 @@ export class XpbdBody {
       surfIds: new Int32Array(0), surfWeights: new Float32Array(0), surfaceCount: 0,
     });
     this._softPartContact = createSoftPartContact(this.phys, this.solver);
+    if (!this._contactPulses) this._contactPulses = []; else this._contactPulses.length = 0;
     this.solver.setLayering(
       (BodyEnv.Config.softLayerAmount == null ? 0.55 : BodyEnv.Config.softLayerAmount),
       (BodyEnv.Config.softLayerFraction == null ? 0.70 : BodyEnv.Config.softLayerFraction),
@@ -433,7 +472,9 @@ export class XpbdBody {
       // Stretch belongs to the solved nodes; straining this thickness again
       // amplifies compressed cap cells into an artificial raised ring.
       bind.rigidOffsets[v]=data.softParts?.[v] > 0 ? 0 : (data.isBodyMask[v]>.5?2:1);
-    data.transportFrames = new Map();
+    // Binding tetrahedra are dense integer ids. An indexed cache avoids Map
+    // hashing for every attached vertex during mesh writeback.
+    data.transportFrames = new Array(this.phys.tetCount);
 
     // ---- 焊接「同一位置却绑到不同物理节点」的顶点 ----
     // 车削几何（LatheGeometry）绕一圈后首尾各有一列重复顶点，它们的 UV 不同
@@ -558,7 +599,7 @@ export class XpbdBody {
     // 【第 58 轮】重建网格后静止体积会变，基线跟着重记一次
     this._restMeshVol = 0;
     {
-      const restBody = this.physicsData.find(d => !d.isFace && !d.isDeco);
+      const restBody = this._bodyData;
       if (restBody) this._restMeshVol = this._meshVolume(restBody);
     }
     return prevPos;
@@ -596,6 +637,196 @@ export class XpbdBody {
       minZ: (b.minZ - gz) / sz,
       maxZ: (b.maxZ - gz) / sz,
     };
+  }
+
+  /**
+   * 天花板碰撞（第 87 轮加限位，第 95 轮改成真碰撞）
+   *
+   * 房间是个封闭的盒子：四面墙 + 地面在求解器里都有约束，唯独天花板没有。
+   * 0 重力模式下把果冻往上拖、或者松手后它自己往上飘，就会直接穿过天花板飞出去。
+   *
+   * 【为什么不写进求解器】用户明确要求「不要动软体全局 XPBD 运算」，
+   * 所以这里做的是**求解之后**的位置级碰撞，不动任何约束 / 参数：
+   *   · 整块（group）往下推回，不逐节点改坐标 —— 形变完全保持原样；
+   *   · 推回之后给「贴着天花板的那一层节点」一次冲量：向上的速度按恢复系数
+   *     反向（会弹回来），水平速度按摩擦衰减 —— 这是碰撞，不是硬钳制；
+   *   · 更深的节点继续往上顶，靠 XPBD 形状约束把果冻压扁再弹开，
+   *     所以画面是「顶到天花板 → 压一下 → 被接住再落回」，不是瞬间定住；
+   *   · 拖拽时把光标目标一起压下来，避免抓取约束每帧又把果冻往天花板里拉。
+   * 碰撞面高度 = 天花板 y − margin（见 CEILING_MARGIN / BodyEnv.ceilingMargin）。
+   */
+
+  /** 顶部最多能到的高度（世界坐标）；没有配置天花板时返回 null */
+  _ceilingLimitY() {
+    const ceil = BodyEnv.roomCeilingY;
+    if (ceil == null || !Number.isFinite(ceil)) return null;
+    const m = BodyEnv.ceilingMargin;
+    return ceil - (Number.isFinite(m) ? m : CEILING_MARGIN);
+  }
+
+  /**
+   * 整块果冻现在最高的一点（世界坐标）。
+   * 物理节点是「身体局部坐标」，要过一遍 group 的世界矩阵（含倾角 / 缩放），
+   * 只算世界 y 分量，省掉另外两行的乘法。
+   */
+  _worldTopY() {
+    const solver = this.solver;
+    if (!solver || !(solver.nodeCount > 0)) {
+      return this.group.position.y + (this.topY || 0) * (this.group.scale.y || 1);
+    }
+    const m = this.group.matrixWorld.elements;
+    const x = solver.x;
+    const n = solver.nodeCount;
+    let top = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const i3 = i * 3;
+      const wy = m[1] * x[i3] + m[5] * x[i3 + 1] + m[9] * x[i3 + 2] + m[13];
+      if (wy > top) top = wy;
+    }
+    return Number.isFinite(top) ? top : this.group.position.y;
+  }
+
+  /**
+   * 拖拽侧限位：把光标目标压到「整块顶部刚好碰到天花板」的位置。
+   * 抓点之上还有多高，就往下让多少 —— 抓着底部往上拖一样不会穿顶。
+   */
+  _clampGrabTargetToCeiling() {
+    const limit = this._ceilingLimitY();
+    if (limit == null || !this.grabBodyTarget) return;
+    this.group.updateMatrixWorld(true);
+    const above = Math.max(0, this._worldTopY() - this.grabBodyTarget.y);
+    const maxY = limit - above;
+    if (this.grabBodyTarget.y > maxY) this.grabBodyTarget.y = maxY;
+  }
+
+  /**
+   * 天花板碰撞：顶部越界就把整块推回，并给接触层一次反弹冲量。
+   * 必须在求解之后、写回网格之前调用。
+   * @returns {number} 这一帧被推回的位移（0 = 没顶到天花板）
+   */
+  clampToCeiling() {
+    const limit = this._ceilingLimitY();
+    if (limit == null || !this.group) return 0;
+    // 位置刚被改过时矩阵还是上一帧的，先刷新一次再量顶部
+    this.group.updateMatrixWorld(true);
+    const top = this._worldTopY();
+    const over = top - limit;
+    if (!(over > 0)) { this._ceilingPush = 0; return 0; }
+
+    // 1) 整块下移（位置级；节点坐标一个都不改，形变保持原样）
+    this.group.position.y -= over;
+    this.group.updateMatrixWorld(true);
+    // 地面位置缓存跟着刷新，免得下一帧拿旧位移算接触
+    this.updateFloor();
+
+    // 2) 接触冲量（碰撞，不是钳制）：只作用于顶部的接触层
+    //    向上的速度按恢复系数反向 → 会弹回来；水平速度按摩擦衰减 → 不会贴着滑。
+    //    更深的节点不动它，让 XPBD 形状约束把果冻压扁再弹开。
+    const cfgR = BodyEnv.ceilingRestitution;
+    const R = Number.isFinite(cfgR) ? Math.min(1, Math.max(0, cfgR)) : CEILING_RESTITUTION;
+    const cfgMu = BodyEnv.ceilingFriction;
+    const mu = Number.isFinite(cfgMu) ? Math.min(1, Math.max(0, cfgMu)) : CEILING_FRICTION;
+    const grip = 1 - mu;
+    const s = this.group.scale.y || 1;
+    const height = Math.max(0.2, (this.heightRange || 3.2) * s);
+    const bandY = limit - Math.max(0.06, CEILING_BAND_FRAC * height);
+    const m = this.group.matrixWorld.elements;
+    const v = this.solver.v;
+    const x = this.solver.x;
+    const n = this.solver.nodeCount;
+    for (let i = 0; i < n; i++) {
+      const i3 = i * 3;
+      const wy = m[1] * x[i3] + m[5] * x[i3 + 1] + m[9] * x[i3 + 2] + m[13];
+      if (!(wy >= bandY)) continue;         // 只有贴顶的那一层吃冲量
+      if (v[i3 + 1] > 0) v[i3 + 1] = -v[i3 + 1] * R;
+      v[i3] *= grip;
+      v[i3 + 2] *= grip;
+    }
+    // 整块的世界速度 / 拖拽速度同步反弹，别让上层逻辑当成「还在往上飞」
+    if (this.velocity.y > 0) this.velocity.y = -this.velocity.y * R;
+    if (this.dragVel.y > 0) this.dragVel.y = -this.dragVel.y * R;
+
+    // 3) 拖拽目标同步下移，否则抓取约束会把果冻往天花板里继续拉长
+    if (this.isDragging && this.grabBodyTarget) this.grabBodyTarget.y -= over;
+
+    // 4) 贴顶也算「有接触」：保持解算状态，别在顶到天花板时睡着
+    this.contactWake = Math.max(this.contactWake || 0, 0.2);
+    this._ceilingPush = over;
+    return over;
+  }
+
+  /**
+   * 天花板石膏线的粗略凸壳碰撞（m46498）。
+   * 石膏线沿四边墙顶一圈，用 4 条靠墙长条 AABB 近似（每条自身就是凸盒）。
+   * 位置级碰撞：只有整块接近天花板高度时才逐节点检查，把穿入盒子的节点沿
+   * 最浅的可退方向推出并衰减速度。放在 clampToCeiling 之后、写网格之前。
+   * @returns {number} 被修正的节点数（0 = 没碰到）
+   */
+  _collideCeilingMolding() {
+    const hulls = BodyEnv.ceilingMoldingHulls;
+    const solver = this.solver;
+    if (!hulls || !hulls.length || !solver) return 0;
+    const n = solver.nodeCount;
+    if (!(n > 0)) return 0;
+    this.group.updateMatrixWorld(true);
+    const e = this.group.matrixWorld.elements;
+    const x = solver.x;
+    let bottom = Infinity;
+    for (let hi = 0; hi < hulls.length; hi++) {
+      if (hulls[hi].minY < bottom) bottom = hulls[hi].minY;
+    }
+    const PAD = 0.03;
+    // O(1) 快速剔除（含旋转/摆动余量）：离天花板还远就不扫节点，日常零开销
+    const approxTop = this.group.position.y + (this.topY || 0) * (this.group.scale.y || 1) + 1.2;
+    if (!(approxTop > bottom - PAD)) return 0;
+    let top = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const i3 = i * 3;
+      const wy = e[1] * x[i3] + e[5] * x[i3 + 1] + e[9] * x[i3 + 2] + e[13];
+      if (wy > top) top = wy;
+    }
+    if (!(top > bottom - PAD)) return 0;
+    _moldInv.copy(this.group.matrixWorld).invert();
+    const ie = _moldInv.elements;
+    const v = solver.v;
+    let hits = 0;
+    for (let i = 0; i < n; i++) {
+      const i3 = i * 3;
+      const lx = x[i3], ly = x[i3 + 1], lz = x[i3 + 2];
+      let wx = e[0] * lx + e[4] * ly + e[8] * lz + e[12];
+      let wy = e[1] * lx + e[5] * ly + e[9] * lz + e[13];
+      let wz = e[2] * lx + e[6] * ly + e[10] * lz + e[14];
+      if (wy < bottom - PAD) continue;
+      let moved = false;
+      for (let hi = 0; hi < hulls.length; hi++) {
+        const h = hulls[hi];
+        if (wx <= h.minX - PAD || wx >= h.maxX + PAD) continue;
+        if (wz <= h.minZ - PAD || wz >= h.maxZ + PAD) continue;
+        if (wy <= h.minY - PAD || wy >= h.maxY + PAD) continue;
+        // 选穿透最浅的可退面；不往 +Y 推（上面就是天花板）
+        let bestD = Infinity, nx = 0, ny = 0, nz = 0;
+        const dMinX = wx - (h.minX - PAD);
+        if (dMinX < bestD) { bestD = dMinX; nx = -1; ny = 0; nz = 0; }
+        const dMaxX = (h.maxX + PAD) - wx;
+        if (dMaxX < bestD) { bestD = dMaxX; nx = 1; ny = 0; nz = 0; }
+        const dMinY = wy - (h.minY - PAD);
+        if (dMinY < bestD) { bestD = dMinY; nx = 0; ny = -1; nz = 0; }
+        const dMinZ = wz - (h.minZ - PAD);
+        if (dMinZ < bestD) { bestD = dMinZ; nx = 0; ny = 0; nz = -1; }
+        const dMaxZ = (h.maxZ + PAD) - wz;
+        if (dMaxZ < bestD) { bestD = dMaxZ; nx = 0; ny = 0; nz = 1; }
+        wx += nx * bestD; wy += ny * bestD; wz += nz * bestD;
+        moved = true;
+      }
+      if (!moved) continue;
+      x[i3] = ie[0] * wx + ie[4] * wy + ie[8] * wz + ie[12];
+      x[i3 + 1] = ie[1] * wx + ie[5] * wy + ie[9] * wz + ie[13];
+      x[i3 + 2] = ie[2] * wx + ie[6] * wy + ie[10] * wz + ie[14];
+      v[i3] *= 0.7; v[i3 + 1] *= 0.7; v[i3 + 2] *= 0.7;
+      hits++;
+    }
+    if (hits > 0) this.contactWake = Math.max(this.contactWake || 0, 0.2);
+    return hits;
   }
 
   /**
@@ -674,7 +905,11 @@ export class XpbdBody {
     // A moving reference must not absorb a folded material configuration.
     // Thresholds allow small static gravitational compression, while rejecting
     // stretched edges and nearly collapsed tets regardless of current speed.
-    if(strain.max>0.08 || strain.rms>0.015 || strain.minVolume<0.6) return true;
+    // Thin ears settle with a little more local compression than the broad
+    // body. Accept that supported equilibrium only after motion has decayed;
+    // keep rejecting a collapsed cell, broad strain, or a moving appendage.
+    if(strain.max>0.12 || strain.rms>0.015 || strain.minVolume<0.6
+      || (strain.max>0.08 && (rmsHint == null || rmsHint>0.02))) return true;
     const x = this.solver.x;
     const n = this.solver.nodeCount;
     if (!this._quietRef || this._quietRef.length !== n * 3) {
@@ -694,13 +929,18 @@ export class XpbdBody {
     return m > 0.02;
   }
 
-  _com() {
+  _com(out) {
     const x = this.solver.x;
     const n = this.solver.nodeCount;
     let sx = 0, sy = 0, sz = 0, total=0;
     for (let i = 0; i < n; i++) {
       const m=this.solver.mass[i] || 0;
       sx += x[i * 3]*m; sy += x[i * 3 + 1]*m; sz += x[i * 3 + 2]*m; total+=m;
+    }
+    if (out) {
+      if (total > 0) { out[0]=sx/total; out[1]=sy/total; out[2]=sz/total; }
+      else { out[0]=0; out[1]=0; out[2]=0; }
+      return out;
     }
     return total>0 ? [sx/total,sy/total,sz/total] : [0,0,0];
   }
@@ -810,22 +1050,35 @@ export class XpbdBody {
    * @param {object} [opts] { radius, strength, dirSign } 半径 / 力度 / 冲击方向
    */
   hit(worldPoint, opts = {}) {
-    this.wake();
+    this._startContact(worldPoint, opts.worldNormal || opts.normal, opts, false);
+  }
+
+  _startContact(worldPoint, worldNormal, opts, spoon) {
+    this.group.updateWorldMatrix(true, false);
     const localHit = this.group.worldToLocal(worldPoint.clone());
+    let localNormal = null;
+    if (worldNormal) {
+      // Normals pull back with the transpose of the local-to-world transform.
+      // This remains correct with a rotated parent and nonuniform body scale.
+      localNormal = worldNormal.clone().applyMatrix3(
+        new THREE.Matrix3().setFromMatrix4(this.group.matrixWorld).transpose(),
+      ).normalize();
+    }
+    const effect = Math.max(0, Math.min(1, (BodyEnv.Config.effectRadius ?? 62) / 100));
+    const radius = opts.radius ?? this.bodyRadius * (spoon ? 0.20 + 0.20*effect : 0.14 + 0.17*effect);
+    const pulse = createContactPulse(this.solver, this.phys.indices, localHit, localNormal, {
+      ...opts, radius,
+      strength: opts.strength ?? (spoon ? 180 : 240) * (BodyEnv.Config.pokeForce ?? 1),
+    });
+    if (!pulse) return;
+    this.wake();
+    this.settleDelay = 0;
+    this.quietFrames = 0;
+    this.contactWake = Math.max(this.contactWake, pulse.duration + 0.15);
+    if (this._contactPulses.length >= 4) this._contactPulses.shift();
     this.hitPoint = this.hitPoint || new THREE.Vector3();
     this.hitPoint.copy(localHit);
-    // 局部冲击：给附近节点一点向内的速度（力度按 pokeForce 放大）
-    const r = Math.max(1.6, opts.radius != null ? opts.radius : (BodyEnv.Config.effectRadius / 100) * 10.0);
-    const strength = (opts.strength != null ? opts.strength : 6.5 * BodyEnv.Config.pokeForce);
-    const nx = localHit.x, ny = localHit.y, nz = localHit.z;
-    // 朝体心方向的冲击
-    const cx = 0, cy = ny, cz = 0;
-    const dx = cx - nx, dy = cy - ny, dz = cz - nz;
-    const dl = Math.hypot(dx, dy, dz) || 1;
-    const sgn = opts.dirSign == null ? 1 : opts.dirSign;
-    this.solver.addLocalImpulse(nx, ny, nz, dx / dl * strength * sgn, dy / dl * strength * sgn, dz / dl * strength * sgn, r);
-    // 戳击后补一次体积修正，避免「戳一下瘪一点」慢慢累积成泄气
-    this.solver.preserveVolume(1.0, 0.2);
+    this._contactPulses.push(pulse);
   }
 
   /**
@@ -837,33 +1090,7 @@ export class XpbdBody {
    * @param {THREE.Vector3} worldNormal 世界法线
    */
   smack(worldPoint, worldNormal, opts = {}) {
-    this.wake();
-    this.settleDelay = 0;
-    const localHit = this.group.worldToLocal(worldPoint.clone());
-    const nrm = worldNormal.clone().normalize();
-    // 法线换到「身体局部坐标」方向（只转方向，不平移）
-    // 缩放也要算进去：外观被缩放过时，世界法线直接丢掉缩放会错位
-    const q = this.group.quaternion;
-    nrm.applyQuaternion(q.clone().invert());
-    nrm.normalize();
-    const r = Math.max(1.4, opts.radius != null ? opts.radius : (BodyEnv.Config.effectRadius / 100) * 11.0);
-    const strength = (opts.strength != null ? opts.strength : 9.0 * BodyEnv.Config.pokeForce);
-    this.hitPoint = this.hitPoint || new THREE.Vector3();
-    this.hitPoint.copy(localHit);
-    // 拍打面稍微沉到表面以下一点，让「整片被压进去」而不是「贴在表面推」
-    const pressed = localHit.clone().addScaledVector(nrm, -Math.min(r * 0.25, strength * 0.05));
-    // 【第 65 轮】关键区别：传了 nrm 之后，解算器走「平面圆盘」衰减 ——
-    //   受力区是一片扁圆饼，整片面一起凹下去、边缘平滑过渡，
-    //   而不是戳击那种以点为中心的球形扩散。
-    this.solver.addLocalImpulse(
-      pressed.x, pressed.y, pressed.z,
-      -nrm.x * strength, -nrm.y * strength, -nrm.z * strength,
-      r, nrm,
-    );
-    // 拍打是「压扁」，补体积让它回弹而不是凹下去一块
-    this.solver.preserveVolume(1.0, 0.25);
-    this.swingVel.x += (Math.random() - 0.5) * 0.6;
-    this.swingVel.y += (Math.random() - 0.5) * 0.6;
+    this._startContact(worldPoint, worldNormal, opts, true);
   }
 
   wake() {
@@ -1072,6 +1299,7 @@ export class XpbdBody {
     // 三份坐标一起写回建模形状（以前这里只写 x，prev 还停在旧坐标，
     // 重置后第一帧按 (x - prev)/dt 算出巨大速度，果冻当场被弹成一团）。
     this.solver.resetToRest();
+    this._contactPulses.length = 0;
     this.setGrabRelease();
     this.grabLocalTarget = null;
     this.grabBodyTarget = null;
@@ -1094,7 +1322,7 @@ export class XpbdBody {
     this.updateFloor();
     // 重置后重新量一次静止体积，别让旧基线跟着变形过的形状一起留下来
     this._restMeshVol = 0;
-    const restBody = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const restBody = this._bodyData;
     if (restBody) this._restMeshVol = this._meshVolume(restBody);
     this.sleeping = false;
     this.idleTime = 0;
@@ -1121,6 +1349,7 @@ export class XpbdBody {
   }
 
   /** 清空线速度（拖拽开始时避免残留惯性） */  zeroVelocity() {
+    this._contactPulses.length = 0;
     this.solver.v.fill(0);
     this.velocity.set(0, 0, 0);
     this._lastGrabWorld = null;
@@ -1427,6 +1656,47 @@ export class XpbdBody {
 
   // ---------------- 求解 ----------------
 
+  /**
+   * 休眠帧的全部工作：极轻的装饰摆动 + 残余落体形变归零 + 非有限值自检 +
+   * 外部碰撞钩子。求解完全跳过。
+   * 抽成独立方法是为了让「已经睡着」的帧能直接走这条快路径，不再先跑一遍
+   * 只为判定「要不要入睡」的整块 O(节点数) 计算（均方根速度、支撑扫描、
+   * 四面体应变 getMaterialStrain）。判定结果的唯一用途是入睡，睡着时它算完
+   * 就被原样 return 掉；唤醒由拖拽 / 碰撞 / 非有限值三条路径负责。
+   */
+  _sleepTick(dt) {
+    // 休眠里只保留极轻的装饰摆动，保证画面还是「活」的
+    this._updateSwing(dt, true);
+    // 内馅惯性弹簧在休眠时也要继续衰减回原位（否则睡着那一帧的偏移会被冻住）
+    if (this.fillings) this.fillings.update(this);
+    // 【第 66 轮】睡着之后要把残余的落体形变收回原样，
+    // 否则「睡着那一刻正好被拉长」的形状会被永久冻在画面上。
+    // 只在真的还没归零时才写一次网格 —— 归零后这里不再有任何开销，
+    // 休眠的「静止帧 0 物理开销」承诺不变。
+    if (Math.abs(this.fallStretch) > 1e-4) {
+      this.fallStretch = 0;
+      this._writeMeshes();
+    }
+    // 休眠期间不跑 substep，也就没有兜底扫描 —— 万一这一刻状态里混进了
+    // 非有限值（例如被外部代码改坏、或入睡那一帧刚好算坏），它会一直躺着
+    // 不修，直到被碰醒为止。这里花 O(n) 检查一次，坏了就主动醒过来，
+    // 让下一帧的 substep 走一次兜底复位。
+    const sx = this.solver.x;
+    for (let i = 0; i < sx.length; i++) {
+      if (!Number.isFinite(sx[i])) {
+        this.sleeping = false;
+        this.quietFrames = 0;
+        this.idleTime = 0;
+        this.settledPos = null;
+        break;
+      }
+    }
+    // 休眠中也可能被道具撞到：外部碰撞钩子仍然要跑（只做位置投影）
+    if (typeof BodyEnv.onPostSolve === 'function') {
+      BodyEnv.onPostSolve(this, dt);
+    }
+  }
+
   update(dt) {
     // 第一帧 clock.getDelta() 可能返回 0：直接跳过，避免 1/dt² 爆掉
     if (!(dt > 1e-4) || !Number.isFinite(dt)) return;
@@ -1437,6 +1707,9 @@ export class XpbdBody {
     this._applyOrientation();
     this._refreshFloorY();
     if (this.isDragging && this.grabBodyTarget) {
+      // 天花板限位（拖拽侧）：光标目标先压到天花板以下，
+      // 否则抓取约束会一直把果冻往顶上拉，全被限位推回来、白白拉长
+      this._clampGrabTargetToCeiling();
       const localTarget = this.group.worldToLocal(this.grabBodyTarget.clone());
       this.solver.setGrab(0, this._grabIds, this._grabWs,
         [localTarget.x, localTarget.y, localTarget.z], true);
@@ -1469,6 +1742,12 @@ export class XpbdBody {
       this.idleTime = 0;
       this.quietFrames = 0;
       this.sleeping = false;
+    } else if (this.sleeping && !externalForce) {
+      // 【性能】已经睡着、也没有外力压着：下面整块「还动没动」的判定是为
+      // 「要不要入睡」服务的，睡着时它每帧都要算 O(节点数) 的均方根速度、
+      // 支撑扫描和四面体应变，算完原样 return。这里直接走休眠帧，
+      // 状态判定不受影响（入睡条件与唤醒路径都不经过这里）。
+      return this._sleepTick(dt);
     } else {
       // ---- 休眠判据 ----
       // 【第 29 轮重写】先在页面上做了标定，才知道门槛该定在哪：
@@ -1517,37 +1796,7 @@ export class XpbdBody {
         this._quietRef = Float64Array.from(this.solver.x);
         this.sleeping = true;
       }
-      if (this.sleeping) {
-        // 休眠里只保留极轻的装饰摆动，保证画面还是「活」的
-        this._updateSwing(dt, true);
-        // 【第 66 轮】睡着之后要把残余的落体形变收回原样，
-        // 否则「睡着那一刻正好被拉长」的形状会被永久冻在画面上。
-        // 只在真的还没归零时才写一次网格 —— 归零后这里不再有任何开销，
-        // 休眠的「静止帧 0 物理开销」承诺不变。
-        if (Math.abs(this.fallStretch) > 1e-4) {
-          this.fallStretch = 0;
-          this._writeMeshes();
-        }
-        // 休眠期间不跑 substep，也就没有兜底扫描 —— 万一这一刻状态里混进了
-        // 非有限值（例如被外部代码改坏、或入睡那一帧刚好算坏），它会一直躺着
-        // 不修，直到被碰醒为止。这里花 O(n) 检查一次，坏了就主动醒过来，
-        // 让下一帧的 substep 走一次兜底复位。
-        const sx = this.solver.x;
-        for (let i = 0; i < sx.length; i++) {
-          if (!Number.isFinite(sx[i])) {
-            this.sleeping = false;
-            this.quietFrames = 0;
-            this.idleTime = 0;
-            this.settledPos = null;
-            break;
-          }
-        }
-        // 休眠中也可能被道具撞到：外部碰撞钩子仍然要跑（只做位置投影）
-        if (typeof BodyEnv.onPostSolve === 'function') {
-          BodyEnv.onPostSolve(this, dt);
-        }
-        return;
-      }
+      if (this.sleeping) return this._sleepTick(dt);
     }
 
     const s = this.group.scale.y || 1;
@@ -1652,8 +1901,16 @@ export class XpbdBody {
       //   也不会无限弹（>3 秒后安静）。
       //   注意别再加：阻尼太小时静置的呼吸泵会重新出现（见 core 的体积死区注释），
       //   所以每改一次都要跑 probe_ring 看后段 Hpp 有没有停在零附近。
+      // Wave speed changes how quickly a deformation travels and recovers; it
+      // must not change bulk compliance, or lowering it makes the jelly collapse.
       velocityDamping: 1 - (0.0006 + Math.max(0, Math.min(1, BodyEnv.Config.dampingRatio)) * 0.0060),
-      iterations: 8,
+      // Idle frames use fewer XPBD projection passes; interaction, contact, and
+      // impact frames keep more passes for stable collisions and taps.
+      // 【性能】自适应迭代数：按上一帧求解耗时在 5/4/3 档之间调节，
+      // 每次迭代要遍历全部 3290 四面体 + 8633 边，墙钟预算超了会自动降档。
+      // 【性能】按上一版自适应档位的实测值：交互/接触帧 3–4 次、最低档 2 次都仍高于
+      // 帧预算；固定 2 次在 30fps 附近能稳住形状，接触由 acceptFeasible 收尾钳位保证不穿盘。
+      iterations: 2,
       // ---- 软硬：由 softness（0 硬 ~ 100 软）和 stiffnessBalance（0 松 ~ 100 紧）共同决定 ----
       // balance 以前完全没进求解器（只用在拖拽弹簧上），所以「软硬平衡」这条滑块
       // 拖了没有手感变化；现在它和 softness 一起算柔度，两条滑块都真实生效。
@@ -1751,7 +2008,11 @@ export class XpbdBody {
       // 水含量在这里再压一道：稀的果冻恢复得慢，余震尾巴拖得长。
       // 水含量在这里再压一道：稀的果冻恢复得慢，余震尾巴拖得长。
       // 【第 34 轮】高水含量段额外再压一次，稀到极限时回弹会慢到「渗回去」。
-      waveSpeed: (BodyEnv.Config.waveSpeed == null ? 50 : BodyEnv.Config.waveSpeed)
+      // Keep wave speed as a propagation control, not a bulk-softness switch.
+      // The solver maps this value into compliance, so compress the user range
+      // around its neutral midpoint before water scaling; waveSpeed=0 must not
+      // turn a stable jelly into a collapsed body.
+      waveSpeed: (50 + ((BodyEnv.Config.waveSpeed == null ? 50 : BodyEnv.Config.waveSpeed) - 50) * 0.18)
         * (1.25 - water * 0.5)
         * (1 - Math.max(0, water - 0.5) * 0.55),
       // 体积保持：果冻不会像漏气气球一样瘪掉。水越多，体积越「守不住」，
@@ -1801,13 +2062,46 @@ export class XpbdBody {
     // 这样无论显示器是 60/90/120/144Hz、还是偶发掉帧，解算用的步长都一样，
     // 两种拓扑的手感也因此一致 —— 这是「同一套预设在两个网格上表现相同」的前提。
     // 指令数会随帧率上升，所以上限 6 步：1/120×6 = 1/20 秒，正好覆盖 20fps 以上的掉帧。
+    // 【性能】固定 1/120 步长，但每帧最多走 2 步；掉帧时宁可模拟变慢，
+    // 也不把步数拉满形成「越卡越慢」的死循环。累计器保证 60/90/120/144Hz
+    // 下平均步频一致。
+    // （曾试过 level2 改成单步 1/60：大步长触发 travelLength 内部细分，反而更慢，已回退。）
     const FIXED_STEP = 1 / 120;
-    const sub = Math.min(6, Math.max(1, Math.round(dt / FIXED_STEP)));
-    const sdt = dt / sub;
-    // 摇盘惯性：一帧打一次，顶多吃满、底部几乎不吃（见 _applyShakeInertia）
-    // Plate acceleration is transmitted through contact friction only.
-    for (let i = 0; i < sub; i++) {
-      this.solver.substep(sdt, params);
+    this._physAcc = Math.min((this._physAcc || 0) + dt, FIXED_STEP * 2);
+    const solveStart = performance.now();
+    let ranSteps = 0;
+    while (this._physAcc >= FIXED_STEP - 1e-9 && ranSteps < 2) {
+      // 【性能】求解每帧都跑：接触脉冲的数组原地收缩，避免 filter 每帧新建数组增加 GC 停顿。
+      const pulses = this._contactPulses;
+      if (pulses && pulses.length) {
+        let w = 0;
+        for (let pi = 0; pi < pulses.length; pi++) {
+          const pulse = pulses[pi];
+          if (advanceContactPulse(this.solver, pulse, FIXED_STEP)) pulses[w++] = pulse;
+        }
+        pulses.length = w;
+      }
+      this.solver.substep(FIXED_STEP, params);
+      this._physAcc -= FIXED_STEP;
+      ranSteps++;
+    }
+    if (this._physAcc < 0) this._physAcc = 0;
+    // 求解耗时 EMA（ms）：用于下一帧的迭代档位自适应
+    const solveMs = performance.now() - solveStart;
+    this._solveEma = this._solveEma == null ? solveMs : this._solveEma + (solveMs - this._solveEma) * 0.15;
+    this._solverLevelFrames = (this._solverLevelFrames || 0) + 1;
+    this._normalThrottle = true;
+    // 【性能】阈值按 30fps 帧预算定：一帧 33ms 里渲染+写网格+脚本固定要吃掉约 18–20ms，
+    // 解算最多只能占 8ms 左右。原来 >12ms 才升档，导致 level1（3/4 次迭代）的 ~12ms
+    // 永远够不到阈值、卡住不降迭代；改成 >8ms 升档、<5ms 回档，形成稳定迟滞。
+    if (this._solverLevelFrames > 20) {
+      if (this._solveEma > 8 && (this._solverLevel || 0) < 2) {
+        this._solverLevel = (this._solverLevel || 0) + 1;
+        this._solverLevelFrames = 0;
+      } else if (this._solveEma < 5 && (this._solverLevel || 0) > 0) {
+        this._solverLevel = (this._solverLevel || 0) - 1;
+        this._solverLevelFrames = 0;
+      }
     }
 
     // Recenter the frame for UI anchors while preserving every world node and velocity.
@@ -1877,6 +2171,11 @@ export class XpbdBody {
     }
 
     // External contacts are projected inside each XPBD iteration before velocity reconstruction.
+
+    // ---- 天花板碰撞（求解之外的位置级限位）----
+    // 放在落地观察与写回网格之前：这一帧写出去的画面就已经被压在天花板下面了。
+    this.clampToCeiling();
+    this._collideCeilingMolding();
 
     // ---- 落地观察（只读）----
     // 物理核心不再主动发落体事件（triggerImpact 没有调用点了），
@@ -1991,49 +2290,61 @@ export class XpbdBody {
       return out.set(x,y,z);
     }
     const tet=binding.tetIds[vertex];
-    let frame=data.transportFrames.get(tet);
-    if(!frame){frame=bindingFrame(this.phys,binding,this.solver.x,tet);data.transportFrames.set(tet,frame);}
+    let frame=data.transportFrames[tet];
+    if(!frame) frame=data.transportFrames[tet]=bindingFrame(this.phys,binding,this.solver.x,tet);
     const m=frame.R;
     return out.set(m[0]*dx+m[1]*dy+m[2]*dz,m[3]*dx+m[4]*dy+m[5]*dz,m[6]*dx+m[7]*dy+m[8]*dz);
   }
 
   _writeMeshes() {
+    const __prof = globalThis.__softProfW;
+    let __t = __prof ? performance.now() : 0;
+    const __mark = (name) => { if (__prof) { const n = performance.now(); __prof[name] = (__prof[name] || 0) + (n - __t); __t = n; } };
     const x = this.solver.x;
     this._bindingFramesValid = false;
-    for(const data of this.physicsData)if(data.transportFrames)data.transportFrames.clear();
+    for(const data of this.physicsData) {
+      if (data.transportFrames) data.transportFrames.fill(undefined);
+    }
     // Transport the static binding offset with the rotation measured from physical nodes.
     // Without this, ears and surface offsets would stay upright as the solver rotates.
-    const current=this._com(), rest=this.restCom;
-    const covariance=new Float64Array(9);
+    const current=this._com(this._comTmp || (this._comTmp=new Float64Array(3))), rest=this.restCom;
+    // 复用临时缓冲，避免每帧新建几个小对象/数组带来 GC 停顿。
+    const covariance=this._covariance || (this._covariance=new Float64Array(9));
+    covariance.fill(0);
     for(let i=0;i<this.solver.nodeCount;i++) {
       const weight=this.solver.mass[i] || 0;
       for(let a=0;a<3;a++) for(let b=0;b<3;b++)
         covariance[b*3+a]+=(x[i*3+a]-current[a])*(this.restPos[i*3+b]-rest[b])*weight;
     }
     const rotation=this._surfaceRotation || (this._surfaceRotation=new THREE.Quaternion());
-    const matrix=new THREE.Matrix4(), axis=new THREE.Vector3();
+    const matrix=this._rotMatrix || (this._rotMatrix=new THREE.Matrix4()), axis=_tmpV, increment=_qInv;
     for(let it=0;it<16;it++) {
       const e=matrix.makeRotationFromQuaternion(rotation).elements;
-      axis.set(0,0,0);
-      let alignment=0;
+      let ax=0,ay=0,az=0,alignment=0;
       for(let k=0;k<3;k++) {
-        const r=new THREE.Vector3(e[k*4],e[k*4+1],e[k*4+2]);
-        const c=new THREE.Vector3(covariance[k*3],covariance[k*3+1],covariance[k*3+2]);
-        alignment+=r.dot(c);
-        axis.add(r.cross(c));
+        const rx=e[k*4],ry=e[k*4+1],rz=e[k*4+2];
+        const cx=covariance[k*3],cy=covariance[k*3+1],cz=covariance[k*3+2];
+        alignment+=rx*cx+ry*cy+rz*cz;
+        ax+=ry*cz-rz*cy;
+        ay+=rz*cx-rx*cz;
+        az+=rx*cy-ry*cx;
       }
-      axis.multiplyScalar(1/(Math.abs(alignment)+1e-9));
+      const scale=1/(Math.abs(alignment)+1e-9);
+      axis.set(ax*scale,ay*scale,az*scale);
       const angle=axis.length();
       if(angle<1e-8) break;
-      rotation.premultiply(new THREE.Quaternion().setFromAxisAngle(axis.divideScalar(angle),Math.min(angle,0.5))).normalize();
+      axis.multiplyScalar(1/angle);
+      increment.setFromAxisAngle(axis,Math.min(angle,0.5));
+      rotation.premultiply(increment).normalize();
     }
-    const offset=new THREE.Vector3();
+    const offset=this._bindingOffsetVec || (this._bindingOffsetVec=new THREE.Vector3());
+    __mark('rotation');
     for (let p = 0; p < this.physicsData.length; p++) {
       const data = this.physicsData[p];
       // 只有「全身 UV 包裹」的装饰网格才需要按本体顶点复制；
       // 投影贴片（isFace）自己带绑定权重，走下面的常规路径。
       if (data.isDeco && !data.isFace) {
-        const src = this.physicsData.find(d => !d.isFace && !d.isDeco);
+        const src = this._bodyData;
         if (src) {
           const pa = data.mesh.geometry.attributes.position;
           const sa = src.mesh.geometry.attributes.position;
@@ -2058,9 +2369,17 @@ export class XpbdBody {
       }
       const attr = data.mesh.geometry.attributes.position;
       const arr = attr.array;
-      const base = data.basePos;
-      const rest = data.restInterp;
       const ids = data.bindIds, ws = data.bindWeights;
+      // 【性能】把 _bindingOffset 的逐顶点函数调用内联并提前取出数组引用：
+      // 主网格 2 万顶点，每个顶点一次函数调用 + 多次属性查找是写回耗时的大头。
+      const binding = data.binding;
+      const bindingIds = binding ? binding.ids : null;
+      const bindingWeights = binding ? binding.weights : null;
+      const bindingOffsets = binding ? binding.offsets : null;
+      const rigidOffsets = binding ? binding.rigidOffsets : null;
+      const tetIds = binding ? binding.tetIds : null;
+      const transportFrames = data.transportFrames;
+      let nodeFrames = null;
       for (let v = 0; v < data.count; v++) {
         const o = v * 4;
         let px = 0, py = 0, pz = 0;
@@ -2070,18 +2389,57 @@ export class XpbdBody {
           px += x[id3] * w; py += x[id3 + 1] * w; pz += x[id3 + 2] * w;
         }
         const v3 = v * 3;
-        this._bindingOffset(data,v,offset);
-        arr[v3] = px + offset.x;
-        arr[v3 + 1] = py + offset.y;
-        arr[v3 + 2] = pz + offset.z;
+        if (!binding) {
+          this._bindingOffset(data, v, offset);
+          arr[v3] = px + offset.x;
+          arr[v3 + 1] = py + offset.y;
+          arr[v3 + 2] = pz + offset.z;
+          continue;
+        }
+        const dx = bindingOffsets[v3], dy = bindingOffsets[v3 + 1], dz = bindingOffsets[v3 + 2];
+        if (dx * dx + dy * dy + dz * dz < 1e-24) {
+          arr[v3] = px; arr[v3 + 1] = py; arr[v3 + 2] = pz;
+          continue;
+        }
+        const ro = rigidOffsets[v];
+        if (ro !== 1) {
+          if (!nodeFrames) {
+            if (!this._bindingFramesValid) {
+              this._bindingNodeFrames = bindingNodeFrames(this.phys, binding, x, this._bindingNodeFrames);
+              this._bindingFramesValid = true;
+            }
+            nodeFrames = this._bindingNodeFrames;
+          }
+          const gradients = ro === 2 ? nodeFrames.rotations : nodeFrames.gradients;
+          let ox = 0, oy = 0, oz = 0;
+          for (let j = 0; j < 4; j++) {
+            const oo = bindingIds[o + j] * 9, w = bindingWeights[o + j];
+            ox += w * (gradients[oo] * dx + gradients[oo + 1] * dy + gradients[oo + 2] * dz);
+            oy += w * (gradients[oo + 3] * dx + gradients[oo + 4] * dy + gradients[oo + 5] * dz);
+            oz += w * (gradients[oo + 6] * dx + gradients[oo + 7] * dy + gradients[oo + 8] * dz);
+          }
+          arr[v3] = px + ox; arr[v3 + 1] = py + oy; arr[v3 + 2] = pz + oz;
+        } else {
+          const tet = tetIds[v];
+          let frame = transportFrames[tet];
+          if (!frame) frame = transportFrames[tet] = bindingFrame(this.phys, binding, x, tet);
+          const m = frame.R;
+          arr[v3] = px + m[0] * dx + m[1] * dy + m[2] * dz;
+          arr[v3 + 1] = py + m[3] * dx + m[4] * dy + m[5] * dz;
+          arr[v3 + 2] = pz + m[6] * dx + m[7] * dy + m[8] * dz;
+        }
       }
       attr.needsUpdate = true;
     }
+    __mark('positions');
     // Transform authored smooth skin normals with the same continuous physical
     // field used for attachment offsets. This is the affine normal law F^-T,
     // not a neighborhood blur of the rendered triangles.
+    // 【性能】求解降档时法线每两帧更新一次（位置仍逐帧），省掉 20k 顶点法线遍历的一半。
+    this._normalParity = !this._normalParity;
+    const skipNormalUpdate = Boolean(this._normalThrottle) && !this._normalParity;
     let needsNormalFallback = false;
-    for (const data of this.physicsData) {
+    if (!skipNormalUpdate) for (const data of this.physicsData) {
       if (data.isFace || data.isDeco || !data.bindingRestNormals || !data.binding) continue;
       if (!this._bindingFramesValid) {
         this._bindingNodeFrames = bindingNodeFrames(this.phys, data.binding, x, this._bindingNodeFrames);
@@ -2102,15 +2460,15 @@ export class XpbdBody {
             ry+=w*(rotations[o+3]*nx+rotations[o+4]*ny+rotations[o+5]*nz);
             rz+=w*(rotations[o+6]*nx+rotations[o+7]*ny+rotations[o+8]*nz);
           }
-          const length=Math.hypot(rx,ry,rz);
+          const length=Math.sqrt(rx*rx+ry*ry+rz*rz);
           if(length>1e-12){a[k]=rx/length;a[k+1]=ry/length;a[k+2]=rz/length;}
           else {a[k]=NaN;complete=false;}
           continue;
         }
         if (b.rigidOffsets[v] === 1) {
           const tet=b.tetIds[v];
-          let frame=data.transportFrames.get(tet);
-          if(!frame){frame=bindingFrame(this.phys,b,x,tet);data.transportFrames.set(tet,frame);}
+          let frame=data.transportFrames[tet];
+          if(!frame) frame=data.transportFrames[tet]=bindingFrame(this.phys,b,x,tet);
           const r=frame.R;
           a[k]=r[0]*nx+r[1]*ny+r[2]*nz;
           a[k+1]=r[3]*nx+r[4]*ny+r[5]*nz;
@@ -2123,7 +2481,7 @@ export class XpbdBody {
         let ry=(m02*m21-m01*m22)*nx+(m00*m22-m02*m20)*ny+(m01*m20-m00*m21)*nz;
         let rz=(m01*m12-m02*m11)*nx+(m02*m10-m00*m12)*ny+(m00*m11-m01*m10)*nz;
         const determinant=m00*(m11*m22-m12*m21)-m01*(m10*m22-m12*m20)+m02*(m10*m21-m11*m20);
-        const length=Math.hypot(rx,ry,rz), sign=determinant<0?-1:1;
+        const length=Math.sqrt(rx*rx+ry*ry+rz*rz), sign=determinant<0?-1:1;
         if(length>1e-12){a[k]=sign*rx/length;a[k+1]=sign*ry/length;a[k+2]=sign*rz/length;}
         else {a[k]=NaN;complete=false;}
       }
@@ -2131,12 +2489,13 @@ export class XpbdBody {
       if(!complete) needsNormalFallback=true;
     }
 
+    __mark('normals');
     for (const data of this.physicsData) {
       if (!data.isFace && !data.isDeco && (!data.binding || !data.bindingRestNormals)) needsNormalFallback=true;
     }
     // The physical field replaces every normal in a regular mesh. Retain the
     // old smoothing only when a degenerate field leaves a normal undefined.
-    if (needsNormalFallback) {
+    if (needsNormalFallback && !skipNormalUpdate) {
       for (let p = 0; p < this.physicsData.length; p++) {
         const d = this.physicsData[p];
         if (!d.isFace && !d.isDeco && !d.bindingRestNormals) d.mesh.geometry.computeVertexNormals();
@@ -2172,7 +2531,7 @@ export class XpbdBody {
       if (this.isDragging) {
         const a = this.grabLocal;
         const onAxis = a ? Math.hypot(a.x, a.z) < (this.bodyRadius || 3.2) * 0.03 : false;
-        const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+        const data = this._bodyData;
         const normals = data && data.mesh.geometry.attributes.normal;
         const local = this.grabMode === 'single' && normals && this._bumpMask;
         if (local) {
@@ -2206,7 +2565,8 @@ export class XpbdBody {
       }
   
     }
-    for (const data of this.physicsData) {
+    __mark('fallback');
+    if (!skipNormalUpdate) for (const data of this.physicsData) {
       if (data.isFace || data.isDeco || !data.bindingRestNormals || !data.binding) continue;
       const normal=data.mesh.geometry.attributes.normal, a=data.transportedNormals;
       if(data.transportedNormalsComplete) normal.array.set(a);
@@ -2216,6 +2576,7 @@ export class XpbdBody {
       normal.needsUpdate=true;
     }
 
+    __mark('copyNormals');
     // 网格线框跟着物理节点走（只在打开时更新，避免白算）
     if (this.wire && this.wire.visible) {
       const pairs = this.wireNodePairs;
@@ -2239,6 +2600,11 @@ export class XpbdBody {
       }
       this.wire.geometry.attributes.position.needsUpdate = true;
     }
+
+    __mark('wire');
+    // 果冻内馅（纯视觉配料）：跟着本体四面体节点一起变形
+    if (this.fillings) this.fillings.update(this);
+    __mark('fillings');
   }
 
   /**
@@ -2257,7 +2623,7 @@ export class XpbdBody {
    *   - 只往外撑：静置 / 晃盘时轮廓本来就比包络胖，函数什么都不做，
    */
   _applyEarRigid() {
-    const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const data = this._bodyData;
     if (!data || !data.isBodyMask) return;
     const dragging = this.isDragging;
     // 【第 59 轮】不再只在拖拽 / 拎起时生效。
@@ -2713,7 +3079,7 @@ export class XpbdBody {
    * 每帧扫一遍上顶点（约 2 万，只在拖拽期间）耗时可接受。
    */
   _smoothMeshTop(strength) {
-    const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const data = this._bodyData;
     if (!data) return;
     const geo = data.mesh.geometry;
     const attr = geo.attributes.position;
@@ -2778,7 +3144,7 @@ export class XpbdBody {
    * 避免收成数学尖点（尖点渲染时会闪). 体积由 _restoreMeshVolume 统一还回去。
    */
   _applyDropApex() {
-    const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const data = this._bodyData;
     if (!data) return;
     const attr = data.mesh.geometry.attributes.position;
     const arr = attr.array;
@@ -2884,7 +3250,7 @@ export class XpbdBody {
    *   物理网格的四面体剖分破坏它只是离散化误差。
    */
   _enforceAxisymmetry(strength) {
-    const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const data = this._bodyData;
     if (!data) return;
     const attr = data.mesh.geometry.attributes.position;
     const arr = attr.array;
@@ -3090,7 +3456,7 @@ export class XpbdBody {
    *   极点（r≈0）用法线朝上处理，避免除零。
    */
   _smoothLatheNormals(soften) {
-    const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const data = this._bodyData;
     if (!data) return;
     const geo = data.mesh.geometry;
     const pa = geo.attributes.position;
@@ -3219,7 +3585,7 @@ export class XpbdBody {
    *   每帧跑一次，配合轴对称为这三遍之后的最后一道整形。
    */
   _relaxRingHeights(gate) {
-    const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const data = this._bodyData;
     if (!data) return;
     const attr = data.mesh.geometry.attributes.position;
     const arr = attr.array;
@@ -3349,7 +3715,7 @@ export class XpbdBody {
    *   毛刺就消失了，轮廓仍是圆头。
    */
   _capApex(gate) {
-    const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const data = this._bodyData;
     if (!data) return;
     const attr = data.mesh.geometry.attributes.position;
     const arr = attr.array;
@@ -3457,7 +3823,7 @@ export class XpbdBody {
    *   松手后立刻退出，物理状态完全不动（只改渲染顶点）。
    */
   _reshapeNeck(gate) {
-    const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const data = this._bodyData;
     if (!data) return;
     const attr = data.mesh.geometry.attributes.position;
     const arr = attr.array;
@@ -3640,7 +4006,7 @@ export class XpbdBody {
    * @param {number} passes   迭代遍数
    */
   _blurNormals(strength, passes) {
-    const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const data = this._bodyData;
     if (!data) return;
     const geo = data.mesh.geometry;
     const nAttr = geo.attributes.normal;
@@ -3810,7 +4176,7 @@ export class XpbdBody {
    */
   _tidyNeckTip(strength) {
     if (this._tidyNeckOff) return;
-    const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const data = this._bodyData;
     if (!data) return;
     const attr = data.mesh.geometry.attributes.position;
     const arr = attr.array;
@@ -3872,7 +4238,7 @@ export class XpbdBody {
   }
 
   _blurMeshLocal(strength, passes) {
-    const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const data = this._bodyData;
     if (!data) return;
     const geo = data.mesh.geometry;
     const attr = geo.attributes.position;
@@ -3931,7 +4297,7 @@ export class XpbdBody {
    * @param {number} rMax     平滑半径（身体局部单位，到抓点的距离）
    */
   _smoothBumpRegion(strength, passes, rMax) {
-    const data = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const data = this._bodyData;
     const anchor = this.grabLocal;
     if (!data || !data.mesh || !anchor) return;
     const geo = data.mesh.geometry;
@@ -4072,7 +4438,7 @@ export class XpbdBody {
     // 现在只在「离盘沿还剩 3%」的薄层里起作用（3.63~3.74），
     // 静置轮廓（3.45）完全不碰，越沿的那部分照样被压回来。
     const softFrom = lim * 0.97;
-    const body = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const body = this._bodyData;
     if (!body || !body.mesh) return;
     const attr = body.mesh.geometry.attributes.position;
     const arr = attr.array;
@@ -4135,7 +4501,7 @@ export class XpbdBody {
    * 只改渲染顶点，不动求解器状态，所以不会注入任何速度、不影响手感。
    */
   _restoreMeshVolume(radialOnly) {
-    const body = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const body = this._bodyData;
     if (!body) return;
     if (!(this._restMeshVol > 1e-6)) return;
     const vol = this._meshVolume(body);
@@ -4251,7 +4617,7 @@ export class XpbdBody {
   _applyFallShape() {
     const e = this.fallStretch;
     if (Math.abs(e) < 2e-4) return;
-    const body = this.physicsData.find(d => !d.isFace && !d.isDeco);
+    const body = this._bodyData;
     if (!body) return;
     const arr = body.mesh.geometry.attributes.position.array;
     const n = body.count;

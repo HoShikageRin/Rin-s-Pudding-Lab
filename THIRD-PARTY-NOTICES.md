@@ -1,0 +1,100 @@
+> **Important Notice**
+> The original source code of this project is released under a **Non-Commercial Source-Available License** (see [LICENSE](./LICENSE)).
+> Any commercial use of this project's original code is prohibited.
+> Redistribution, repackaging, public hosting or sharing of this project's original code (modified or unmodified) to third parties is also prohibited, even for non-commercial use.
+>
+> The third-party components listed in this file (libraries, fonts, and assets) are **governed by their own original licenses** and are **not** subject to this project's restrictions. For example, three.js and Twemoji are themselves licensed for commercial use under their upstream licenses — that permission comes from their own terms, not from this project.
+
+
+
+# 第三方组件许可
+
+本项目通过 `index.html` 中的 import map，从 unpkg 以 CDN 方式加载 three.js r187（`three.webgpu.js`、`three.tsl.js` 以及 `examples/jsm/` 下的附加模块），并不在仓库内复制 three.js 源码。
+
+three.js 以 MIT 许可证发布，许可原文如下：
+
+```text
+The MIT License
+
+Copyright © 2010-2021 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+```text
+@license
+Copyright 2010-2021 Three.js Authors
+SPDX-License-Identifier: MIT
+```
+
+上游项目：<https://threejs.org/> · 源码：<https://github.com/mrdoob/three.js>
+
+## Twemoji
+
+本项目通过 `JS/twemoji.js` 从 jsDelivr CDN 加载 Twemoji 14.0.2 JavaScript 表情解析器，不在仓库内复制其代码或图片素材。JavaScript 文件地址：<https://cdn.jsdelivr.net/npm/twemoji@14.0.2/dist/twemoji.min.js>。Twemoji SVG 图片从 <https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/> 加载。
+
+名称及来源：Twemoji（Twitter Emoji），作者为 Twitter, Inc. 和其他贡献者；本项目使用的版本上游为 <https://github.com/twitter/twemoji/tree/v14.0.2>。JavaScript 代码采用 MIT License（官方许可：<https://github.com/twitter/twemoji/blob/v14.0.2/LICENSE>）；图片素材采用 Creative Commons Attribution 4.0 International（CC BY 4.0，官方许可：<https://github.com/twitter/twemoji/blob/v14.0.2/LICENSE-GRAPHICS>）。图像归属为 Twitter, Inc. 和其他贡献者，本项目通过 CDN 原样呈现这些图片，未修改图片。CC BY 4.0 许可全文及署名要求：<https://creativecommons.org/licenses/by/4.0/>。
+
+Twemoji JavaScript 代码的 MIT 许可原文如下：
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2020 Twitter, Inc and other contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+## 字体资源
+> 注意：本项目使用的字体文件/网页字体，**不属于项目MIT许可范围**，字体遵循各自独立授权协议。
+
+### 包图小白体
+- 授权：免费商用公益字体
+- 来源：包图网
+- 备注：网页项目内嵌入使用免费商用；不可单独提取字体文件进行二次分发、售卖。
+
+### 极影毁片圆
+- 作者：九阳飞羽 (ZeoSeven Fonts)
+- 授权：SIL Open Font License 1.1 (OFL-1.1)
+- 项目主页：https://fonts.zeoseven.com/items/190/
+- OFL协议官方：https://openfontlicense.org/
+
+### 濑户字体（Seto Font / 瀬戸フォント）
+- 作者：瀬戸のぞみ（Nozomi Seto）
+- 授权：SIL Open Font License 1.1 (OFL‑1.1)
+- 历史来源：原 OSDN 项目（现已下线）
+- OFL协议官方：https://openfontlicense.org/
+- 备注：支持中日文字，允许免费商用、修改分发；禁止单独售卖字体文件，遵循OFL‑1.1全部约束。原项目已于2014年后停止更新维护。
+

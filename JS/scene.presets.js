@@ -21,6 +21,7 @@ export const NOON_SKY_STOPS = [
 export const SCENE_PRESETS = [
   {
     id: 'sugarNoon',
+    exteriorBrightness: 1.0,
     weather: 'none',
     stars: false, moon: false, aurora: false, fog: 0, lightning: false,
     skyStops: NOON_SKY_STOPS,
@@ -34,6 +35,7 @@ export const SCENE_PRESETS = [
   },
   {
     id: 'strawberrySunset',
+    exteriorBrightness: 0.76,
     weather: 'none',
     stars: false, moon: false, aurora: false, fog: 0, lightning: false,
     skyStops: [
@@ -52,6 +54,7 @@ export const SCENE_PRESETS = [
   },
   {
     id: 'moonMochi',
+    exteriorBrightness: 0.28,
     weather: 'fireflies',
     stars: true, moon: true, aurora: false, fog: 0, lightning: false,
     skyStops: [
@@ -70,6 +73,7 @@ export const SCENE_PRESETS = [
   },
   {
     id: 'snowParfait',
+    exteriorBrightness: 0.92,
     weather: 'snow',
     stars: false, moon: false, aurora: false, fog: 0, lightning: false,
     skyStops: [
@@ -87,6 +91,7 @@ export const SCENE_PRESETS = [
   },
   {
     id: 'rainTruffle',
+    exteriorBrightness: 0.70,
     weather: 'rain',
     stars: false, moon: false, aurora: false, fog: 0, lightning: true,
     skyStops: [
@@ -105,6 +110,7 @@ export const SCENE_PRESETS = [
   },
   {
     id: 'sakuraDrift',
+    exteriorBrightness: 0.94,
     weather: 'petals',
     stars: false, moon: false, aurora: false, fog: 0, lightning: false,
     skyStops: [
@@ -123,6 +129,7 @@ export const SCENE_PRESETS = [
   },
   {
     id: 'auroraPudding',
+    exteriorBrightness: 0.24,
     weather: 'fireflies',
     stars: true, moon: false, aurora: true, fog: 0, lightning: false,
     skyStops: [
@@ -141,6 +148,7 @@ export const SCENE_PRESETS = [
   },
   {
     id: 'dawnMilk',
+    exteriorBrightness: 0.82,
     weather: 'none',
     stars: false, moon: false, aurora: false, fog: 0.55, lightning: false,
     skyStops: [

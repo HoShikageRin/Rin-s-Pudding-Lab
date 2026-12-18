@@ -3,8 +3,8 @@
  *
  * 设计目标：
  *   · 道具是「刚体」：受重力、会被甩飞、会滚、会和果冻互相碰撞
- *   · 使用各甜点的独立外形；物理使用共享尺寸的局部空间距离场。
- *     圆环保留孔洞，细棒参与碰撞，检测跟随道具旋转与缩放。
+ *   · 显示保留甜点细节；物理使用每种道具缓存一次的 26 平面外凸壳。
+ *     孔洞与凹槽被填平，细棒仍参与外形，检测跟随道具旋转与缩放。
  *   · 与果冻的碰撞：果冻表面物理节点 vs 道具解析体，双向冲量
  *     （果冻被压出坑、道具被弹开或被夹住），道具也会被果冻托住
  *
@@ -479,98 +479,39 @@ function mergeSimple(geos) {
   return out;
 }
 
-// All contact paths evaluate the same shape in local coordinates. Negative means inside.
+// A fixed 26-plane outer hull: render detail is scanned only on first creation
+// of a style. Intersecting these support planes gives at most 48 vertices.
+// Deliberately fills holes/creases; includes sticks, leaves and frosting tips.
+const COLLIDER_CACHE = new Map();
 function makeCollider(st, geo) {
-  const r = st.r, sy = st.sy ?? 1;
-  const ball = (x,y,z,cx,cy,cz,rx,ry=rx,rz=rx) => {
-    const q = Math.hypot((x-cx)/rx,(y-cy)/ry,(z-cz)/rz);
-    const q2 = Math.hypot((x-cx)/(rx*rx),(y-cy)/(ry*ry),(z-cz)/(rz*rz));
-    return q2 > 1e-9 ? q*(q-1)/q2 : -Math.min(rx,ry,rz);
-  };
-  const cylinder = (x,y,z,rad,half,cy=0) => {
-    const a = Math.hypot(x,z)-rad, b = Math.abs(y-cy)-half;
-    return Math.hypot(Math.max(a,0),Math.max(b,0))+Math.min(Math.max(a,b),0);
-  };
-  const capsule=(x,y,z,ax,ay,az,bx,by,bz,rad)=>{
-    const dx=bx-ax,dy=by-ay,dz=bz-az;
-    const t=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy+(z-az)*dz)/(dx*dx+dy*dy+dz*dz)));
-    return Math.hypot(x-ax-dx*t,y-ay-dy*t,z-az-dz*t)-rad;
-  };
-  const creamDistance=(x,y,z,rr,ys)=>{
-    const profile=[[-0.65,0.75],[-0.42,0.92],[-0.12,0.78],[0.20,0.60],[0.52,0.40],[0.82,0.16],[1.08,0]];
-    const yy=y/(rr*ys), xx=x-Math.max(0,y/rr-0.5)*rr*0.16;
-    let radius=0;
-    for(let i=1;i<profile.length;i++) if(yy<=profile[i][0]) {
-      const [ay,ar]=profile[i-1], [by,br]=profile[i];
-      const t=Math.max(0,Math.min(1,(yy-ay)/(by-ay))), s=t*t*(3-2*t);
-      radius=ar+(br-ar)*s; break;
-    }
-    const rad=rr*radius*(1+0.10*Math.cos(Math.atan2(z,xx)*6-y/rr*4));
-    return Math.max(Math.hypot(xx,z)-rad,-rr*0.65*ys-y,y-rr*1.08*ys);
-  };
-  let outline;
-  if (st.shape === 'star' || st.shape === 'heart') {
-    const shape = st.shape === 'star' ? roundedStarShape(5,r*1.12,r*0.5,r*0.13) : heartShape(r*1.15);
-    outline = shape.getPoints(12);
-    const bounds = new THREE.Box2().setFromPoints(outline), center = bounds.getCenter(new THREE.Vector2());
-    for (const p of outline) p.sub(center);
+  if (COLLIDER_CACHE.has(st.id)) return COLLIDER_CACHE.get(st.id);
+  const positions=geo.attributes.position, planes=[];
+  for(let x=-1;x<=1;x++) for(let y=-1;y<=1;y++) for(let z=-1;z<=1;z++) {
+    if(!x&&!y&&!z) continue;
+    const normal=new THREE.Vector3(x,y,z).normalize();let offset=-Infinity;
+    for(let i=0;i<positions.count;i++) offset=Math.max(offset,normal.x*positions.getX(i)+normal.y*positions.getY(i)+normal.z*positions.getZ(i));
+    planes.push({normal,offset});
   }
-  const distance = (x,y,z) => {
-    switch(st.shape) {
-      case 'torus': case 'donut':
-        return Math.hypot(Math.hypot(x,z)-r*(st.shape==='donut'?0.72:0.76),y)-r*0.30;
-      case 'lollipop':
-        return Math.min(ball(x,y,z,0,r*0.38,0,r*0.72,r*0.72,r*0.72*0.42),capsule(x,y,z,0,-r*1.38,0,0,-r*0.04,0,r*0.065));
-      case 'dango':
-        return Math.min(...[-1,0,1].map(i=>ball(x,y,z,0,i*r*0.34*1.72,0,r*0.34)),cylinder(x,y,z,r*0.055,r*0.775));
-      case 'capsule':
-        return Math.hypot(x, y-Math.max(-r*sy/2,Math.min(r*sy/2,y)), z)-r*0.52;
-      case 'cookie': return cylinder(x,y,z,r*0.95,r*0.18);
-      case 'macaron': return Math.min(cylinder(x,y,z,r*0.98,r*0.13),ball(x,y,z,0,r*0.13,0,r*0.98,r*0.30),ball(x,y,z,0,-r*0.13,0,r*0.98,r*0.30));
-      case 'strawberry': {
-        const taper = 0.78+0.22*Math.max(-1,Math.min(1,y/(r*sy)));
-        return ball(x,y,z,0,0,0,r*taper,r*sy,r*taper);
-      }
-      case 'cream': return creamDistance(x,y,z,r,sy);
-      case 'pudding': {
-        const h=r*0.675*sy, t=Math.max(0,Math.min(1,(y+h)/(2*h)));
-        return Math.max(Math.hypot(x,z)-r*(0.94-0.25*t),Math.abs(y)-h-r*0.045);
-      }
-      case 'cupcake': {
-        const t=Math.max(0,Math.min(1,(y/r+0.65)/0.78));
-        const cup=Math.max(Math.hypot(x,z)-r*(0.42+0.18*t)*(1+0.032*Math.cos(Math.atan2(z,x)*24)),Math.abs(y+r*0.26)-r*0.39);
-        return Math.min(cup,ball(x,y,z,0,r*0.13,0,r*0.59,r*0.59*0.32),creamDistance(x,y-r*0.63,z,r*0.63,0.94),ball(x,y,z,r*0.06,r*1.23,0,r*0.13));
-      }
-      case 'star': case 'heart': {
-        let d2=Infinity, inside=false;
-        for(let i=0,j=outline.length-1;i<outline.length;j=i++) {
-          const a=outline[i],b=outline[j],ex=b.x-a.x,ey=b.y-a.y;
-          const t=Math.max(0,Math.min(1,((x-a.x)*ex+(y-a.y)*ey)/(ex*ex+ey*ey || 1)));
-          d2=Math.min(d2,(x-a.x-ex*t)**2+(y-a.y-ey*t)**2);
-          if ((a.y>y)!==(b.y>y) && x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x) inside=!inside;
-        }
-        const a=Math.sqrt(d2)*(inside?-1:1)-r*0.07, b=Math.abs(z)-r*(st.shape==='star'?0.34:0.32);
-        return Math.hypot(Math.max(a,0),Math.max(b,0))+Math.min(Math.max(a,b),0);
-      }
-      default: {
-        let d=ball(x,y,z,0,0,0,r,r*sy,r);
-        if(st.id==='cherry') {
-          d=Math.min(d,capsule(x,y,z,0,r*0.89,0,r*0.02,r*1.15,0,r*0.04),capsule(x,y,z,r*0.02,r*1.15,0,r*0.16,r*1.43,r*0.015,r*0.04),capsule(x,y,z,r*0.16,r*1.43,r*0.015,r*0.30,r*1.52,r*0.03,r*0.04));
-          const a=0.22,dx=x-r*0.33,dy=y-r*1.43;
-          d=Math.min(d,ball(dx*Math.cos(a)-dy*Math.sin(a),dx*Math.sin(a)+dy*Math.cos(a),z,0,0,0,r*0.24,r*0.024,r*0.096));
-        }
-        return d;
-      }
-    }
-  };
-  const samples=[];
-  const pos=geo.attributes.position, seen=new Set();
-  // Surface samples provide symmetric prop contacts, including concave rings and thin sticks.
-  const stride=Math.max(1,Math.floor(pos.count/240));
-  for(let i=0;i<pos.count;i+=stride) {
-    const p=new THREE.Vector3().fromBufferAttribute(pos,i), key=[p.x,p.y,p.z].map(v=>v.toFixed(3)).join(',');
-    if (!seen.has(key)) { seen.add(key); samples.push(p); }
+  const samples=[], cross=new THREE.Vector3(), point=new THREE.Vector3(), seen=new Set();
+  for(let i=0;i<planes.length;i++) for(let j=i+1;j<planes.length;j++) for(let k=j+1;k<planes.length;k++) {
+    const a=planes[i],b=planes[j],c=planes[k];
+    cross.crossVectors(b.normal,c.normal);const det=a.normal.dot(cross);
+    if(Math.abs(det)<1e-8) continue;
+    point.copy(cross).multiplyScalar(a.offset).addScaledVector(cross.crossVectors(c.normal,a.normal),b.offset).addScaledVector(cross.crossVectors(a.normal,b.normal),c.offset).multiplyScalar(1/det);
+    if(planes.some(p=>p.normal.dot(point)>p.offset+1e-6)) continue;
+    const key=`${Math.round(point.x*1e6)},${Math.round(point.y*1e6)},${Math.round(point.z*1e6)}`;
+    if(!seen.has(key)){seen.add(key);samples.push(point.clone());}
   }
-  const radius=geo.boundingBox.getBoundingSphere(new THREE.Sphere()).radius + geo.boundingBox.getCenter(new THREE.Vector3()).length();
-  return { distance, samples, positions: geo.attributes.position, bounds: geo.boundingBox.clone(), radius };
+  // Unique edge directions complete SAT axes for arbitrarily rotated hulls.
+  const edges=[];
+  const uniqueDirection=(list,v)=>{v.normalize();if(v.x < -1e-7 || (Math.abs(v.x)<1e-7 && (v.y < -1e-7 || (Math.abs(v.y)<1e-7 && v.z<0))))v.negate();if(!list.some(e=>Math.abs(e.dot(v))>1-1e-7))list.push(v.clone());};
+  for(let i=0;i<samples.length;i++)for(let j=i+1;j<samples.length;j++) {
+    let shared=0;for(const p of planes)if(Math.abs(p.normal.dot(samples[i])-p.offset)<1e-6&&Math.abs(p.normal.dot(samples[j])-p.offset)<1e-6)shared++;
+    if(shared>=2) uniqueDirection(edges,new THREE.Vector3().subVectors(samples[j],samples[i]));
+  }
+  const axes=[];for(const p of planes)uniqueDirection(axes,p.normal.clone());
+  const distance=(x,y,z)=>{let d=-Infinity;for(const p of planes)d=Math.max(d,p.normal.x*x+p.normal.y*y+p.normal.z*z-p.offset);return d;};
+  const radius=Math.max(...samples.map(p=>p.length()));
+  const collider={planes,axes,edges,distance,samples,bounds:geo.boundingBox.clone(),radius};
+  COLLIDER_CACHE.set(st.id,collider);return collider;
 }

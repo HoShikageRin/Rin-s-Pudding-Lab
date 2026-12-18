@@ -211,55 +211,95 @@ function buildMushroomStool(out) {
   return { center: new THREE.Vector3(0, 1.05, 0), radius: 1.05 };
 }
 
-/** 糖果罐：玻璃罐 + 里面一堆彩色软糖 */
+/** Rounded open candy pot; its lid and contents have independent supports. */
 function buildCandyJar(out) {
   const g = new THREE.Group();
   g.name = 'decorCandyJar';
-  const glass = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.56, 0.62, 1.15, 24, 1, true),
-    new THREE.MeshPhysicalNodeMaterial({
-      color: 0xf4fbff,
-      roughness: 0.06,
-      metalness: 0,
-      transmission: 0.82,
-      thickness: 0.6,
-      ior: 1.45,
-      attenuationDistance: 3,
-      attenuationColor: new THREE.Color('#e6f7ff'),
-      side: THREE.DoubleSide,
-    }),
-  );
-  glass.position.y = 0.62;
-  glass.castShadow = true;
-  glass.receiveShadow = true;
-  g.add(glass);
-  const bottom = new THREE.Mesh(
-    roundedCylinder(0.62, 0.62, 0.10, 24),
-    new THREE.MeshPhysicalNodeMaterial({ color: 0xfff7ef, roughness: 0.12, transmission: 0.5, thickness: 0.4 }),
-  );
-  bottom.position.y = 0.05;
-  bottom.castShadow = true;
-  g.add(bottom);
-  const lid = new THREE.Mesh(
-    new THREE.SphereGeometry(0.62, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.5),
-    glossy(0xffd0df, 0.28),
-  );
-  lid.position.y = 1.18;
-  lid.scale.y = 0.5;
-  lid.castShadow = true;
+  // A continuous closed cross-section gives the opening a real inner wall.
+  const profile = [
+    [0, 0.045], [0.40, 0.045], [0.48, 0.05], [0.53, 0.08],
+    [0.555, 0.13], [0.56, 0.23], [0.552, 0.70], [0.535, 0.88],
+    [0.525, 0.96], [0.515, 0.985], [0.495, 0.995], [0.477, 0.985],
+    [0.468, 0.96], [0.475, 0.87], [0.49, 0.68], [0.495, 0.23],
+    [0.48, 0.15], [0.43, 0.12], [0, 0.12],
+  ].map(([r, y]) => new THREE.Vector2(r, y));
+  const curve = new THREE.SplineCurve(profile);
+  const body = new THREE.Mesh(new THREE.LatheGeometry(curve.getPoints(160), 48),
+    new THREE.MeshPhysicalNodeMaterial({ color: 0xfff1e5, roughness: 0.3,
+      metalness: 0, clearcoat: 0.65, clearcoatRoughness: 0.22 }));
+  body.name = 'candyJarBody';
+  body.castShadow = body.receiveShadow = true;
+  g.add(body);
+  const foot = new THREE.Mesh(roundedCylinder(0.47, 0.47, 0.065, 48), glossy(0xffcfdd, 0.36));
+  foot.name = 'candyJarFoot';
+  foot.position.y = 0.0325;
+  g.add(foot);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.495, 0.019, 12, 48), glossy(0xffc4d6, 0.32));
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.984;
+  g.add(rim);
+
+  const colors = [0xffb7ce, 0xffdf9c, 0xb5dfbd, 0xb4d9ef, 0xd7c5ed, 0xffccac];
+  const radius = 0.14;
+  const spacing = 0.283;
+  const candyGeo = new THREE.SphereGeometry(radius, 24, 18);
+  const centers = [[0, 0.93, 0]];
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3;
+    centers.push([Math.cos(a) * spacing, 0.93, Math.sin(a) * spacing]);
+  }
+  // Each upper sweet rests on a triangular pocket of three lower sweets.
+  const upperR = spacing / Math.sqrt(3);
+  const upperY = 0.93 + Math.sqrt((radius * 2) ** 2 - upperR ** 2);
+  for (const i of [0, 2, 4]) {
+    const a = (i + 0.5) * Math.PI / 3;
+    centers.push([Math.cos(a) * upperR, upperY, Math.sin(a) * upperR]);
+  }
+  centers.forEach(([x, y, z], i) => {
+    const candy = new THREE.Mesh(candyGeo, glossy(colors[i % colors.length], 0.4));
+    candy.name = 'jarCandy' + i;
+    candy.position.set(x, y, z);
+    candy.castShadow = candy.receiveShadow = true;
+    g.add(candy);
+  });
+
+  // The lid lies flat beside the pot, so it cannot lift the pot during restOn().
+  const lid = new THREE.Group();
+  lid.name = 'candyJarLid';
+  const disc = new THREE.Mesh(roundedCylinder(0.49, 0.49, 0.085, 48), glossy(0xffc7d9, 0.34));
+  disc.position.y = 0.0425;
+  lid.add(disc);
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 24), glossy(0xffd5e2, 0.34));
+  dome.scale.set(0.47, 0.095, 0.47);
+  dome.position.y = 0.078;
+  lid.add(dome);
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), glossy(0xffadca, 0.34));
+  knob.scale.set(0.09, 0.07, 0.09);
+  knob.position.y = 0.22;
+  lid.add(knob);
+  restOn(lid, 0);
+  lid.position.set(1.10, lid.position.y, 0.12);
   g.add(lid);
-  const candyCols = [0xffb0c7, 0xffe08a, 0x9fe3a8, 0xa9d8ff, 0xd3b6ff];
-  const candyGeo = new THREE.SphereGeometry(0.20, 24, 16);
-  for (let i = 0; i < 9; i++) {
-    const a = i * 2.3;
-    const r = 0.12 + (i % 3) * 0.15;
-    const c = new THREE.Mesh(candyGeo, matte(candyCols[i % candyCols.length], 0.35));
-    c.position.set(Math.cos(a) * r, 0.30 + (i % 4) * 0.18, Math.sin(a) * r);
-    c.castShadow = true;
-    g.add(c);
+
+  // A tiny face stays on the ceramic surface; no sweet protrudes through it.
+  for (const x of [-0.09, 0.09]) {
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), matte(0x79535b, 0.65));
+    eye.scale.set(0.017, 0.022, 0.009);
+    eye.position.set(x, 0.54, 0);
+    fitDetail(body, eye);
+    g.add(eye);
+    const cheek = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), matte(0xf3b1bd, 0.7));
+    cheek.scale.set(0.045, 0.024, 0.006);
+    cheek.position.set(x * 1.65, 0.47, 0);
+    fitDetail(body, cheek);
+    g.add(cheek);
   }
   out.push(g);
-  return { center: new THREE.Vector3(0, 0.62, 0), radius: 0.75 };
+  return { parts: [
+    { center: new THREE.Vector3(0, 0.40, 0), radius: 0.56 },
+    { center: new THREE.Vector3(0, 0.87, 0), radius: 0.48 },
+    { center: new THREE.Vector3(1.1, 0.08, 0.12), radius: 0.40 },
+  ] };
 }
 
 /** 薄荷盆栽：奶油花盆 + 一团圆滚滚的叶子 */
@@ -374,61 +414,139 @@ function buildMacaronTower(out) {
   return { center: new THREE.Vector3(0, 0.45, 0), radius: 0.55 };
 }
 
-/** 毛绒小兔：圆滚滚的抱抱玩偶 */
+/** A seated, sewn bunny: broad head, pear-shaped tummy and paws tucked into its sides. */
 function buildPlushBunny(out) {
   const g = new THREE.Group();
   g.name = 'decorBunny';
-  const fur = matte(0xfff0f4, 0.85);
-  const inner = matte(0xffc9d9, 0.7);
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.52, 24, 16), fur);
-  body.position.y = 0.50;
-  body.scale.set(1, 0.94, 0.92);
-  body.castShadow = true;
-  body.receiveShadow = true;
+  const fur = matte(0xfff0e9, 0.88);
+  const pink = matte(0xeeb1bb, 0.88);
+  const cream = matte(0xfffaf1, 0.88);
+  const thread = matte(0x654c50, 0.88);
+  const ribbon = matte(0xd98ba6, 0.72);
+  const sphere = new THREE.SphereGeometry(1, 32, 24);
+  const puff = (name, material, position, scale, parent = g) => {
+    const mesh = new THREE.Mesh(sphere, material);
+    mesh.name = name;
+    mesh.position.set(...position);
+    mesh.scale.set(...scale);
+    parent.add(mesh);
+    return mesh;
+  };
+  // Taper the shoulders while keeping a broad, softly flattened seated bottom.
+  const bodyGeometry = sphere.clone();
+  const positions = bodyGeometry.attributes.position;
+  for (let i = 0; i < positions.count; i++) {
+    const y = positions.getY(i);
+    positions.setXYZ(i, positions.getX(i) * 0.51 * (1 - 0.22 * y),
+      y * 0.55, positions.getZ(i) * 0.43 * (1 - 0.12 * y));
+  }
+  bodyGeometry.computeVertexNormals();
+  const body = new THREE.Mesh(bodyGeometry, fur);
+  body.name = 'bunnyPearBody';
+  body.position.set(0, 0.56, -0.035);
   g.add(body);
-  // 小脚丫：让玩偶真正“坐”在地板上，而不是浮在空中
+  const head = puff('bunnyHead', fur, [0, 1.24, 0.055], [0.58, 0.51, 0.45]);
+
+  // Project each applique vertex onto its own support: no floating pink disks.
+  const applique = (name, surface, x, y, rx, ry, material, parent = g) => {
+    surface.updateWorldMatrix(true, false);
+    const geometry = new THREE.RingGeometry(0, 1, 40, 8);
+    const points = geometry.attributes.position;
+    const ray = new THREE.Raycaster();
+    const origin = new THREE.Vector3();
+    const inverseParent = new THREE.Matrix4().copy(parent.matrixWorld).invert();
+    const down = new THREE.Vector3(0, 0, -1);
+    for (let i = 0; i < points.count; i++) {
+      const px = points.getX(i), py = points.getY(i);
+      origin.set(x + px * rx, y + py * ry, 3).applyMatrix4(parent.matrixWorld);
+      ray.set(origin, down.clone().transformDirection(parent.matrixWorld));
+      const hit = ray.intersectObject(surface, false)[0];
+      if (!hit) throw new Error(`Bunny applique has no support: ${name}`);
+      const point = hit.point.clone().applyMatrix4(inverseParent);
+      point.z += 0.003 + 0.004 * (1 - Math.min(1, px * px + py * py));
+      points.setXYZ(i, point.x, point.y, point.z);
+    }
+    geometry.computeVertexNormals();
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = name;
+    parent.add(mesh);
+    return mesh;
+  };
+  applique('bunnyBellyPatch', body, 0, 0.49, 0.29, 0.33, cream);
   for (const s of [-1, 1]) {
-    const foot = new THREE.Mesh(new THREE.SphereGeometry(0.17, 24, 16), fur);
-    foot.position.set(s * 0.20, 0.10, 0.32);
-    foot.scale.set(1, 0.55, 1.3);
-    foot.castShadow = true;
-    g.add(foot);
+    const foot = puff('bunnyFoot', fur, [s * 0.285, 0.135, 0.30], [0.235, 0.135, 0.31]);
+    foot.rotation.y = s * 0.13;
+    // Arms overlap both shoulders and tummy; the ends turn inward in a little hug.
+    const arm = puff('bunnyHuggingPaw', fur, [s * 0.445, 0.66, 0.22], [0.185, 0.30, 0.19]);
+    arm.rotation.z = -s * 0.42;
+    applique('bunnyCheek', head, s * 0.32, 1.13, 0.10, 0.053, pink);
+    const eye = puff('bunnyEmbroideredEye', thread, [s * 0.175, 1.30, 0], [0.028, 0.038, 0.012]);
+    fitDetail(head, eye);
+    // Ellipsoid ears have padded rounded ends, wide roots buried in the head.
+    const earGroup = new THREE.Group();
+    earGroup.name = 'bunnyEar';
+    earGroup.position.set(s * 0.28, 1.59, -0.005);
+    earGroup.rotation.set(-0.08, 0, -s * (s < 0 ? 0.22 : 0.16));
+    g.add(earGroup);
+    const ear = puff('bunnyPaddedEar', fur, [0, 0.30, 0], [0.16, 0.49, 0.13], earGroup);
+    earGroup.updateWorldMatrix(true, true);
+    applique('bunnyPinkInnerEar', ear, 0, 0.34, 0.087, 0.34, pink, earGroup);
   }
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.37, 24, 16), fur);
-  head.position.y = 1.18;
-  head.castShadow = true;
-  g.add(head);
-  // 耳朵
-  const earGeo = new THREE.CapsuleGeometry(0.10, 0.34, 6, 12);
+  puff('bunnyTail', fur, [0.39, 0.30, -0.37], [0.18, 0.18, 0.17]);
+  const nose = puff('bunnyNose', pink, [0, 1.175, 0], [0.042, 0.028, 0.014]);
+  fitDetail(head, nose);
+  // Thin curved thread follows the real face, for a small embroidered W mouth.
+  const stitch = (name, coordinates, radius, material) => {
+    head.updateWorldMatrix(true, false);
+    const ray = new THREE.Raycaster();
+    const points = coordinates.map(([x, y]) => {
+      ray.set(new THREE.Vector3(x, y, 3), new THREE.Vector3(0, 0, -1));
+      const hit = ray.intersectObject(head, false)[0];
+      if (!hit) throw new Error('Bunny embroidery has no supporting face');
+      return hit.point.clone().add(new THREE.Vector3(0, 0, 0.005));
+    });
+    const mesh = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 16, radius, 6, false), material);
+    mesh.name = name;
+    g.add(mesh);
+  };
+  stitch('bunnyMouthStem', [[0, 1.16], [0, 1.13]], 0.006, thread);
   for (const s of [-1, 1]) {
-    const ear = new THREE.Mesh(earGeo, fur);
-    ear.position.set(s * 0.16, 1.68, -0.02);
-    ear.rotation.z = s * 0.22;
-    ear.rotation.x = -0.15;
-    ear.castShadow = true;
-    g.add(ear);
-    const earIn = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.26, 4, 10), inner);
-    earIn.position.set(s * 0.16, 1.68, 0.03);
-    earIn.rotation.z = s * 0.22;
-    earIn.rotation.x = -0.15;
-    g.add(earIn);
+    stitch('bunnySmile', [[0, 1.13], [s * 0.025, 1.108], [s * 0.052, 1.115], [s * 0.065, 1.133]], 0.006, thread);
   }
-  // 脸蛋 + 眼睛 + 鼻子
+
+  // A tiny padded fabric bow, with visible loop openings and two soft tails.
+  const bow = new THREE.Group();
+  bow.name = 'bunnyNeckBow';
+  bow.position.set(0, 0.91, 0.395);
+  g.add(bow);
   for (const s of [-1, 1]) {
-    const cheek = new THREE.Mesh(new THREE.SphereGeometry(0.09, 24, 16), inner);
-    cheek.position.set(s * 0.20, 1.08, 0.28);
-    cheek.scale.set(1, 0.65, 0.5);
-    g.add(cheek);
-    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.045, 24, 16), matte(0x4a3a3f, 0.3));
-    eye.position.set(s * 0.13, 1.24, 0.31);
-    g.add(eye);
+    const loopPoints = [[0.015, 0], [0.10, 0.065], [0.17, 0.045], [0.16, -0.025], [0.08, -0.035], [0.015, 0]]
+      .map(([x, y]) => new THREE.Vector3(s * x, y, Math.sin(x * 12) * 0.018));
+    const loop = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(loopPoints), 24, 0.028, 8, false), ribbon);
+    loop.name = 'bunnyBowLoop';
+    bow.add(loop);
+    const tail = puff('bunnyBowTail', ribbon, [s * 0.068, -0.09, -0.005], [0.036, 0.095, 0.017], bow);
+    tail.rotation.z = s * 0.32;
   }
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.045, 24, 16), inner);
-  nose.position.set(0, 1.14, 0.34);
-  nose.scale.set(1, 0.8, 0.6);
-  g.add(nose);
+  puff('bunnyBowKnot', ribbon, [0, 0, 0.02], [0.044, 0.042, 0.032], bow);
   out.push(g);
-  return { center: new THREE.Vector3(0, 0.95, 0), radius: 0.85 };
+  // Overlapping small spheres follow the stuffed parts, avoiding the empty halo
+  // that one large sphere would create around the narrow neck and long ears.
+  const parts = [
+    [0, 0.45, -0.035, 0.42], [0, 0.76, -0.035, 0.34],
+    [-0.13, 1.24, 0.055, 0.43], [0.13, 1.24, 0.055, 0.43],
+    [-0.445, 0.66, 0.22, 0.18], [0.445, 0.66, 0.22, 0.18],
+    [-0.285, 0.135, 0.19, 0.135], [-0.285, 0.135, 0.41, 0.135],
+    [0.285, 0.135, 0.19, 0.135], [0.285, 0.135, 0.41, 0.135],
+    [0.39, 0.30, -0.37, 0.16],
+  ].map(([x, y, z, radius]) => ({ center: new THREE.Vector3(x, y, z), radius }));
+  for (const ear of g.children.filter(child => child.name === 'bunnyEar')) {
+    ear.updateWorldMatrix(true, false);
+    for (const y of [0.14, 0.43]) {
+      parts.push({ center: ear.localToWorld(new THREE.Vector3(0, y, 0)), radius: 0.12 });
+    }
+  }
+  return { parts };
 }
 
 /** 牛奶瓶：奶油白瓶身 + 粉色瓶盖 */
@@ -437,7 +555,9 @@ function buildMilkBottle(out) {
   g.name = 'decorMilkBottle';
   const body = new THREE.Mesh(
     roundedCylinder(0.26, 0.28, 0.62, 20),
-    new THREE.MeshPhysicalNodeMaterial({ color: 0xfffaf2, roughness: 0.25, transmission: 0.15, thickness: 0.3 }),
+    // Milk is opaque. It must enter the opaque scene capture so the jelly
+    // refracts the whole bottle, rather than only its opaque cap and neck.
+    new THREE.MeshPhysicalNodeMaterial({ color: 0xfffaf2, roughness: 0.25, transmission: 0 }),
   );
   body.position.y = 0.31;
   body.castShadow = true;
@@ -877,7 +997,7 @@ export function buildRoomDecor(parent) {
   // Spread furniture across all four room quadrants, keeping the center clear.
   const layout = [
     { build: buildDonutCushion, pos: [-5.8, FLOOR, 3.0], rotY: -0.35 },
-    { build: buildMushroomStool, pos: [6.3, FLOOR, 1.4], rotY: 0.5 },
+    { build: buildMushroomStool, pos: [6.1, FLOOR, 3.7], rotY: 0.5 },
     { build: buildCandyJar, pos: [-6.4, FLOOR, -4.7], rotY: -0.6 },
     { build: buildMintPlant, pos: [-7.1, FLOOR, -1.4], rotY: 0.9 },
     { build: buildCakeTable, pos: [5.8, FLOOR, -3.3], rotY: 0.2 },
@@ -888,7 +1008,7 @@ export function buildRoomDecor(parent) {
     { build: buildLollipopStand, pos: [-6.4, FLOOR, 6.3], rotY: 0.25 },
     { build: buildCloudPillow, pos: [6.5, FLOOR, 5.8], rotY: -0.4 },
     { build: buildDaifuku, pos: [-4.3, FLOOR, -2.3], rotY: 0.3 },
-    { build: buildPuddingCup, pos: [6.5, FLOOR, -1.0], rotY: -0.5 },
+    { build: buildPuddingCup, pos: [6.2, FLOOR, -3.3], rotY: -0.5 },
     { build: buildStackingRings, pos: [5.5, FLOOR, -5.4], rotY: 0.2 },
     { build: buildCookiePlush, pos: [-1.6, FLOOR, 6.2], rotY: -0.25 },
     { build: buildFlowerClock, pos: [6.9, 5.15, ROOM.backZ], wall: true },
@@ -916,12 +1036,14 @@ export function buildRoomDecor(parent) {
         restOn(piece, FLOOR);
       }
       piece.updateWorldMatrix(true, true);
-      // The collision proxy follows the very same rotation and floor correction as its mesh.
+      // Each stuffed part follows the same rotation and floor correction as its mesh.
       if (coll) {
-        obstacles.push({
-          center: coll.center.clone().applyMatrix4(piece.matrixWorld),
-          radius: coll.radius * piece.getWorldScale(new THREE.Vector3()).x,
-        });
+        for (const part of coll.parts || [coll]) {
+          obstacles.push({
+            center: part.center.clone().applyMatrix4(piece.matrixWorld),
+            radius: part.radius * piece.getWorldScale(new THREE.Vector3()).x,
+          });
+        }
       }
       piece.traverse((child) => {
         if (child.isMesh) {

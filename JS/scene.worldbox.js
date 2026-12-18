@@ -21,7 +21,9 @@
  */
 
 import * as THREE from 'three';
+import { linearMipmap } from './tex.filters.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mix, texture, uniform, uv } from 'three/tsl';
 import { ROOM } from './scene.room.config.js';
 import { NOON_SKY_STOPS } from './scene.presets.js';
 import { createQuadField, makeSoftDotTexture, makeMoonTexture } from './scene.particles.js';
@@ -227,7 +229,7 @@ function makeSkyDomeTexture(anisotropy, stops = NOON_SKY_STOPS, opts = {}) {
     ctx.fill();
   }
 
-  const tex = new THREE.CanvasTexture(cv);
+  const tex = linearMipmap(new THREE.CanvasTexture(cv));
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;   // 横向接缝处首尾相接
   tex.wrapT = THREE.ClampToEdgeWrapping;
@@ -270,7 +272,7 @@ function makeGroundTexture(anisotropy) {
     ctx.fill();
   }
 
-  const tex = new THREE.CanvasTexture(cv);
+  const tex = linearMipmap(new THREE.CanvasTexture(cv));
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
@@ -330,24 +332,19 @@ export function buildWorldBox(o = {}) {
   const textures = [];
 
   // ---------- ① 天穹 ----------
-  // 【为什么要造新材质而不是改 map】MeshBasicNodeMaterial 在第一次渲染时
-  // 就把 texture 编进节点图；之后只改 material.map 贴图不会跟着换。
-  // 每次换场景重建一个小材质（几毫秒）比赌节点图重建的时机稳得多。
-  const makeSkyMaterial = (tex) => {
-    const m = new THREE.MeshBasicNodeMaterial({
-      map: tex,
-      side: THREE.BackSide,
-      fog: false,
-      depthWrite: false,      // 它是最远的一层：不写深度，永远被房间和景物盖住
-    });
-    // 【整体压一档】天空贴图是按 ACES 反推的，这里再乘一个中性灰做微调
-    m.color = new THREE.Color(0xFFFFFF);
-    return m;
-  };
-
+  // Blend two canvas maps in a fixed node graph so transitions do not recompile materials.
   let skyTex = makeSkyDomeTexture(anisotropy);
   textures.push(skyTex);
-  let skyMat = makeSkyMaterial(skyTex);
+  let skyTexB = makeSkyDomeTexture(anisotropy);
+  textures.push(skyTexB);
+  const skyBlend = uniform(0);
+  const skyMat = new THREE.MeshBasicNodeMaterial({
+    side: THREE.BackSide,
+    fog: false,
+    depthWrite: false,
+  });
+  skyMat.colorNode = mix(texture(skyTex, uv()).rgb, texture(skyTexB, uv()).rgb, skyBlend);
+  skyMat.color = new THREE.Color(0xFFFFFF);
   materials.push(skyMat);
 
   const skyGeo = new THREE.SphereGeometry(WORLD.radius, 48, 32);
@@ -465,6 +462,50 @@ export function buildWorldBox(o = {}) {
   let spin = 0.0012;
   let time = 0;
   let lastPreset = null;
+  let transition = null;
+  let initialized = false;
+  let colorsInitialized = false;
+  let colorTransition = false;
+  let currentBrightness = 1;
+  let skyTransition = null;
+  const transitionSeconds = 1.2;
+  const reduceMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const setSkyTarget = (preset, immediate = false) => {
+    const nextTex = makeSkyDomeTexture(anisotropy, preset.skyStops, { aurora: preset.aurora });
+    if (!initialized || immediate) {
+      skyTex.image = nextTex.image;
+      skyTexB.image = nextTex.image;
+      skyTex.needsUpdate = true;
+      skyTexB.needsUpdate = true;
+      nextTex.dispose();
+      skyBlend.value = 0;
+      skyTransition = null;
+      initialized = true;
+      return;
+    }
+
+    let currentCanvas = skyTex.image;
+    if (skyTransition) {
+      currentCanvas = document.createElement('canvas');
+      currentCanvas.width = skyTex.image.width;
+      currentCanvas.height = skyTex.image.height;
+      const ctx = currentCanvas.getContext('2d');
+      ctx.drawImage(skyTex.image, 0, 0);
+      ctx.globalAlpha = skyBlend.value;
+      ctx.drawImage(skyTexB.image, 0, 0);
+      ctx.globalAlpha = 1;
+      skyTex.image = currentCanvas;
+      skyTex.needsUpdate = true;
+    }
+
+    skyTex.image = currentCanvas;
+    skyTexB.image = nextTex.image;
+    skyTex.needsUpdate = true;
+    skyTexB.needsUpdate = true;
+    skyBlend.value = 0;
+    skyTransition = { elapsed: 0 };
+  };
 
   /**
    * 换一个场景预设：重建天穹贴图（带不带极光）、改三类材质的染色、开关星星月亮
@@ -473,43 +514,80 @@ export function buildWorldBox(o = {}) {
   function setPreset(preset) {
     if (!preset) return;
     spin = preset.skySpin == null ? 0.0012 : preset.skySpin;
-    // 同一个预设（比如只是改天气浓度）不用重画 2048×1024 的天空画布
-    if (lastPreset === preset) {
+    if (lastPreset === preset) return;
+    lastPreset = preset;
+    setSkyTarget(preset, reduceMotion);
+    const bright = preset.exteriorBrightness == null ? 1 : preset.exteriorBrightness;
+    const targets = {
+      ground: new THREE.Color(preset.groundTint == null ? 0xffffff : preset.groundTint),
+      hills: new THREE.Color(preset.hillTint == null ? 0xffffff : preset.hillTint),
+      brightness: bright,
+      stars: preset.stars ? 1 : 0,
+      moon: preset.moon ? 1 : 0,
+    };
+    if (!colorsInitialized || reduceMotion) {
+      groundMat.color.copy(targets.ground).multiplyScalar(bright);
+      hillMat.color.copy(targets.hills).multiplyScalar(bright);
+      currentBrightness = bright;
+      starMat.opacity = targets.stars * 0.85;
+      moonMat.opacity = targets.moon;
       stars.visible = !!preset.stars;
       moon.visible = !!preset.moon;
-      return;
+      transition = null;
+      colorTransition = false;
+      initialized = true;
+      colorsInitialized = true;
+    } else {
+        const current = {
+        ground: groundMat.color.clone().multiplyScalar(1 / currentBrightness),
+        hills: hillMat.color.clone().multiplyScalar(1 / currentBrightness),
+        brightness: currentBrightness, stars: starMat.opacity / 0.85, moon: moonMat.opacity,
+      };
+      stars.visible = !!preset.stars || current.stars > 0;
+      moon.visible = !!preset.moon || current.moon > 0;
+      transition = { elapsed: 0, current, targets };
+      colorTransition = true;
     }
-    lastPreset = preset;
-
-    // 天穹是程序化画布：颜色变了必须重画，旧贴图要顺手释放
-    const oldTex = skyTex;
-    skyTex = makeSkyDomeTexture(anisotropy, preset.skyStops, { aurora: preset.aurora });
-    const texIdx = textures.indexOf(oldTex);
-    if (texIdx >= 0) textures[texIdx] = skyTex;
-    oldTex.dispose();
-
-    const oldMat = skyMat;
-    skyMat = makeSkyMaterial(skyTex);
-    skyMat.color.set(preset.skyTint == null ? 0xffffff : preset.skyTint);
-    sky.material = skyMat;
-    const matIdx = materials.indexOf(oldMat);
-    if (matIdx >= 0) materials[matIdx] = skyMat;
-    oldMat.dispose();
-
-    groundMat.color.set(preset.groundTint == null ? 0xffffff : preset.groundTint);
-    hillMat.color.set(preset.hillTint == null ? 0xffffff : preset.hillTint);
-    stars.visible = !!preset.stars;
-    moon.visible = !!preset.moon;
     time = 0;
   }
 
   /** 轻微自转：天穹慢慢转（云会飘），星空转得更慢 */
   function update(dt) {
     if (!group.visible || !(dt > 0)) return;
-    time += dt;
-    sky.rotation.y += spin * dt;
+    const step = Math.min(dt, 0.1);
+    time += step;
+    if (colorTransition && transition) {
+      transition.elapsed = Math.min(transitionSeconds, transition.elapsed + step);
+      const x = transition.elapsed / transitionSeconds;
+      const t = x * x * (3 - 2 * x);
+      const { current, targets } = transition;
+      currentBrightness = current.brightness + (targets.brightness - current.brightness) * t;
+      groundMat.color.copy(current.ground).lerp(targets.ground, t).multiplyScalar(currentBrightness);
+      hillMat.color.copy(current.hills).lerp(targets.hills, t).multiplyScalar(currentBrightness);
+      starMat.opacity = 0.85 * (current.stars + (targets.stars - current.stars) * t);
+      moonMat.opacity = current.moon + (targets.moon - current.moon) * t;
+      if (transition.elapsed >= transitionSeconds) {
+        transition = null;
+        colorTransition = false;
+        stars.visible = !!lastPreset?.stars;
+        moon.visible = !!lastPreset?.moon;
+      }
+    }
+    if (skyTransition) {
+      skyTransition.elapsed = Math.min(transitionSeconds, skyTransition.elapsed + step);
+      const x = skyTransition.elapsed / transitionSeconds;
+      const t = x * x * (3 - 2 * x);
+      skyBlend.value = t;
+      if (skyTransition.elapsed >= transitionSeconds) {
+        skyTex.image = skyTexB.image;
+        skyTex.needsUpdate = true;
+        skyBlend.value = 0;
+        skyTransition = null;
+      }
+    }
+    sky.rotation.y += spin * step;
     stars.rotation.y = sky.rotation.y * 0.55;
-    if (stars.visible) starMat.opacity = 0.72 + 0.18 * Math.sin(time * 2.1);
+    if (stars.visible && !colorTransition) starMat.opacity = 0.72 + 0.18 * Math.sin(time * 2.1);
   }
 
   return {

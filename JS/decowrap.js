@@ -25,7 +25,9 @@
 //        果冻转身、扭转、被揪起时装饰都紧紧贴在皮肤上。
 // ============================================================
 import * as THREE from 'three';
-import { attribute, texture, uv, vec2, float, step } from 'three/tsl';
+import { makeLitOverlayMaterial } from './overlay.material.js';
+import { attribute, texture, uv, vec2, float, step, bumpMap } from 'three/tsl';
+import { deriveSurfaceMaps } from './surface.maps.js';
 
 /**
  * 造一层「直接画在皮肤上」的贴花网格 —— 和花纹印花层同一个做法。
@@ -75,9 +77,44 @@ function ensureRestPos(geo) {
 
 export function attachSurfaceDecal(bodyEntryMesh, tex, opts = {}) {
   if (!bodyEntryMesh || !bodyEntryMesh.geometry || !tex) return null;
-  ensureRestPos(bodyEntryMesh.geometry);
+  const bodyGeo = bodyEntryMesh.geometry;
+  ensureRestPos(bodyGeo);
   const mat = makeSurfaceDecalMaterial(tex, opts);
-  const mesh = new THREE.Mesh(bodyEntryMesh.geometry, mat);
+  // 【性能】贴花只画正面半球（restPos.z ≥ -0.02）且只画本体（isBody）。以前每次把
+  // 本体整份 39,808 个三角形（含整个背面和耳朵）过一遍片元再 alpha 丢弃，四个贴花层
+  // 就是 4×39,808 = 159k 个无效三角形。这里按同样的掩码预筛一份索引，顶点属性仍与
+  // 本体共享同一份 BufferAttribute，物理每帧写本体顶点时贴花自动同步，零额外上传。
+  let geom = bodyGeo;
+  try {
+    const rest = bodyGeo.attributes.restPos, isBody = bodyGeo.attributes.isBody;
+    const srcIndex = bodyGeo.index;
+    if (rest && srcIndex) {
+      let kept = bodyGeo.userData.__decalIndex;
+      if (!kept) {
+        const out = [];
+        const tc = Math.floor(srcIndex.count / 3);
+        for (let t = 0; t < tc; t++) {
+          const a = srcIndex.getX(t * 3), b = srcIndex.getX(t * 3 + 1), c = srcIndex.getX(t * 3 + 2);
+          const mz = Math.max(rest.getZ(a), rest.getZ(b), rest.getZ(c));
+          if (mz < -0.02) continue;
+          if (isBody && Math.max(isBody.getX(a), isBody.getX(b), isBody.getX(c)) <= 0.5) continue;
+          out.push(a, b, c);
+        }
+        kept = new Uint32Array(out);
+        bodyGeo.userData.__decalIndex = kept;
+      }
+      if (kept.length < srcIndex.count) {
+        const dg = new THREE.BufferGeometry();
+        for (const name in bodyGeo.attributes) dg.setAttribute(name, bodyGeo.attributes[name]);
+        dg.setIndex(new THREE.BufferAttribute(kept, 1));
+        dg.name = 'decal-filtered';
+        geom = dg;
+      }
+    }
+  } catch (e) {
+    geom = bodyGeo; // 任何意外都退回整份几何，视觉不受影响
+  }
+  const mesh = new THREE.Mesh(geom, mat);
   mesh.raycast = () => {};
   mesh.frustumCulled = false;
   mesh.renderOrder = opts.renderOrder == null ? 11 : opts.renderOrder;
@@ -87,12 +124,14 @@ export function attachSurfaceDecal(bodyEntryMesh, tex, opts = {}) {
 
 /** 皮肤贴花材质：在片元里用局部坐标算贴图 UV，只画正面半球、只画本体（不含耳朵） */
 export function makeSurfaceDecalMaterial(tex, opts = {}) {
-  const mat = new THREE.MeshBasicNodeMaterial({
+  const mat = makeLitOverlayMaterial({
     transparent: true,
     depthWrite: false,
     depthTest: true,
     alphaTest: 0.02,
-    side: THREE.DoubleSide,
+    // 贴花只显示 restPos.z > -0.02 的正面半球；三角形都是本体外表面朝外绕序，
+    // 用 FrontSide 即可，DoubleSide 会把同一片三角形多画一遍背面。
+    side: opts.frontOnly === false ? THREE.DoubleSide : THREE.FrontSide,
     polygonOffset: true,
     polygonOffsetFactor: -4,
     polygonOffsetUnits: -4,
@@ -115,6 +154,14 @@ export function makeSurfaceDecalMaterial(tex, opts = {}) {
     const u = p.x.sub(ux0).div(fw).add(0.5);
     const v = p.y.sub(uy0).div(fw).add(0.5);
     const sample = texture(tex, vec2(u, v));
+    // 同一张画稿派生出的高度 / 粗糙 / 法线图（半分辨率，按贴图缓存）。
+    // 高度图走 bumpMap 让颜料有一点点浮雕感；粗糙度图让画到的地方比空白略亮一点。
+    // 法线图也一并生成并挂在 tex.userData 上，供需要的材质直接取用。
+    const maps = deriveSurfaceMaps(tex, { key: 'surfaceDecalMaps' });
+    if (maps) {
+      mat.normalNode = bumpMap(texture(maps.height, vec2(u, v)), 0.55);
+      mat.roughnessNode = texture(maps.roughness, vec2(u, v)).r.mul(0.55).add(0.35);
+    }
     // 只保留正面：刚好在接缝处做一点点羽化，避免轮廓上出现硬切边
     const side = frontOnly ? step(float(-0.02), p.z) : float(1);
     const isBody = opts.bodyMask === false ? float(1) : attribute('isBody', 'float');
@@ -320,7 +367,7 @@ export function attachDecoWrap(bodyEntryMesh, tex) {
 
 /** 包裹层用的材质：透明、盖在表情层之上、不写深度 */
 export function makeWrapMaterial(tex) {
-  const mat = new THREE.MeshBasicNodeMaterial({
+  const mat = makeLitOverlayMaterial({
     map: tex,
     transparent: true,
     depthWrite: false,

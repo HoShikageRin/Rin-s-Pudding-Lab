@@ -233,7 +233,7 @@ function lzwCompress(indices, minCodeSize, tmp, scratch) {
  * @param {Uint8Array} opts.colors  size*3 的 RGB
  * @param {number} opts.size        调色板格数
  * @param {Uint8Array[]} opts.indices 每帧的调色板索引
- * @param {number} opts.delayCs     每帧延时（1/100 秒）
+ * @param {number|number[]} opts.delayCs 每帧延时（1/100 秒）；传数组则逐帧指定
  * @param {number} opts.loop        0 = 无限循环
  * @param {boolean} [opts.diff]     只写每帧「和上一帧不一样」的那块矩形（默认开）
  * @param {function} [opts.onFrame] 每压完一帧回调（异步，用来让出主线程）
@@ -316,7 +316,8 @@ export async function encodeGif(opts) {
     // 图形控制块：处置方式 1（保留上一帧），无透明色
     u8(0x21); u8(0xf9); u8(0x04);
     u8(0x04);
-    u16(delayCs);
+    const frameDelay = Array.isArray(delayCs) ? delayCs[f] : delayCs;
+    u16(Math.max(2, Math.min(65535, Math.round(frameDelay || 8))));
     u8(0x00);
     u8(0x00);
     // 图像描述符：无局部色表；差分帧只覆盖变化的那一块

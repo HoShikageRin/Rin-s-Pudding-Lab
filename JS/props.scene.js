@@ -15,6 +15,12 @@ const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _identityRotation = new THREE.Quaternion();
+const _contactLocal = new THREE.Vector3();
+const _contactNormal = new THREE.Vector3();
+const _contactQuat = new THREE.Quaternion();
+const _hullBestAxis = new THREE.Vector3();
+const _hullCross = new THREE.Vector3();
+const _hullDelta = new THREE.Vector3();
 
 /** 道具材质：糖果 / 果冻类用透射，硬糖 / 方糖用哑光 */
 function makePropMaterial(style) {
@@ -70,6 +76,9 @@ export class PropsScene {
     // 但这条按真实轮廓算的表面永远不会漏 —— 道具压到头顶时会被它托住。
     this.getBodySurfaceY = o.getBodySurfaceY || null;
     this.onImpact = o.onImpact || null;
+    // 房间家具的静态球体碰撞：道具不能穿过甜甜圈垫 / 蘑菇凳 / 糖果罐这些装饰。
+    // 返回空数组表示装饰被关掉（或这局没家具），就完全不算。
+    this.getDecor = o.getDecor || (() => []);
 
     /** @type {PropInstance[]} */
     this.list = [];
@@ -161,6 +170,13 @@ export class PropsScene {
       held: false,
       worldRadius: 0,
       worldHalfH: 0,
+      boundsCache: new THREE.Box3(),
+      boundsPosition: new THREE.Vector3(NaN,NaN,NaN),
+      boundsQuaternion: new THREE.Quaternion(NaN,NaN,NaN,NaN),
+      boundsScale: NaN,
+      worldHull: null,
+      inverseMatrix: new THREE.Matrix4(),
+      worldQuaternion: new THREE.Quaternion(),
     };
     inst.worldRadius = colliderR * inst.scale;
     inst.worldHalfH = colliderH * inst.scale;
@@ -212,13 +228,19 @@ export class PropsScene {
   update(dt) {
     if (!(dt > 0) || !Number.isFinite(dt)) return;
     dt = Math.min(dt, 0.10);
-    const maxSpeed = Math.max(0, ...this.list.map(p => p.vel.length()+p.angVel.length()*p.collider.radius*p.scale));
-    const feature = Math.min(0.06, ...this.list.map(p => p.style.r*p.scale*0.10));
+    // Avoid per-frame spread/map allocations; sleeping props still participate in
+    // pair/body contacts below, but do not need their own integration pass.
+    let maxSpeed = 0;
+    let feature = 0.06;
+    for (const p of this.list) {
+      maxSpeed = Math.max(maxSpeed, p.vel.length() + p.angVel.length() * p.collider.radius * p.scale);
+      feature = Math.min(feature, p.style.r * p.scale * 0.10);
+    }
     const steps = Math.min(256, Math.max(1, Math.ceil(dt*120), Math.ceil(maxSpeed*dt/Math.max(0.005,feature))));
     const h = dt/steps;
     for (let step=0;step<steps;step++) {
       for (const a of this.list) {
-        if (a.held) continue;
+        if (a.held || a.sleeping) continue;
         a.vel.y += this.Config.gravity*2.2*h;
         a.vel.multiplyScalar(Math.exp(-0.12*h));
         a.angVel.multiplyScalar(Math.exp(-0.5*h));
@@ -229,11 +251,16 @@ export class PropsScene {
           a.group.quaternion.premultiply(_q).normalize();
         }
         this._environment(a,h);
+        this._decor(a,h);
       }
       // Each unordered pair is visited once, after every prop has advanced.
       for (let i=0;i<this.list.length;i++) for (let j=i+1;j<this.list.length;j++) this._pair(this.list[i],this.list[j]);
       if (this.Config.propCollide !== false) this.collideBody(this.getBody(),h);
-      for (const a of this.list) if (!a.held) this._environment(a,h);
+      for (const a of this.list) {
+        if (a.held || a.sleeping) continue;
+        this._environment(a,h);
+        this._decor(a,h);
+      }
     }
     for (const a of this.list) this._settleVisual(a,dt);
   }
@@ -246,11 +273,27 @@ export class PropsScene {
   }
 
   _worldBounds(a) {
+    const position=a.group.position, rotation=a.group.quaternion;
+    if(a.boundsScale===a.scale && a.boundsPosition.equals(position) && a.boundsQuaternion.equals(rotation))return a.boundsCache;
     a.group.updateWorldMatrix(true,false);
-    const box=new THREE.Box3();
-    const positions=a.collider.positions;
-    for (let i=0;i<positions.count;i++) box.expandByPoint(_v2.fromBufferAttribute(positions,i).applyMatrix4(a.group.matrixWorld));
+    const box=a.boundsCache.makeEmpty();
+    // Only the cached outer hull is transformed, never the dense render mesh.
+    for(const point of a.collider.samples)box.expandByPoint(_v2.copy(point).applyMatrix4(a.group.matrixWorld));
+    a.boundsPosition.copy(position);a.boundsQuaternion.copy(rotation);a.boundsScale=a.scale;
+    a.inverseMatrix.copy(a.group.matrixWorld).invert();a.group.getWorldQuaternion(a.worldQuaternion);
+    a.worldHull=null;
     return box;
+  }
+
+  _worldHull(a) {
+    this._worldBounds(a);
+    if(a.worldHull)return a.worldHull;
+    const hull=a.hullCache || (a.hullCache={vertices:a.collider.samples.map(()=>new THREE.Vector3()),axes:a.collider.axes.map(()=>new THREE.Vector3()),edges:a.collider.edges.map(()=>new THREE.Vector3())});
+    for(let i=0;i<hull.vertices.length;i++)hull.vertices[i].copy(a.collider.samples[i]).applyMatrix4(a.group.matrixWorld);
+    a.group.getWorldQuaternion(_contactQuat);
+    for(let i=0;i<hull.axes.length;i++)hull.axes[i].copy(a.collider.axes[i]).applyQuaternion(_contactQuat);
+    for(let i=0;i<hull.edges.length;i++)hull.edges[i].copy(a.collider.edges[i]).applyQuaternion(_contactQuat);
+    a.worldHull=hull;return hull;
   }
 
   _environment(a,dt) {
@@ -281,46 +324,79 @@ export class PropsScene {
     a.sleeping=a.vel.lengthSq()+a.angVel.lengthSq()*0.03<0.004;
   }
 
-  // Outward normal always points from prop material toward the query point.
+  // Resolve against the same finite spherical furniture proxies used by the body.
+  _decor(a, dt) {
+    const obstacles = this.getDecor();
+    if (!obstacles?.length) return;
+    for (let pass=0;pass<3;pass++) {
+      let moved=false;
+      for (const ob of obstacles) {
+        const box=this._worldBounds(a);
+        const closest=ob.center.clone().clamp(box.min,box.max);
+        const normal=closest.sub(ob.center);
+        let distance=normal.length();
+        if(distance>=ob.radius) continue;
+        if(distance<1e-8) {
+          const center=box.getCenter(new THREE.Vector3());
+          normal.subVectors(center,ob.center);
+          if(normal.lengthSq()<1e-12) normal.set(0,1,0);
+          normal.normalize();
+          const extent=box.getSize(new THREE.Vector3()).multiplyScalar(.5);
+          distance=-(Math.abs(normal.x)*extent.x+Math.abs(normal.y)*extent.y+Math.abs(normal.z)*extent.z);
+        } else normal.multiplyScalar(1/distance);
+        a.group.position.addScaledVector(normal,ob.radius-distance+1e-5);
+        const vn=a.vel.dot(normal);
+        if(vn<0) a.vel.addScaledVector(normal,-vn*(1+Math.min(.28,a.bounce)));
+        const friction=Math.exp(-Math.max(0,dt)*a.friction*12);
+        a.angVel.multiplyScalar(friction);
+        a.sleeping=false;moved=true;
+      }
+      if(!moved) break;
+    }
+  }
+
+  // Signed distance to the cached convex hull; its support plane gives the
+  // contact normal directly, avoiding six extra distance evaluations.
   _contact(inst,worldPoint,margin=0) {
-    inst.group.updateWorldMatrix(true,false);
-    const local=inst.group.worldToLocal(worldPoint.clone());
-    const d=inst.collider.distance(local.x,local.y,local.z)*inst.scale;
-    if(d>=margin) return null;
-    const e=0.0001, f=inst.collider.distance;
-    const normal=new THREE.Vector3(
-      f(local.x+e,local.y,local.z)-f(local.x-e,local.y,local.z),
-      f(local.x,local.y+e,local.z)-f(local.x,local.y-e,local.z),
-      f(local.x,local.y,local.z+e)-f(local.x,local.y,local.z-e));
-    if(normal.lengthSq()<1e-12) normal.set(1,0,0);
-    normal.normalize().applyQuaternion(inst.group.getWorldQuaternion(new THREE.Quaternion()));
-    return {normal,depth:margin-d};
+    this._worldBounds(inst);
+    _contactLocal.copy(worldPoint).applyMatrix4(inst.inverseMatrix);
+    const localX=_contactLocal.x,localY=_contactLocal.y,localZ=_contactLocal.z;
+    let distance=-Infinity,best=null;
+    for(const plane of inst.collider.planes) {
+      const d=(plane.normal.x*localX+plane.normal.y*localY+plane.normal.z*localZ-plane.offset)*inst.scale;
+      if(d>distance){distance=d;best=plane.normal;}
+    }
+    if(distance>=margin)return null;
+    _contactNormal.copy(best).applyQuaternion(inst.worldQuaternion).normalize();
+    return {normal:_contactNormal.clone(),depth:margin-distance};
   }
 
   _pair(a,b) {
-    if(a.held && b.held) return;
-    if(a.group.position.distanceToSquared(b.group.position)>(a.collider.radius*a.scale+b.collider.radius*b.scale)**2) return;
-    let best=null;
-    // Surface samples are tested in both directions, preserving holes and concavities.
-    for(const [source,target,sign] of [[a,b,-1],[b,a,1]]) {
-      source.group.updateWorldMatrix(true,false);
-      for(const local of source.collider.samples) {
-        const world=source.group.localToWorld(local.clone());
-        const c=this._contact(target,world);
-        if(c && (!best || c.depth>best.depth)) best={depth:c.depth,normal:c.normal.multiplyScalar(sign)};
-      }
-    }
-    if(!best) return;
-    const n=best.normal, wa=a.held?0:1/Math.max(0.08,a.mass), wb=b.held?0:1/Math.max(0.08,b.mass), total=wa+wb;
-    const correction=Math.min(best.depth,0.25);
-    a.group.position.addScaledVector(n,-correction*wa/total);
-    b.group.position.addScaledVector(n,correction*wb/total);
+    if(a.held&&b.held)return;
+    if(a.group.position.distanceToSquared(b.group.position)>(a.collider.radius*a.scale+b.collider.radius*b.scale)**2)return;
+    const A=this._worldHull(a),B=this._worldHull(b),bestAxis=_hullBestAxis;
+    let minOverlap=Infinity;
+    const testAxis=axis=>{
+      const lenSq=axis.lengthSq();if(lenSq<1e-12)return true;axis.multiplyScalar(1/Math.sqrt(lenSq));
+      let amin=Infinity,amax=-Infinity,bmin=Infinity,bmax=-Infinity;
+      for(const p of A.vertices){const d=p.dot(axis);amin=Math.min(amin,d);amax=Math.max(amax,d);}
+      for(const p of B.vertices){const d=p.dot(axis);bmin=Math.min(bmin,d);bmax=Math.max(bmax,d);}
+      const overlap=Math.min(amax-bmin,bmax-amin);
+      if(overlap<=0)return false;
+      if(overlap<minOverlap){minOverlap=overlap;bestAxis.copy(axis);}
+      return true;
+    };
+    for(const axis of A.axes)if(!testAxis(axis))return;
+    for(const axis of B.axes)if(!testAxis(axis))return;
+    for(const ea of A.edges)for(const eb of B.edges){_hullCross.crossVectors(ea,eb);if(!testAxis(_hullCross))return;}
+    if(!Number.isFinite(minOverlap))return;
+    if(bestAxis.dot(_hullDelta.subVectors(b.group.position,a.group.position))<0)bestAxis.negate();
+    const n=bestAxis,wa=a.held?0:1/Math.max(0.08,a.mass),wb=b.held?0:1/Math.max(0.08,b.mass),total=wa+wb;
+    const correction=Math.min(minOverlap,0.25);
+    a.group.position.addScaledVector(n,-correction*wa/total);b.group.position.addScaledVector(n,correction*wb/total);
     const relative=_v.copy(b.vel).sub(a.vel).dot(n);
-    if(relative<0) {
-      const impulse=-(1+(a.bounce+b.bounce)*0.5)*relative/total;
-      a.vel.addScaledVector(n,-impulse*wa); b.vel.addScaledVector(n,impulse*wb);
-    }
-    a.sleeping=false; b.sleeping=false;
+    if(relative<0){const impulse=-(1+(a.bounce+b.bounce)*0.5)*relative/total;a.vel.addScaledVector(n,-impulse*wa);b.vel.addScaledVector(n,impulse*wb);}
+    a.sleeping=false;b.sleeping=false;
   }
 
   _bodySurfaceSamples(body) {
@@ -435,7 +511,7 @@ export class PropsScene {
       const projected=new Map();
       const maxNodeMotion=0.12/Math.max(0.1,body.group.scale.x,body.group.scale.y,body.group.scale.z);
       body._bindingFramesValid = false;
-      for(const data of body.physicsData || []) data.transportFrames?.clear();
+      for(const data of body.physicsData || []) data.transportFrames?.fill(undefined);
       const offsetPart=new THREE.Vector3();
       const candidateSamples=[];
       const groupBounds=new THREE.Box3(),groupSpan=new THREE.Vector3();
@@ -561,6 +637,7 @@ export class PropsScene {
       inst.group.position.add(delta);
       if(this.Config.propCollide!==false) this.collideBody(this.getBody(),1/(60*steps));
       for(const other of this.list) if(other!==inst) this._pair(inst,other);
+      this._decor(inst,1/(60*steps));
     }
 
     const moved = _v.copy(inst.group.position).sub(this.dragLast);
