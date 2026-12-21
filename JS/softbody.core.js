@@ -41,12 +41,17 @@ export function createSolver(raw) {
   // 把它顶回 0.1、约束又把它压回去，来回震荡，把整块果冻的可行性检查
   // 拖进「起点非法」分支，表现为极端软参数下戳击/摇盘的物理冻结。
   // 这些薄片的体积之和不到总体积的 0.1%，直接从体积类约束和可行性检查里剔除。
+  // 【修复】薄片判定的「均值」只用本体（bodyTetCount）来算，而且只对本体的四面体
+  // 生效。以前拿整块果冻（含耳朵/鹿角）的平均体积做门槛，鹿角分叉那些本来就细
+  // 的四面体体积远小于均值，会被全部标成薄片，于是体积约束和翻转保护全被跳过，
+  // 分叉一受力就翻面/塌掉。
+  const bodyTetCount = raw.bodyTetCount == null ? tetCount : Math.min(tetCount, raw.bodyTetCount);
   const sliverTet = new Uint8Array(tetCount);
   {
     let sum = 0;
-    for (let t = 0; t < tetCount; t++) sum += restVol[t];
-    const mean = tetCount ? sum / tetCount : 0;
-    if (mean > 0) for (let t = 0; t < tetCount; t++) if (restVol[t] < mean * 0.05) sliverTet[t] = 1;
+    for (let t = 0; t < bodyTetCount; t++) sum += restVol[t];
+    const mean = bodyTetCount ? sum / bodyTetCount : 0;
+    if (mean > 0) for (let t = 0; t < bodyTetCount; t++) if (restVol[t] < mean * 0.05) sliverTet[t] = 1;
   }
   const tetLambda = new Float64Array(tetCount);
   const compressionLambda = new Float64Array(tetCount);
@@ -153,6 +158,19 @@ export function createSolver(raw) {
   //
   // 数据来源：物理网格给出的 nodeDepth（0 = 表面，1 = 最深处）。
   const nodeDepth = raw.nodeDepth ? new Float64Array(raw.nodeDepth) : null;
+  // Optional per-node stiffness multiplier (smaller = stiffer): used for limbs
+  // that should stay rigid like horns/antlers while still colliding.
+  const nodeCompliance = raw.nodeComplianceScale ? new Float64Array(raw.nodeComplianceScale) : null;
+  const nodeFactor = new Float64Array(n).fill(1);
+  if (nodeCompliance) for (let i = 0; i < n; i++) {
+    const f = nodeCompliance[i];
+    if (Number.isFinite(f)) nodeFactor[i] = Math.max(0, Math.min(1, f));
+  }
+  const tetFactor = new Float64Array(tetCount).fill(1);
+  if (nodeCompliance) for (let t = 0; t < tetCount; t++) {
+    const j = t * 4;
+    tetFactor[t] = Math.min(nodeFactor[tets[j]], nodeFactor[tets[j + 1]], nodeFactor[tets[j + 2]], nodeFactor[tets[j + 3]]);
+  }
   const stiffScale = new Float64Array(n).fill(1);
 
   // 层次感的两个参数：
@@ -177,13 +195,22 @@ export function createSolver(raw) {
     }
     for (let e = 0; e < edgeCount; e++) {
       const a = edges[e * 2], b = edges[e * 2 + 1];
-      edgeStiffness[e] = stiffScale[a] + stiffScale[b];
+      // A limb's compliance factor scales its edges too; use the stricter end
+      // so an attachment edge between jelly and a stiff horn stays horn-like.
+      edgeStiffness[e] = (stiffScale[a] + stiffScale[b]) * Math.min(nodeFactor[a], nodeFactor[b]);
     }
     cachedEdgeAlphaE = NaN;
     cachedEdgeAlphaB = NaN;
   };
   if (nodeDepth) recomputeLayer();
-  else edgeStiffness.fill(2);
+  else {
+    for (let e = 0; e < edgeCount; e++) {
+      const a = edges[e * 2], b = edges[e * 2 + 1];
+      edgeStiffness[e] = 2 * Math.min(nodeFactor[a], nodeFactor[b]);
+    }
+    cachedEdgeAlphaE = NaN;
+    cachedEdgeAlphaB = NaN;
+  }
 
   /** 供外部（body）更新层次感配置（滑块拖动时调用） */
   function setLayering(softAmount, softFraction) {
@@ -193,6 +220,25 @@ export function createSolver(raw) {
     if (Math.abs(sa - layerSoft) < 1e-6 && Math.abs(sf - layerFrac) < 1e-6) return;
     layerSoft = sa; layerFrac = sf;
     recomputeLayer();
+  }
+
+  // Near-rigid appendages (ears, horns, antlers) are long chains of stiff
+  // constraints held to the body by a small root ring. With the low global
+  // iteration budget, Gauss-Seidel corrections die out along the chain and a
+  // part can fold flat under its own weight even when every local constraint
+  // is effectively rigid. Collect their constraints so each solve can give
+  // only those links extra local passes; ordinary jelly keeps its normal cost.
+  const stiffEdgeList = new Int32Array(edgeCount);
+  const stiffTetList = new Int32Array(tetCount);
+  let stiffEdgeCount = 0, stiffTetCount = 0;
+  if (nodeCompliance) {
+    for (let e = 0; e < edgeCount; e++) {
+      const a = edges[e * 2], b = edges[e * 2 + 1];
+      if (nodeFactor[a] < 0.999 || nodeFactor[b] < 0.999) stiffEdgeList[stiffEdgeCount++] = e;
+    }
+    for (let t = 0; t < tetCount; t++) {
+      if (!sliverTet[t] && tetFactor[t] < 0.999) stiffTetList[stiffTetCount++] = t;
+    }
   }
 
   // 表面绑定（每顶点 4 个节点 + 权重）
@@ -304,6 +350,14 @@ export function createSolver(raw) {
   let restTotalVol = 0;
   for (let t = 0; t < tetCount; t++) restTotalVol += restVol[t];
   if (!(restTotalVol > 1e-9)) restTotalVol = 1;
+  // Stiff appendages (horns, antlers) must not participate in the body-wide
+  // volume drift correction: they are NOT deformable jelly and would otherwise
+  // be scaled along with the body. Sum only ordinary tets.
+  let restFreeVol = 0;
+  if (nodeCompliance) {
+    for (let t = 0; t < tetCount; t++) if (tetFactor[t] >= 1) restFreeVol += restVol[t];
+    if (!(restFreeVol > 1e-9)) restFreeVol = restTotalVol;
+  } else restFreeVol = restTotalVol;
 
   // ---------- 工具 ----------
   function volumeOf(p1, p2, p3, p4) {
@@ -765,6 +819,17 @@ export function createSolver(raw) {
       v[i3] *= dampingLin;
       v[i3 + 1] *= dampingLin;
       v[i3 + 2] *= dampingLin;
+      // Near-rigid appendage nodes ring at the substep frequency after the
+      // extra local passes (tiny amplitude, but high speed that keeps the
+      // whole body awake forever). Damp that ringing a little more strongly
+      // where the node is stiffest, without touching ordinary jelly nodes.
+      const nf = nodeFactor[i];
+      if (nf < 0.999) {
+        const ringDamp = 1 - 0.10 * (1 - nf);
+        v[i3] *= ringDamp;
+        v[i3 + 1] *= ringDamp;
+        v[i3 + 2] *= ringDamp;
+      }
       prev[i3] = x[i3]; prev[i3 + 1] = x[i3 + 1]; prev[i3 + 2] = x[i3 + 2];
       x[i3] += v[i3] * dt;
       x[i3 + 1] += v[i3 + 1] * dt;
@@ -855,12 +920,14 @@ export function createSolver(raw) {
         let dLam = 0;
         if (C !== 0) {
           const lam = tetLambda[t];
-          const localAlpha = alphaV;
+          // Stiff appendage tets (horns, antlers) scale their compliance down
+          // so they stay nearly rigid while still colliding and moving with us.
+          const localAlpha = alphaV * tetFactor[t];
           dLam += (-C - localAlpha * lam) / (wSum + localAlpha);
           tetLambda[t] = lam + dLam;
         }
         if (C < 0 || lamC !== 0) {
-          const aComp = alphaCompression;
+          const aComp = alphaCompression * tetFactor[t];
           const next = Math.max(0, lamC + (-C - aComp * lamC) / (wSum + aComp));
           dLam += next - lamC;
           compressionLambda[t] = next;
@@ -919,6 +986,64 @@ export function createSolver(raw) {
       }
 
       __mark('edges');
+
+      // Extra local passes on the near-rigid appendage edge constraints
+      // collected above. Solving only these links keeps the trunk anchored to
+      // its root ring without paying for extra passes on the whole body; volume
+      // constraints stay in the regular iterations (tetFactor already stiffens
+      // their compliance). One extra volume pass per cycle keeps the tiny
+      // branch tets from being squeezed by the one-sided edge passes.
+      if (stiffEdgeCount || stiffTetCount) {
+        const extraPasses = p.stiffExtraPasses == null ? 6 : Math.max(0, p.stiffExtraPasses | 0);
+        for (let sp = 0; sp < extraPasses; sp++) {
+          if (sp < 2) {
+            for (let ti = 0; ti < stiffTetCount; ti++) {
+              const t = stiffTetList[ti];
+              const i0 = tets[t * 4], i1 = tets[t * 4 + 1], i2 = tets[t * 4 + 2], i3 = tets[t * 4 + 3];
+              const vol = tetGradients(i0, i1, i2, i3, _g);
+              const C = vol - restVol[t];
+              if (C === 0) continue;
+              const w0 = invMass[i0], w1 = invMass[i1], w2 = invMass[i2], w3 = invMass[i3];
+              let wSum = 0;
+              wSum += (_g[0] * _g[0] + _g[1] * _g[1] + _g[2] * _g[2]) * w0;
+              wSum += (_g[3] * _g[3] + _g[4] * _g[4] + _g[5] * _g[5]) * w1;
+              wSum += (_g[6] * _g[6] + _g[7] * _g[7] + _g[8] * _g[8]) * w2;
+              wSum += (_g[9] * _g[9] + _g[10] * _g[10] + _g[11] * _g[11]) * w3;
+              if (wSum < EPS) continue;
+              const localAlpha = alphaV * tetFactor[t];
+              const lam = tetLambda[t];
+              const dLam = (-C - localAlpha * lam) / (wSum + localAlpha);
+              if (dLam === 0) continue;
+              tetLambda[t] = lam + dLam;
+              const a = i0 * 3, b = i1 * 3, c = i2 * 3, d = i3 * 3;
+              const s0 = w0 * dLam, s1 = w1 * dLam, s2 = w2 * dLam, s3 = w3 * dLam;
+              x[a] += _g[0] * s0; x[a + 1] += _g[1] * s0; x[a + 2] += _g[2] * s0;
+              x[b] += _g[3] * s1; x[b + 1] += _g[4] * s1; x[b + 2] += _g[5] * s1;
+              x[c] += _g[6] * s2; x[c + 1] += _g[7] * s2; x[c + 2] += _g[8] * s2;
+              x[d] += _g[9] * s3; x[d + 1] += _g[10] * s3; x[d + 2] += _g[11] * s3;
+            }
+          }
+          for (let si = 0; si < stiffEdgeCount; si++) {
+            const e = stiffEdgeList[si];
+            const a = edges[e * 2], b = edges[e * 2 + 1];
+            const ax = x[a * 3], ay = x[a * 3 + 1], az = x[a * 3 + 2];
+            const dx = x[b * 3] - ax, dy = x[b * 3 + 1] - ay, dz = x[b * 3 + 2] - az;
+            const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (len < EPS) continue;
+            const nx = dx / len, ny = dy / len, nz = dz / len;
+            const C = len - restLen[e];
+            const wSum = edgeWeight[e];
+            if (wSum < EPS) continue;
+            const alphaLay = edgeAlpha[e];
+            const lam = edgeLambda[e];
+            const dLam = (-C - alphaLay * lam) / (wSum + alphaLay);
+            edgeLambda[e] = lam + dLam;
+            const sa = invMass[a] * dLam, sb = invMass[b] * dLam;
+            x[a * 3] -= nx * sa; x[a * 3 + 1] -= ny * sa; x[a * 3 + 2] -= nz * sa;
+            x[b * 3] += nx * sb; x[b * 3 + 1] += ny * sb; x[b * 3 + 2] += nz * sb;
+          }
+        }
+      }
       // Global volume is an XPBD constraint with actual tet gradients, not coordinate scaling.
       // 跑在最后一轮，且隔一个子步才跑一次：局部体积已守形，全局约束作为较慢的漂移修正即可。
       // 【性能】原来偶数轮+最后一轮都跑，iters=2 时等于每轮都跑；现在只跑最后一轮的一半子步，
@@ -928,7 +1053,7 @@ export function createSolver(raw) {
         volumeGradient.fill(0);
         let vol=0;
         for(let t=0;t<tetCount;t++) {
-          if(sliverTet[t]) continue;
+          if(sliverTet[t] || tetFactor[t] < 1) continue;
           const a=tets[t*4],b=tets[t*4+1],c=tets[t*4+2],d=tets[t*4+3];
           vol+=tetGradients(a,b,c,d,_g);
           const a3=a*3,b3=b*3,c3=c*3,d3=d*3;
@@ -949,7 +1074,7 @@ export function createSolver(raw) {
         // aggregate constraint is a compliant drift correction, not rigid pressure.
         const alpha=(p.volumeCompliance == null ? 0.02 : p.volumeCompliance)/(dt*dt);
         if(denom>EPS) {
-          const dl=(-(vol-restTotalVol)-alpha*globalVolumeLambda)/(denom+alpha);
+          const dl=(-(vol-restFreeVol)-alpha*globalVolumeLambda)/(denom+alpha);
           globalVolumeLambda+=dl;
           for(let i=0;i<n;i++) {
             const o=i*3, wi=invMass[i];
@@ -1373,18 +1498,39 @@ export function createSolver(raw) {
 
   // Material strain is invariant under rigid motion. A quiet but deformed
   // configuration must not become the next rest shape merely because it slowed.
+  // Tiny appendage cells (antler branch tips) are below the solver's visual
+  // resolution: an infinitesimal twist there produces huge relative strain
+  // numbers but no visible deformation, so ignore stretches/volumes smaller
+  // than a fraction of the body's own edge scale / total volume for sleep.
+  let _strainMicroFloor = 0;
   function getMaterialStrain() {
     let sum=0, maximum=0, count=0, minVolume=Infinity;
+    if (!(_strainMicroFloor > 0)) {
+      let lenSum = 0, lenNum = 0;
+      const limit = raw.bodyNodeCount == null ? n : Math.min(n, raw.bodyNodeCount);
+      for (let e = 0; e < edgeCount; e++) {
+        const a = edges[e*2], b = edges[e*2+1];
+        if (a < limit && b < limit && !raw.attachmentEdges?.has(e)) { lenSum += restLen[e]; lenNum++; }
+      }
+      _strainMicroFloor = (lenNum ? lenSum / lenNum : 1) * 0.04;
+    }
+    const microLen = _strainMicroFloor;
     for(let e=0;e<edgeCount;e++) {
       // Root links cross overlapping solids; near-zero rest lengths amplify a
       // tiny attachment displacement into large relative strain. They are not
       // material fibers. Actual stem/ear edges and every tet remain checked.
       if(raw.attachmentEdges?.has(e))continue;
       const a=edges[e*2]*3,b=edges[e*2+1]*3;
-      const strain=Math.abs(Math.hypot(x[a]-x[b],x[a+1]-x[b+1],x[a+2]-x[b+2])/restLen[e]-1);
-      sum+=strain*strain; maximum=Math.max(maximum,strain);count++;
+      const len=Math.hypot(x[a]-x[b],x[a+1]-x[b+1],x[a+2]-x[b+2]);
+      const strain=Math.abs(len/restLen[e]-1);
+      sum+=strain*strain;count++;
+      if(Math.abs(len-restLen[e])>microLen) maximum=Math.max(maximum,strain);
     }
-    for(let t=0;t<tetCount;t++) { if(sliverTet[t]) continue; minVolume=Math.min(minVolume,volumeOf(tets[t*4],tets[t*4+1],tets[t*4+2],tets[t*4+3])/restVol[t]); }
+    const microVol = restTotalVol * 1e-6;
+    for(let t=0;t<tetCount;t++) {
+      if(sliverTet[t] || restVol[t] < microVol) continue;
+      minVolume=Math.min(minVolume,volumeOf(tets[t*4],tets[t*4+1],tets[t*4+2],tets[t*4+3])/restVol[t]);
+    }
     return {rms:Math.sqrt(sum/Math.max(1,count)),max:maximum,minVolume};
   }
 
@@ -1429,7 +1575,7 @@ export function createSolver(raw) {
   }
 
   return {
-    x, v, mass, restPos, translateFrame,
+    x, v, mass, restPos, prev, translateFrame,
     substep, updateSurface, addImpulse, addLocalImpulse, setGrab, getMaxSpeed, getMaterialStrain, smoothNodes,
     preserveVolume, totalVolume, resetToRest, setLayering, pinAnchored,
     get stiffScale() { return stiffScale; },
@@ -1451,5 +1597,9 @@ export function createSolver(raw) {
     // 第 30 轮：两种拓扑的手感标定倍率（调试探针读它，确认换网格后
     // 软硬被重新对齐而不是随手漂移）
     get calibration() { return { edge: calEdge, tet: calTet, rest: calRest }; },
+    get nodeFactor() { return nodeFactor; },
+    get tetFactor() { return tetFactor; },
+    get edgeStiffness() { return edgeStiffness; },
+    get edgeAlpha() { return edgeAlpha; },
   };
 }

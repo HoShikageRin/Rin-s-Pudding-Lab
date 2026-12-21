@@ -1,12 +1,12 @@
 // 派生贴图计算 Worker：把五官/装饰贴图的「高度 / 粗糙度 / 法线」三张图
 // 的计算从主线程搬到 Worker，避免每次表情/眨眼重画时同步卡顿。
-// 输入：{ type:'derive', id, w, h, bitmap }（源画布的 ImageBitmap）
+// 输入：{ type:'derive', id, w, h, bitmap, reliefBitmap? }
+//   bitmap       源画布的 ImageBitmap
+//   reliefBitmap 可选的语义浮雕画布（与 emotion.js 的编码一致）：
+//                 G > 128 → 旧算法（alpha + 反亮度）；否则 R/255 为高度
 // 输出：{ id, w, h, height, roughness, normal }（三个 RGBA 缓冲，可转移）
-// 取值与 surface.maps.js 的同步实现一致；区别只是先把源图缩画到目标尺寸再读一次
-// （半分辨率 512 就是 1MB，而不是读整张 1024 的 4MB 再逐像素采样），
-// 逐像素两趟循环也改成单趟 + 行偏移缓存，单次明显更快。
 
-function derive(sd, w, h) {
+function derive(sd, rd, w, h) {
   const n = w * h;
   const hp = new Uint8ClampedArray(n * 4);
   const rp = new Uint8ClampedArray(n * 4);
@@ -15,7 +15,12 @@ function derive(sd, w, h) {
   for (let i = 0, j = 0; i < n; i++, j += 4) {
     const a = sd[j + 3] / 255;
     const lum = (0.299 * sd[j] + 0.587 * sd[j + 1] + 0.114 * sd[j + 2]) / 255;
-    let hv = a * 0.72 + a * (1 - lum) * 0.28;
+    let hv;
+    if (rd && rd[j + 1] <= 128) {
+      hv = rd[j] / 255;
+    } else {
+      hv = a * 0.72 + a * (1 - lum) * 0.28;
+    }
     if (hv < 0) hv = 0; else if (hv > 1) hv = 1;
     const g = (hv * 255 + 0.5) | 0;
     hp[j] = hp[j + 1] = hp[j + 2] = g; hp[j + 3] = 255;
@@ -50,7 +55,7 @@ function derive(sd, w, h) {
 self.onmessage = (ev) => {
   const msg = ev.data;
   if (!msg || msg.type !== 'derive') return;
-  const { id, w, h, bitmap } = msg;
+  const { id, w, h, bitmap, reliefBitmap } = msg;
   try {
     // 直接把源位图缩画到目标尺寸再读：省掉整张源图（1024²）的读取与二次采样
     const cv = new OffscreenCanvas(w, h);
@@ -58,7 +63,17 @@ self.onmessage = (ev) => {
     ctx.drawImage(bitmap, 0, 0, w, h);
     if (bitmap.close) bitmap.close();
     const sd = ctx.getImageData(0, 0, w, h).data;
-    const out = derive(sd, w, h);
+    let rd = null;
+    if (reliefBitmap) {
+      const rcv = new OffscreenCanvas(w, h);
+      const rctx = rcv.getContext('2d', { willReadFrequently: true });
+      // 浮雕通道不能被插值糊掉：惊讶眼的旧算法标记要整块保持原样
+      rctx.imageSmoothingEnabled = false;
+      rctx.drawImage(reliefBitmap, 0, 0, w, h);
+      if (reliefBitmap.close) reliefBitmap.close();
+      rd = rctx.getImageData(0, 0, w, h).data;
+    }
+    const out = derive(sd, rd, w, h);
     self.postMessage({ id, w, h, height: out.height, roughness: out.roughness, normal: out.normal },
       [out.height.buffer, out.roughness.buffer, out.normal.buffer]);
   } catch (e) {

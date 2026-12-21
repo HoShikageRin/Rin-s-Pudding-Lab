@@ -8,23 +8,51 @@
 // 默认按源图的一半分辨率生成，省显存；同一张贴图只算一次，挂在 tex.userData 上。
 import * as THREE from 'three';
 
-function makeHeightCanvas(srcCanvas, w, h) {
+// 高度图编码（与 emotion.js 的语义浮雕画布一致）：
+//   reliefCanvas 的 R 通道 = 语义高度：
+//     0   凹到底
+//     128 平（与果冻表面齐平）
+//     255 凸到顶
+//   reliefCanvas 的 G 通道 > 128 时，该像素沿用旧的「alpha + 反亮度」算法
+//     （惊讶眼 / 上传图片等，保证外观和以前一样）。
+//   没有 reliefCanvas 的普通贴图继续走旧算法。
+function makeHeightCanvas(srcCanvas, w, h, reliefCanvas) {
   const s = document.createElement('canvas');
   s.width = srcCanvas.width; s.height = srcCanvas.height;
   const sctx = s.getContext('2d', { willReadFrequently: true });
   sctx.drawImage(srcCanvas, 0, 0);
   const sd = sctx.getImageData(0, 0, s.width, s.height).data;
+  let rd = null;
+  if (reliefCanvas && reliefCanvas.width && reliefCanvas.height) {
+    const r = document.createElement('canvas');
+    r.width = reliefCanvas.width; r.height = reliefCanvas.height;
+    const rctx = r.getContext('2d', { willReadFrequently: true });
+    rctx.drawImage(reliefCanvas, 0, 0);
+    rd = rctx.getImageData(0, 0, r.width, r.height).data;
+  }
   const out = document.createElement('canvas'); out.width = w; out.height = h;
   const octx = out.getContext('2d');
   const img = octx.createImageData(w, h);
   const od = img.data;
   const sx = s.width / w, sy = s.height / h;
+  const rsx = rd ? reliefCanvas.width / w : 0, rsy = rd ? reliefCanvas.height / h : 0;
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const i = (Math.floor(y * sy) * s.width + Math.floor(x * sx)) * 4;
       const a = sd[i + 3] / 255;
       const lum = (0.299 * sd[i] + 0.587 * sd[i + 1] + 0.114 * sd[i + 2]) / 255;
-      const hv = Math.max(0, Math.min(1, a * 0.72 + a * (1 - lum) * 0.28));
+      let hv;
+      if (rd) {
+        const ri = (Math.floor(y * rsy) * reliefCanvas.width + Math.floor(x * rsx)) * 4;
+        if (rd[ri + 1] > 128) {
+          hv = a * 0.72 + a * (1 - lum) * 0.28;
+        } else {
+          hv = rd[ri] / 255;
+        }
+      } else {
+        hv = a * 0.72 + a * (1 - lum) * 0.28;
+      }
+      hv = Math.max(0, Math.min(1, hv));
       const j = (y * w + x) * 4;
       od[j] = od[j + 1] = od[j + 2] = Math.round(hv * 255); od[j + 3] = 255;
     }
@@ -217,16 +245,22 @@ function postDeriveJob(sourceTex, cached, seq, w, h) {
   if (!ud || ud.__surfaceBusy) return;
   ud.__surfaceBusy = true;
   _mapJobs.set(seq, { sourceTex, cached, w, h });
-  createImageBitmap(sourceTex.image).then((bitmap) => {
+  const reliefCanvas = ud.reliefCanvas || null;
+  const srcGrab = createImageBitmap(sourceTex.image);
+  const relGrab = reliefCanvas ? createImageBitmap(reliefCanvas) : Promise.resolve(null);
+  Promise.all([srcGrab, relGrab]).then(([bitmap, reliefBitmap]) => {
     if (ud.__surfaceMapSeq !== seq) {
       // 抓图的这一小段时间里画稿又变了：这张图已经过时，直接丢掉，按最新一版重来
       if (bitmap.close) bitmap.close();
+      if (reliefBitmap && reliefBitmap.close) reliefBitmap.close();
       _mapJobs.delete(seq);
       ud.__surfaceBusy = false;
       postDeriveJob(sourceTex, cached, ud.__surfaceMapSeq, w, h);
       return;
     }
-    worker.postMessage({ type: 'derive', id: seq, w, h, bitmap }, [bitmap]);
+    const transfer = [bitmap];
+    if (reliefBitmap) transfer.push(reliefBitmap);
+    worker.postMessage({ type: 'derive', id: seq, w, h, bitmap, reliefBitmap: reliefBitmap || null }, transfer);
   }).catch(() => {
     _mapJobs.delete(seq);
     ud.__surfaceBusy = false;
@@ -259,7 +293,8 @@ export function refreshDerivedMaps(sourceTex, opts = {}) {
     return true;
   }
   try {
-    const heightCanvas = makeHeightCanvas(img, w, h);
+    const relief = opts.relief || (sourceTex.userData && sourceTex.userData.reliefCanvas) || null;
+    const heightCanvas = makeHeightCanvas(img, w, h, relief);
     const roughCanvas = makeRoughCanvas(img, w, h);
     const normalCanvas = makeNormalCanvas(heightCanvas, w, h);
     const next = { height: heightCanvas, roughness: roughCanvas, normal: normalCanvas };
@@ -291,7 +326,8 @@ export function deriveSurfaceMaps(sourceTex, opts = {}) {
   const w = Math.max(2, Math.round(img.width * scale));
   const h = Math.max(2, Math.round(img.height * scale));
   try {
-    const heightCanvas = makeHeightCanvas(img, w, h);
+    const relief = opts.relief || (sourceTex.userData && sourceTex.userData.reliefCanvas) || null;
+    const heightCanvas = makeHeightCanvas(img, w, h, relief);
     const roughCanvas = makeRoughCanvas(img, w, h);
     const normalCanvas = makeNormalCanvas(heightCanvas, w, h);
     const maps = {

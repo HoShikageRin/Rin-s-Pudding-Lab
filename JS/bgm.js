@@ -36,7 +36,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 let active = null;
 
 export function createBgm({
-  url = './Audio/mian_uwu.m4a',
+  url = './assets/audio/mian_uwu.m4a',
   volume = 55,            // 0–100，默认 55
   fadeIn = 3.2,           // 进站淡入秒数
   fadeOut = 0.85,         // 关闭淡出秒数

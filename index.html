@@ -6,8 +6,9 @@
   <title data-i18n="page_title">星糖凛的果冻工坊</title>
   <meta name="description" content="星糖凛的果冻工坊：一坨在半透明陶瓷盘里晃动、可以被揪起来、会挤压回弹的实时软体果冻，附带表情、灯光、装饰物与摇盘互动。">
   <meta name="author" content="Hoshikage Rin星糖凛">
-  <link rel="icon" type="image/svg+xml" href="./icon.svg">
-  <link rel="apple-touch-icon" sizes="180x180" href="./icon-180.png">
+  <link rel="icon" type="image/svg+xml" href="./assets/icons/icon.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/icons/icon-180.png">
+  <link rel="preload" href="./assets/fonts/cjkFonts-allseto-v1.11-2.woff2" as="font" type="font/woff2" crossorigin>
   <meta name="theme-color" content="#710a50">
   <!-- Critical loading styles stay inline so the waiting screen needs no assets or modules. -->
   <style>
@@ -68,20 +69,20 @@
     }
   </style>
   <link rel="stylesheet" href="style.css">
-  <!-- Icons must not hold the waiting screen behind a slow CDN stylesheet. -->
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="assets/fontawesome/css/all.min.css">
   <!--
     渲染协议：WebGPU（three.js r187 WebGPURenderer + NodeMaterial）
     同一个 URL 同时注册成 `three` 与 `three/webgpu`，保证只加载一份模块实例；
     浏览器 / 显卡不支持 WebGPU 时 three 会自动回退到 WebGL2 后端（同一套 NodeMaterial 代码）。
+    依赖全部放在本地 assets/three/，页面运行时不请求任何外部 CDN。
   -->
   <script type="importmap">
     {
       "imports": {
-        "three": "https://unpkg.com/three@0.187.0/build/three.webgpu.js",
-        "three/webgpu": "https://unpkg.com/three@0.187.0/build/three.webgpu.js",
-        "three/tsl": "https://unpkg.com/three@0.187.0/build/three.tsl.js",
-        "three/addons/": "https://unpkg.com/three@0.187.0/examples/jsm/"
+        "three": "./assets/three/build/three.webgpu.js",
+        "three/webgpu": "./assets/three/build/three.webgpu.js",
+        "three/tsl": "./assets/three/build/three.tsl.js",
+        "three/addons/": "./assets/three/examples/jsm/"
       }
     }
   </script>
@@ -134,8 +135,7 @@
 
       <!-- ================= 1. 模型与外观 ================= -->
 
-
-      <details class="ui-group" open>
+<details class="ui-group" open>
         <summary><i class="fa-solid fa-cube"></i> <span data-i18n="group_model">模型与外观</span></summary>
         <div class="ui-group-content">
           <div class="ctrl">
@@ -168,6 +168,10 @@
             <select id="presetStyle">
               <option value="realistic" data-i18n="style_realistic">写实果冻 (透光高光)</option>
               <option value="toon" data-i18n="style_toon">三渲二 (卡通描边)</option>
+              <option value="glass" data-i18n="style_glass">水晶玻璃 (高透亮)</option>
+              <option value="matte" data-i18n="style_matte">布丁哑光 (软糯雾面)</option>
+              <option value="candy" data-i18n="style_candy">硬糖亮面 (糖果釉)</option>
+              <option value="crystal" data-i18n="style_crystal">彩虹水晶 (虹彩折光)</option>
             </select>
           </div>
 
@@ -200,7 +204,10 @@
         </div>
       </details>
 
-      <details class="ui-group" open>
+<details class="ui-group" open>
+        <summary><i class="fa-solid fa-face-grin"></i> <span data-i18n="group_expression_hub">表情</span></summary>
+        <div class="ui-group-content">
+          <details class="ui-subgroup" open>
         <summary><i class="fa-solid fa-face-smile"></i> <span data-i18n="group_expression">表情工坊</span></summary>
         <div class="ui-group-content">
           <div class="ctrl expr-block">
@@ -208,6 +215,9 @@
               <label data-i18n="expr_preset">表情预设</label>
               <button id="randomExpressionBtn" class="mini-btn" type="button">
                 <i class="fa-solid fa-shuffle"></i> <span data-i18n="expr_random">随机</span>
+              </button>
+              <button id="randomExpressionMixBtn" class="mini-btn" type="button">
+                <i class="fa-solid fa-shuffle"></i> <span data-i18n="expr_random_mix">表情随机搭配</span>
               </button>
             </div>
             <div id="expressionGrid" class="expr-holder"></div>
@@ -234,8 +244,7 @@
           </div>
         </div>
       </details>
-
-      <details class="ui-group">
+          <details class="ui-subgroup">
         <summary><i class="fa-solid fa-eye"></i> <span data-i18n="group_face_detail">表情细节</span></summary>
         <div class="ui-group-content">
           <div class="expr-block">
@@ -298,6 +307,14 @@
           </div>
 
           <div class="ctrl expr-block">
+            <label data-i18n="expr_wide_ring">惊讶眼皱纹</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggleWideRing">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="ctrl expr-block">
             <label data-i18n="expr_highlight_style">高光样式</label>
             <select id="highlightStyleSelect"></select>
           </div>
@@ -331,8 +348,7 @@
           </div>
         </div>
       </details>
-
-      <details class="ui-group">
+          <details class="ui-subgroup">
         <summary><i class="fa-solid fa-wand-sparkles"></i> <span data-i18n="group_face_deco">特效与配饰</span></summary>
         <div class="ui-group-content">
           <div class="ctrl expr-block">
@@ -343,6 +359,15 @@
               <option value="hearts" data-i18n="jelly_fx_hearts">爱心飘飘</option>
               <option value="bubbles" data-i18n="jelly_fx_bubbles">泡泡升起</option>
               <option value="petals" data-i18n="jelly_fx_petals">花瓣纷飞</option>
+              <option value="candies" data-i18n="jelly_fx_candies">糖果飘飘</option>
+              <option value="strawberries" data-i18n="jelly_fx_strawberries">草莓飘飘</option>
+              <option value="cherries" data-i18n="jelly_fx_cherries">樱桃果粒</option>
+              <option value="puddings" data-i18n="jelly_fx_puddings">迷你布丁</option>
+              <option value="marshmallows" data-i18n="jelly_fx_marshmallows">棉花糖云</option>
+              <option value="ribbons" data-i18n="jelly_fx_ribbons">蝴蝶结飞舞</option>
+              <option value="notes" data-i18n="jelly_fx_notes">音符轻舞</option>
+              <option value="confetti" data-i18n="jelly_fx_confetti">彩糖纸屑</option>
+              <option value="donuts" data-i18n="jelly_fx_donuts">甜甜圈环</option>
             </select>
           </div>
           <div class="props-hint" data-i18n="jelly_fx_hint">环绕果冻的动态特效，独立于表情；截图和录像也会保留。</div>
@@ -355,6 +380,15 @@
           <div class="expr-block">
             <label class="expr-subtitle" data-i18n="expr_accessories">小配饰</label>
             <div id="accessoryGrid" class="expr-grid expr-grid-effect"></div>
+          </div>
+
+          <div class="expr-block">
+            <button type="button" class="jelly-btn" id="randomFxBtn" style="padding:8px;font-size:12px;width:100%;margin-top:6px;">
+              <i class="fa-solid fa-shuffle"></i> <span data-i18n="expr_random_fx">随机特效</span>
+            </button>
+            <button type="button" class="jelly-btn" id="randomAccBtn" style="padding:8px;font-size:12px;width:100%;margin-top:6px;">
+              <i class="fa-solid fa-shuffle"></i> <span data-i18n="expr_random_acc">随机小饰品</span>
+            </button>
           </div>
 
           <div class="expr-block">
@@ -403,11 +437,22 @@
             <span id="valFaceY">0</span>
             <input type="range" id="sliderFaceY" min="-100" max="100" value="0">
           </div>
+
+          <div class="ctrl expr-block">
+            <button type="button" class="mini-btn" id="resetFaceTransformBtn" style="width:100%;padding:8px;font-size:12px;">
+              <i class="fa-solid fa-rotate-left"></i> <span data-i18n="expr_face_reset">表情位置大小重置</span>
+            </button>
+          </div>
+        </div>
+      </details>
         </div>
       </details>
 
-      <details class="ui-group" open>
+<details class="ui-group" open>
         <summary><i class="fa-solid fa-hand"></i> <span data-i18n="group_physics">果冻手感</span></summary>
+        <div class="ui-group-content">
+          <details class="ui-subgroup" open>
+        <summary><i class="fa-solid fa-hand"></i> <span data-i18n="group_physics_basic">基础手感</span></summary>
         <div class="ui-group-content">
           <div class="ctrl">
             <label data-i18n="physics_preset">物理预设</label>
@@ -517,12 +562,6 @@
           </div>
 
           <div class="ctrl">
-            <label data-i18n="swing_lock">摆动锁定</label>
-            <span id="valSwingLock">0</span>
-            <input type="range" id="sliderSwingLock" min="0" max="100" value="0">
-          </div>
-
-          <div class="ctrl">
             <label data-i18n="phys_layer_amount">软硬层次感 · 对比强度</label>
             <span id="valSoftLayerAmount">55</span>
             <input type="range" id="sliderSoftLayerAmount" min="0" max="90" value="55">
@@ -535,8 +574,7 @@
           </div>
         </div>
       </details>
-
-      <details class="ui-group">
+          <details class="ui-subgroup">
         <summary><i class="fa-solid fa-hand-pointer"></i> <span data-i18n="group_grab">抓取与拍打</span></summary>
         <div class="ui-group-content">
           <div class="ctrl" id="stretchRow">
@@ -574,77 +612,7 @@
           </div>
         </div>
       </details>
-
-      <details class="ui-group">
-        <summary><i class="fa-solid fa-ruler-combined"></i> <span data-i18n="group_scale">尺寸与盘子</span></summary>
-        <div class="ui-group-content">
-          <div class="ctrl">
-            <label data-i18n="scale_pudding">布丁大小</label>
-            <span id="valPuddingScale">100</span>
-            <input type="range" id="sliderPuddingScale" min="20" max="200" value="100">
-          </div>
-
-          <div class="ctrl">
-            <label data-i18n="scale_height">布丁高度</label>
-            <span id="valHeightScale">100</span>
-            <input type="range" id="sliderHeightScale" min="50" max="200" value="100">
-          </div>
-
-          <div class="ctrl">
-            <label data-i18n="scale_plate">底盘大小</label>
-            <span id="valPlateScale">100</span>
-            <input type="range" id="sliderPlateScale" min="50" max="300" value="100">
-          </div>
-
-          <div class="ctrl">
-            <label data-i18n="scale_plate_height">盘子高度</label>
-            <span id="valPlateHeight">0</span>
-            <input type="range" id="sliderPlateHeight" min="-60" max="120" value="0">
-          </div>
-
-          <div class="ctrl">
-            <label data-i18n="scale_plate_mat">盘子材质</label>
-            <select id="plateMaterialSelect">
-              <option value="ceramic" data-i18n="plate_mat_ceramic">陶瓷（推荐）</option>
-              <option value="porcelain" data-i18n="plate_mat_porcelain">白瓷</option>
-              <option value="matte" data-i18n="plate_mat_matte">哑光</option>
-            </select>
-          </div>
-
-          <div class="ctrl plate-pattern-toggle">
-            <label id="platePatternToggleLabel" for="togglePlatePattern" data-i18n="plate_pattern_on">盘子花纹</label>
-            <label class="toggle-switch">
-              <input type="checkbox" id="togglePlatePattern" aria-labelledby="platePatternToggleLabel" checked>
-              <span class="toggle-slider"></span>
-            </label>
-          </div>
-
-          <div class="ctrl">
-            <label id="platePatternLabel" for="platePatternSelect" data-i18n="plate_pattern_theme">甜点花纹</label>
-            <select id="platePatternSelect" aria-describedby="platePatternHint">
-              <option value="strawberry" data-i18n="plate_pattern_strawberry">草莓奶油</option>
-              <option value="cherry" data-i18n="plate_pattern_cherry">樱桃下午茶</option>
-              <option value="candy" data-i18n="plate_pattern_candy">糖果派对</option>
-              <option value="sakura" data-i18n="plate_pattern_sakura">樱花奶霜</option>
-              <option value="daisy" data-i18n="plate_pattern_daisy">雏菊花园</option>
-              <option value="lemon" data-i18n="plate_pattern_lemon">柠檬气泡</option>
-              <option value="blueberry" data-i18n="plate_pattern_blueberry">蓝莓果酱</option>
-              <option value="matcha" data-i18n="plate_pattern_matcha">抹茶时光</option>
-              <option value="stars" data-i18n="plate_pattern_stars">星月糖霜</option>
-              <option value="ribbon" data-i18n="plate_pattern_ribbon">蝴蝶结礼物</option>
-            </select>
-          </div>
-          <div class="props-hint" id="platePatternHint" data-i18n="plate_pattern_hint">花纹围在盘沿，关闭后恢复素色；不会改变果冻花纹。</div>
-
-          <div class="ctrl" id="frictionRow">
-            <label data-i18n="phys_friction">盘子 / 地板摩擦力</label>
-            <span id="valFriction">22</span>
-            <input type="range" id="sliderFriction" min="0" max="500" value="22">
-          </div>
-        </div>
-      </details>
-
-      <details class="ui-group">
+          <details class="ui-subgroup">
         <summary><i class="fa-solid fa-wave-square"></i> <span data-i18n="group_shake">摇晃盘子</span></summary>
         <div class="ui-group-content">
           <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
@@ -679,8 +647,13 @@
           </div>
         </div>
       </details>
+        </div>
+      </details>
 
-      <details class="ui-group">
+<details class="ui-group">
+        <summary><i class="fa-solid fa-gem"></i> <span data-i18n="group_material_hub">材质与配色</span></summary>
+        <div class="ui-group-content">
+          <details class="ui-subgroup">
         <summary><i class="fa-solid fa-gem"></i> <span data-i18n="group_material">材质与质感</span></summary>
         <div class="ui-group-content">
           <div class="ctrl">
@@ -782,8 +755,7 @@
           </div>
         </div>
       </details>
-
-      <details class="ui-group">
+          <details class="ui-subgroup">
         <summary><i class="fa-solid fa-candy-cane"></i> <span data-i18n="group_fillings">果冻内馅</span></summary>
         <div class="ui-group-content">
           <div class="ctrl filling-types">
@@ -831,8 +803,7 @@
           <div class="props-hint" data-i18n="fillings_hint">被冻在果冻胶体里的视觉配料，不参与碰撞，会跟着果冻一起拉伸、压缩和晃动</div>
         </div>
       </details>
-
-      <details class="ui-group">
+          <details class="ui-subgroup">
         <summary><i class="fa-solid fa-snowflake"></i> <span data-i18n="group_pattern">花纹与肌理</span></summary>
         <div class="ui-group-content">
           <div class="ctrl">
@@ -847,6 +818,10 @@
               <option value="smooth" data-i18n="skin_smooth">细腻平滑</option>
               <option value="gentle" data-i18n="skin_gentle">柔和起伏</option>
               <option value="light" data-i18n="skin_light">轻度起伏</option>
+              <option value="grain" data-i18n="skin_grain">细密颗粒</option>
+              <option value="ripple" data-i18n="skin_ripple">水波涟漪</option>
+              <option value="bubble" data-i18n="skin_bubble">气泡凹凸</option>
+              <option value="pebble" data-i18n="skin_pebble">鹅卵石纹</option>
             </select>
           </div>
 
@@ -874,8 +849,7 @@
           </div>
         </div>
       </details>
-
-      <details class="ui-group">
+          <details class="ui-subgroup">
         <summary><i class="fa-solid fa-palette"></i> <span data-i18n="group_color">颜色与渐变</span></summary>
         <div class="ui-group-content">
           <div class="ctrl">
@@ -912,7 +886,35 @@
                 <option value="cocoa" data-i18n="col_cocoa">可可 🍫</option>
                 <option value="milkTea" data-i18n="col_milkTea">奶茶 🧋</option>
               </optgroup>
+              <optgroup label="梦幻新色" data-i18n="color_group_new">
+                <option value="strawberryMilk" data-i18n="col_strawberryMilk">草莓牛奶 🍓</option>
+                <option value="blueSoda" data-i18n="col_blueSoda">蓝苏打 🥤</option>
+                <option value="peachSoda" data-i18n="col_peachSoda">蜜桃苏打 🍑</option>
+                <option value="lemonCream" data-i18n="col_lemonCream">柠檬奶油 🍋</option>
+                <option value="violet" data-i18n="col_violet">紫罗兰 🟣</option>
+                <option value="roseMilk" data-i18n="col_roseMilk">玫瑰牛奶 🌹</option>
+                <option value="oceanMint" data-i18n="col_oceanMint">薄荷海洋 🌊</option>
+                <option value="grapeSoda" data-i18n="col_grapeSoda">葡萄苏打 🍇</option>
+                <option value="bananaMilk" data-i18n="col_bananaMilk">香蕉牛奶 🍌</option>
+                <option value="mangoCream" data-i18n="col_mangoCream">芒果奶油 🥭</option>
+                <option value="cappuccino" data-i18n="col_cappuccino">卡布奇诺 ☕</option>
+                <option value="caramelPudding" data-i18n="col_caramelPudding">焦糖布丁 🍮</option>
+                <option value="chocoMint" data-i18n="col_chocoMint">巧克力薄荷 🍫</option>
+                <option value="nightSky" data-i18n="col_nightSky">夜空 🌌</option>
+                <option value="sunrise" data-i18n="col_sunrise">日出 🌅</option>
+                <option value="forest" data-i18n="col_forest">森林 🌲</option>
+                <option value="cottonCandy" data-i18n="col_cottonCandy">棉花糖 ☁️</option>
+                <option value="galaxy" data-i18n="col_galaxy">银河 ✨</option>
+                <option value="redVelvet" data-i18n="col_redVelvet">红丝绒 ❤️</option>
+                <option value="matchaMilk" data-i18n="col_matchaMilk">抹茶牛奶 🍵</option>
+              </optgroup>
             </select>
+          </div>
+
+          <div class="ctrl">
+            <button type="button" class="mini-btn" id="randomColorBtn" style="width:100%;padding:8px;font-size:12px;">
+              <i class="fa-solid fa-shuffle"></i> <span data-i18n="expr_random_color">颜色随机搭配</span>
+            </button>
           </div>
 
           <div class="ctrl">
@@ -948,8 +950,81 @@
           </div>
         </div>
       </details>
+        </div>
+      </details>
 
-      <details class="ui-group">
+<details class="ui-group">
+        <summary><i class="fa-solid fa-ruler-combined"></i> <span data-i18n="group_scene_hub">尺寸与场景</span></summary>
+        <div class="ui-group-content">
+          <details class="ui-subgroup">
+        <summary><i class="fa-solid fa-ruler-combined"></i> <span data-i18n="group_scale">尺寸与盘子</span></summary>
+        <div class="ui-group-content">
+          <div class="ctrl">
+            <label data-i18n="scale_pudding">布丁大小</label>
+            <span id="valPuddingScale">100</span>
+            <input type="range" id="sliderPuddingScale" min="20" max="200" value="100">
+          </div>
+
+          <div class="ctrl">
+            <label data-i18n="scale_height">布丁高度</label>
+            <span id="valHeightScale">100</span>
+            <input type="range" id="sliderHeightScale" min="50" max="200" value="100">
+          </div>
+
+          <div class="ctrl">
+            <label data-i18n="scale_plate">底盘大小</label>
+            <span id="valPlateScale">100</span>
+            <input type="range" id="sliderPlateScale" min="50" max="300" value="100">
+          </div>
+
+          <div class="ctrl">
+            <label data-i18n="scale_plate_height">盘子高度</label>
+            <span id="valPlateHeight">0</span>
+            <input type="range" id="sliderPlateHeight" min="-60" max="120" value="0">
+          </div>
+
+          <div class="ctrl">
+            <label data-i18n="scale_plate_mat">盘子材质</label>
+            <select id="plateMaterialSelect">
+              <option value="ceramic" data-i18n="plate_mat_ceramic">陶瓷（推荐）</option>
+              <option value="porcelain" data-i18n="plate_mat_porcelain">白瓷</option>
+              <option value="matte" data-i18n="plate_mat_matte">哑光</option>
+            </select>
+          </div>
+
+          <div class="ctrl plate-pattern-toggle">
+            <label id="platePatternToggleLabel" for="togglePlatePattern" data-i18n="plate_pattern_on">盘子花纹</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="togglePlatePattern" aria-labelledby="platePatternToggleLabel" checked>
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="ctrl">
+            <label id="platePatternLabel" for="platePatternSelect" data-i18n="plate_pattern_theme">甜点花纹</label>
+            <select id="platePatternSelect" aria-describedby="platePatternHint">
+              <option value="strawberry" data-i18n="plate_pattern_strawberry">草莓奶油</option>
+              <option value="cherry" data-i18n="plate_pattern_cherry">樱桃下午茶</option>
+              <option value="candy" data-i18n="plate_pattern_candy">糖果派对</option>
+              <option value="sakura" data-i18n="plate_pattern_sakura">樱花奶霜</option>
+              <option value="daisy" data-i18n="plate_pattern_daisy">雏菊花园</option>
+              <option value="lemon" data-i18n="plate_pattern_lemon">柠檬气泡</option>
+              <option value="blueberry" data-i18n="plate_pattern_blueberry">蓝莓果酱</option>
+              <option value="matcha" data-i18n="plate_pattern_matcha">抹茶时光</option>
+              <option value="stars" data-i18n="plate_pattern_stars">星月糖霜</option>
+              <option value="ribbon" data-i18n="plate_pattern_ribbon">蝴蝶结礼物</option>
+            </select>
+          </div>
+          <div class="props-hint" id="platePatternHint" data-i18n="plate_pattern_hint">花纹围在盘沿，关闭后恢复素色；不会改变果冻花纹。</div>
+
+          <div class="ctrl" id="frictionRow">
+            <label data-i18n="phys_friction">盘子 / 地板摩擦力</label>
+            <span id="valFriction">22</span>
+            <input type="range" id="sliderFriction" min="0" max="500" value="22">
+          </div>
+        </div>
+      </details>
+          <details class="ui-subgroup">
         <summary><i class="fa-solid fa-cubes-stacked"></i> <span data-i18n="group_props">场景道具</span></summary>
         <div class="ui-group-content">
           <div class="props-hint" data-i18n="props_hint">点一下加入场景 · 按住道具可以拖着走 · 道具会滚、会压进果冻里</div>
@@ -981,8 +1056,7 @@
           </div>
         </div>
       </details>
-
-      <details class="ui-group">
+          <details class="ui-subgroup">
         <summary><i class="fa-solid fa-cloud-sun"></i> <span data-i18n="group_window">窗外场景</span></summary>
         <div class="ui-group-content">
           <div class="ctrl">
@@ -1040,8 +1114,7 @@
           <div class="props-hint" data-i18n="window_hint">换个窗外风景 · 预设自带雨雪、极光、晨雾，浓度可以单独调</div>
         </div>
       </details>
-
-      <details class="ui-group">
+          <details class="ui-subgroup">
         <summary><i class="fa-solid fa-lightbulb"></i> <span data-i18n="group_light">房间灯光</span></summary>
         <div class="ui-group-content">
           <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
@@ -1082,6 +1155,12 @@
             <input type="range" id="sliderLightZ" min="-120" max="120" step="1" value="14">
           </div>
 
+          <div class="ctrl">
+            <button type="button" class="mini-btn" id="resetLightBtn" style="width:100%;padding:8px;font-size:12px;">
+              <i class="fa-solid fa-rotate-left"></i> <span data-i18n="expr_light_reset">光源位置重置</span>
+            </button>
+          </div>
+
           <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
             <label data-i18n="decor_on">房间装饰</label>
             <label class="toggle-switch">
@@ -1094,10 +1173,15 @@
           <div class="props-hint" data-i18n="decor_hint">甜甜圈垫、蘑菇凳、糖果罐会真的挡住果冻 —— 把它推上去会被压出凹陷</div>
         </div>
       </details>
+        </div>
+      </details>
 
-      <details class="ui-group">
+<details class="ui-group">
         <summary><i class="fa-solid fa-comment-dots"></i> <span data-i18n="group_interact">互动与声音</span></summary>
         <div class="ui-group-content">
+          <details class="ui-subgroup">
+            <summary><i class="fa-solid fa-volume-high"></i> <span data-i18n="group_voice">声音与台词</span></summary>
+            <div class="ui-group-content">
           <div class="expr-block">
             <label class="expr-subtitle" data-i18n="bgm_label">背景音乐</label>
             <div class="ctrl" style="display:flex;align-items:center;justify-content:space-between;">
@@ -1223,45 +1307,17 @@
             <div class="props-hint" data-i18n="speech_hint">开启后：待机、揪起来、戳一下都会冒出一句和当前情绪对得上的台词，声音会跟着念出来</div>
           </div>
 
-          <div class="ctrl expr-block">
+          </div>
+          </details>
+          <details class="ui-subgroup">
+            <summary><i class="fa-solid fa-hand-pointer"></i> <span data-i18n="group_react">互动反应</span></summary>
+            <div class="ui-group-content"><div class="ctrl expr-block">
             <label data-i18n="expr_auto_blink">自动眨眼</label>
             <label class="toggle-switch">
               <input type="checkbox" id="toggleAutoBlink" checked>
               <span class="toggle-slider"></span>
             </label>
           </div>
-
-          <div class="ctrl expr-block">
-            <label for="toggleCuteMotion" data-i18n="expr_cute_motion">卖萌小动作</label>
-            <label class="toggle-switch">
-              <input type="checkbox" id="toggleCuteMotion">
-              <span class="toggle-slider"></span>
-            </label>
-          </div>
-
-          <div class="ctrl expr-block">
-            <label for="cuteMotionStyleSelect" data-i18n="expr_cute_style">动作风格</label>
-            <select id="cuteMotionStyleSelect">
-              <option value="auto" data-i18n="expr_cute_auto">跟着表情自动挑</option>
-              <option value="bounce" data-i18n="expr_cute_bounce">上下轻弹</option>
-              <option value="sway" data-i18n="expr_cute_sway">左右摇摆</option>
-              <option value="hop" data-i18n="expr_cute_hop">偶尔蹦一下</option>
-              <option value="squash" data-i18n="expr_cute_squash">被压扁又松开</option>
-            </select>
-          </div>
-
-          <div class="ctrl expr-block">
-            <label for="sliderCuteAmp" data-i18n="expr_cute_amp">动作幅度</label>
-            <span id="valCuteAmp">100</span>
-            <input type="range" id="sliderCuteAmp" min="0.4" max="1.6" step="0.05" value="1">
-          </div>
-
-          <div class="ctrl expr-block">
-            <label for="sliderCuteFreq" data-i18n="expr_cute_freq">动作频率</label>
-            <span id="valCuteFreq">100</span>
-            <input type="range" id="sliderCuteFreq" min="0.5" max="2" step="0.05" value="1">
-          </div>
-          <div class="props-hint" data-i18n="expr_cute_hint">默认关闭；开启后它会隔一阵自己轻轻弹一下或晃一下，动作仍然受果冻物理和盘子约束，不会飘起来</div>
 
           <div class="ctrl expr-block">
             <label data-i18n="expr_poke_react">戳击反应</label>
@@ -1310,9 +1366,139 @@
             <select id="fallPresetSelect"></select>
           </div>
         </div>
+          </details>
+          <details class="ui-subgroup">
+            <summary><i class="fa-solid fa-wand-magic-sparkles"></i> <span data-i18n="group_cute">卖萌小动作</span></summary>
+            <div class="ui-group-content"><div class="ctrl expr-block">
+            <label for="toggleCuteMotion" data-i18n="expr_cute_motion">卖萌小动作</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggleCuteMotion">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="ctrl expr-block">
+            <label for="cuteMotionStyleSelect" data-i18n="expr_cute_style">动作风格</label>
+            <select id="cuteMotionStyleSelect">
+              <option value="auto" data-i18n="expr_cute_auto">跟着表情自动挑</option>
+              <option value="bounce" data-i18n="expr_cute_bounce">上下轻弹</option>
+              <option value="sway" data-i18n="expr_cute_sway">左右摇摆</option>
+              <option value="hop" data-i18n="expr_cute_hop">偶尔蹦一下</option>
+              <option value="slump" data-i18n="expr_cute_slump">软软塌一下</option>
+              <option value="shake" data-i18n="expr_cute_shake">生气短抖</option>
+              <option value="squash" data-i18n="expr_cute_squash">被压扁又松开</option>
+              <option value="nuzzle" data-i18n="expr_cute_nuzzle">左右蹭蹭</option>
+              <option value="poke" data-i18n="expr_cute_poke">轻轻戳一下</option>
+              <option value="boop" data-i18n="expr_cute_boop">正面顶顶</option>
+              <option value="spin" data-i18n="expr_cute_spin">原地转圈</option>
+              <option value="wiggle" data-i18n="expr_cute_wiggle">扭一扭</option>
+              <option value="jiggle" data-i18n="expr_cute_jiggle">轻轻抖两下</option>
+              <option value="stretch" data-i18n="expr_cute_stretch">伸懒腰</option>
+              <option value="wobble" data-i18n="expr_cute_wobble">左右晃荡</option>
+              <option value="ripple" data-i18n="expr_cute_ripple">波纹抖</option>
+              <option value="spring" data-i18n="expr_cute_spring">弹簧弹</option>
+              <option value="nod" data-i18n="expr_cute_nod">点点头</option>
+              <option value="shiver" data-i18n="expr_cute_shiver">颤一颤</option>
+              <option value="breathe" data-i18n="expr_cute_breathe">慢慢呼吸</option>
+              <option value="tickle" data-i18n="expr_cute_tickle">挠痒痒</option>
+              <option value="drum" data-i18n="expr_cute_drum">拍打节拍</option>
+              <option value="twist" data-i18n="expr_cute_twist">扭扭腰</option>
+              <option value="swirl" data-i18n="expr_cute_swirl">绕圈打转</option>
+              <option value="pop" data-i18n="expr_cute_pop">突然冒起</option>
+            </select>
+          </div>
+
+          <div class="ctrl expr-block">
+            <label for="sliderCuteAmp" data-i18n="expr_cute_amp">动作幅度</label>
+            <span id="valCuteAmp">100</span>
+            <input type="range" id="sliderCuteAmp" min="0.4" max="1.6" step="0.05" value="1">
+          </div>
+
+          <div class="ctrl expr-block">
+            <label for="sliderCuteFreq" data-i18n="expr_cute_freq">动作频率</label>
+            <span id="valCuteFreq">100</span>
+            <input type="range" id="sliderCuteFreq" min="0.5" max="2" step="0.05" value="1">
+          </div>
+
+          <div class="ctrl expr-block">
+            <label for="cuteMotionExprSelect" data-i18n="expr_cute_expr">动作表情切换</label>
+            <select id="cuteMotionExprSelect">
+              <option value="off" data-i18n="expr_cute_expr_off">不换表情</option>
+              <option value="soft" data-i18n="expr_cute_expr_soft">预设 · 软萌日常</option>
+              <option value="drama" data-i18n="expr_cute_expr_drama">预设 · 夸张演技</option>
+              <option value="random" data-i18n="expr_cute_expr_random">预设 · 随机换脸</option>
+              <option value="custom" data-i18n="expr_cute_expr_custom">自由搭配（逐条选）</option>
+              <option value="free" data-i18n="expr_cute_expr_free">自由变换（眼型/嘴型/眉毛分开选）</option>
+            </select>
+          </div>
+
+          <div id="cuteExprFreeWrap" style="display:none;margin:4px 0;">
+            <div class="ctrl expr-block">
+              <label for="cuteFreeEyeSelect" data-i18n="expr_eye_style">眼型</label>
+              <select id="cuteFreeEyeSelect"></select>
+            </div>
+            <div class="ctrl expr-block">
+              <label for="cuteFreeMouthSelect" data-i18n="expr_mouth_style">嘴型</label>
+              <select id="cuteFreeMouthSelect"></select>
+            </div>
+            <div class="ctrl expr-block">
+              <label for="cuteFreeBrowSelect" data-i18n="expr_brow_style">眉毛</label>
+              <select id="cuteFreeBrowSelect"></select>
+            </div>
+            <div class="props-hint" data-i18n="expr_cute_expr_free_hint">动作发生时临时换成这里选的五官；选「跟随预设」的部位保持原样</div>
+          </div>
+
+          <div class="ctrl expr-block">
+            <label for="sliderCuteExprHold" data-i18n="expr_cute_expr_hold">表情停留</label>
+            <span id="valCuteExprHold">1.5s</span>
+            <input type="range" id="sliderCuteExprHold" min="0.3" max="5" step="0.1" value="1.5">
+          </div>
+          <div class="props-hint" data-i18n="expr_cute_expr_hold_hint">动作开始时临时换上的表情会停留这么久，然后自动变回你原来选的表情</div>
+          <div id="cuteExprCustomWrap" style="display:none;max-height:210px;overflow-y:auto;border:1px solid rgba(180,140,120,0.25);border-radius:8px;padding:4px 8px;margin:4px 0;font-size:12px;"></div>
+
+          <div class="ctrl expr-block">
+            <label for="cuteMotionSfxSelect" data-i18n="expr_cute_sfx">动作音效</label>
+            <select id="cuteMotionSfxSelect">
+              <option value="auto" data-i18n="expr_cute_sfx_auto">跟着动作自动配</option>
+              <option value="off" data-i18n="expr_cute_sfx_off">不播放</option>
+              <option value="bubble" data-i18n="expr_cute_sfx_bubble">泡泡啵啵</option>
+              <option value="bell" data-i18n="expr_cute_sfx_bell">叮铃铃</option>
+              <option value="squish" data-i18n="expr_cute_sfx_squish">软糯咕叽</option>
+              <option value="chime" data-i18n="expr_cute_sfx_chime">八音盒</option>
+              <option value="drum" data-i18n="expr_cute_sfx_drum">小鼓点</option>
+              <option value="pop" data-i18n="expr_cute_sfx_pop">啵</option>
+              <option value="boing" data-i18n="expr_cute_sfx_boing">弹簧</option>
+              <option value="twinkle" data-i18n="expr_cute_sfx_twinkle">闪一闪</option>
+              <option value="marimba" data-i18n="expr_cute_sfx_marimba">小木琴</option>
+              <option value="harp" data-i18n="expr_cute_sfx_harp">小竖琴</option>
+              <option value="blip" data-i18n="expr_cute_sfx_blip">电子哔波</option>
+              <option value="splash" data-i18n="expr_cute_sfx_splash">水滴噗通</option>
+              <option value="clink" data-i18n="expr_cute_sfx_clink">玻璃叮当</option>
+              <option value="whoosh" data-i18n="expr_cute_sfx_whoosh">轻轻呼</option>
+              <option value="woodblock" data-i18n="expr_cute_sfx_woodblock">小木鱼</option>
+              <option value="frog" data-i18n="expr_cute_sfx_frog">小蛙鸣</option>
+              <option value="kiss" data-i18n="expr_cute_sfx_kiss">啾咪</option>
+              <option value="purr" data-i18n="expr_cute_sfx_purr">呼噜呼噜</option>
+              <option value="random" data-i18n="expr_cute_sfx_random">随机混搭</option>
+            </select>
+          </div>
+
+          <div class="ctrl expr-block">
+            <label for="sliderCuteSfxVol" data-i18n="expr_cute_sfx_vol">音效音量</label>
+            <span id="valCuteSfxVol">70</span>
+            <input type="range" id="sliderCuteSfxVol" min="0" max="100" step="1" value="70">
+          </div>
+          <div class="props-hint" data-i18n="expr_cute_hint">默认关闭；开启后它会隔一阵自己轻轻弹一下或晃一下，动作仍然受果冻物理和盘子约束，不会飘起来</div>
+
+          </div>
+          </details>
+        </div>
       </details>
 
-      <details class="ui-group">
+<details class="ui-group">
+        <summary><i class="fa-solid fa-screwdriver-wrench"></i> <span data-i18n="group_tools">工具与录制</span></summary>
+        <div class="ui-group-content">
+          <details class="ui-subgroup">
         <summary><i class="fa-solid fa-screwdriver-wrench"></i> <span data-i18n="group_debug">网格与显示</span></summary>
         <div class="ui-group-content">
           <div class="ctrl">
@@ -1360,8 +1546,7 @@
           </div>
         </div>
       </details>
-
-      <details class="ui-group">
+          <details class="ui-subgroup">
         <summary><i class="fa-solid fa-camera-retro"></i> <span data-i18n="group_capture">截图与录制</span></summary>
         <div class="ui-group-content">
           <div class="ctrl">
@@ -1412,10 +1597,10 @@
           <div class="props-hint" data-i18n="cap_hint">录 MP4 用浏览器自带的录像器（Edge / Chrome 直接出 mp4，其它浏览器会退回 webm）；GIF 是本地逐帧抓取再压缩，画幅更小、能贴到哪儿都能放</div>
         </div>
       </details>
+        </div>
+      </details>
 
-
-
-      <!-- 社媒链接区 -->
+<!-- 社媒链接区 -->
       <div class="footer-links-wrapper">
         <div class="footer-title" data-i18n="follow_me">🐱 关注我 💖</div>
         <div class="footer-links-container">
@@ -1638,7 +1823,7 @@
       document.getElementById('langSelect').addEventListener('change', event => translate(event.target.value));
     })();
   </script>
-  <script type="module" src="./JS/twemoji.js"></script>
+  <script type="module" src="./JS/twemoji.js?v=2"></script>
   <script type="module">
     // 冷启动时 CDN（three.js）偶尔会慢一拍，浏览器就把整张模块图判成 “Failed to fetch”。
     // 这种情况重试一次基本就好；真正的语法/运行错误不重试，直接交给失败界面。

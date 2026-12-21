@@ -10,7 +10,21 @@ export function appendSoftParts(body, solids, center) {
   const indices = Array.from(body.indices), skinEdges = Array.from(body.skinEdges);
   const depth = Array.from(body.nodeDepth || new Float64Array(body.nodeCount));
   const invMass = Array.from(body.invMass), surface = new Set(body.surfaceIndices);
-  const bodyNodeCount = body.nodeCount, bodyTetCount = body.tetCount;
+  // Per-node compliance multiplier. 1 = ordinary jelly; a small value (e.g.
+  // .04) makes that limb effectively rigid while still colliding and moving
+  // with the body. Parts that do not ask for it repeat the default 1.
+  const bodyNodeCount = body.nodeCount;
+  // Keep this as a growing list: ear/antler nodes are appended below, and a
+  // fixed Float64Array sized to the body alone silently dropped every solid's
+  // compliance value (typed-array out-of-bounds writes are ignored), leaving
+  // the whole part at jelly softness.
+  const bodyScale = body.nodeComplianceScale || null;
+  const complianceScale = [];
+  for (let i = 0; i < bodyNodeCount; i++) {
+    const v = bodyScale ? bodyScale[i] : 1;
+    complianceScale.push(Number.isFinite(v) ? v : 1);
+  }
+  const bodyNodeCountBase = body.nodeCount, bodyTetCount = body.tetCount;
   const parts = new Map(), attachmentEdges = new Set(), attachmentPairs = new Set();
   const addAttachment = (ear, anchor, earX, earY, earZ) => {
     const lo = Math.min(ear, anchor), hi = Math.max(ear, anchor), key = `${lo},${hi}`;
@@ -68,6 +82,12 @@ export function appendSoftParts(body, solids, center) {
         if (!skinSeen.has(key)) { skinSeen.add(key); addEdge(a, b, true); }
       }
     }
+    const partScale = Number.isFinite(solid.complianceScale) ? Math.max(0, Math.min(1, solid.complianceScale)) : 1;
+    // A solid may pass a function instead of one constant, so its rigidity can
+    // decay smoothly from the root (stiff) to the free end (softer) without a
+    // step between neighbouring nodes.
+    const scaleAt = typeof solid.complianceScale === 'function' ? solid.complianceScale : null;
+    const nodeT = solid.nodeT || null;
     for (let i = 0; i < volumes.length; i++) {
       if (!(volumes[i] > 0)) throw new Error('Ear solid contains an unconnected node');
       // Preserve body density even in a tiny branch tip. Capping inverse mass
@@ -75,6 +95,8 @@ export function appendSoftParts(body, solids, center) {
       // the inversion barrier and repeatedly driving the entire body at rest.
       invMass.push(1 / (volumes[i] * referenceMass));
       depth.push(surface.has(i + nodeStart) ? 0 : 1);
+      const rawScale = scaleAt && nodeT ? scaleAt(nodeT[i]) : partScale;
+      complianceScale.push(Number.isFinite(rawScale) ? Math.max(0, Math.min(1, rawScale)) : partScale);
     }
     // Root patch links use a surrounding body tetrahedron, rather than a single
     // anchor. Their rest distances constrain all three translations and rotation
@@ -145,5 +167,6 @@ export function appendSoftParts(body, solids, center) {
     indices: Uint32Array.from(indices), skinEdges: Int32Array.from(skinEdges), skinEdgeCount: skinEdges.length / 2,
     surfaceIndices: Array.from(surface), surfaceNodeCount: surface.size,
     nodeDepth: Float64Array.from(depth), invMass: Float64Array.from(invMass),
+    nodeComplianceScale: Float64Array.from(complianceScale),
   };
 }

@@ -9,7 +9,7 @@ import { bindHeightBump } from './scene.bump.js';
 /**
  * 窗帘：挂在窗洞内侧的软萌两片式，可开可合。
  *
- *   · 布料贴图走 Texture/Curtains.webp（颜色）、Curtains_normal.webp（法线）、
+ *   · 布料贴图走 assets/textures/Curtains.webp（颜色）、Curtains_normal.webp（法线）、
  *     Curtains_roughness.webp（粗糙度），三张都是用户提供的布料照片；
  *   · 两片帘各自是一张会变形的网格：合上时摊平盖住窗洞，拉开时往两侧收拢、
  *     褶子变深，中间露出整扇窗；
@@ -112,13 +112,13 @@ function panelGeometry() {
   return geo;
 }
 
-export function createCurtains({ parent, basePath = './Texture/', physicsSegments = 7 } = {}) {
+export function createCurtains({ parent, basePath = './assets/textures/', physicsSegments = 7 } = {}) {
   const group = new THREE.Group();
   group.name = 'windowCurtains';
   const materials = [];
   const textures = [];
 
-  // 布料贴图：用户提供的三张（颜色 / 法线 / 粗糙度），放在 Texture/ 下。
+  // 布料贴图：用户提供的三张（颜色 / 法线 / 粗糙度），放在 assets/textures/ 下。
   // 三张图共用同一套等比例布料 UV，保持花纹、法线和粗糙度对齐。
   const loader = new THREE.TextureLoader();
   const map = linearMipmap(loader.load(basePath + 'Curtains.webp'));

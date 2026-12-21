@@ -16,9 +16,9 @@ export class PuddingAudio {
   constructor() {
     this.ctx = null;
     this.master = null;
-    this.ch = { slap: null, voice: null, idle: null, ambient: null, window: null };
-    this.enabled = { master: true, slap: true, voice: true, idle: true, ambient: true, window: true };
-    this.volume = { slap: 0.8, voice: 0.75, idle: 0.8, ambient: 0.6, window: 0.7 };
+    this.ch = { slap: null, voice: null, idle: null, ambient: null, window: null, cute: null };
+    this.enabled = { master: true, slap: true, voice: true, idle: true, ambient: true, window: true, cute: true };
+    this.volume = { slap: 0.8, voice: 0.75, idle: 0.8, ambient: 0.6, window: 0.7, cute: 0.7 };
     this.pitch = 1.0;              // 角色音音调总倍率（用户滑块）
     this.voiceDelay = 0.12;        // 角色声相对拍击声的延后（秒）
     this.noiseBuf = null;
@@ -44,7 +44,7 @@ export class PuddingAudio {
     this.master = this.ctx.createGain();
     this.master.gain.value = this.enabled.master ? 1 : 0;
     this.master.connect(this.ctx.destination);
-    for (const k of ['slap', 'voice', 'idle', 'ambient', 'window']) {
+    for (const k of ['slap', 'voice', 'idle', 'ambient', 'window', 'cute']) {
       const g = this.ctx.createGain();
       g.gain.value = this.enabled[k] ? this.volume[k] : 0;
       g.connect(this.master);
@@ -122,7 +122,7 @@ export class PuddingAudio {
   }
 
   _can(ch) {
-    if ((ch === 'voice' || ch === 'idle' || ch === 'slap') && this.jellyVisible && !this.jellyVisible()) return false;
+    if ((ch === 'voice' || ch === 'idle' || ch === 'slap' || ch === 'cute') && this.jellyVisible && !this.jellyVisible()) return false;
     return this.ctx && this.enabled.master && this.enabled[ch];
   }
 
@@ -301,16 +301,145 @@ export class PuddingAudio {
 
   playDoor(opening = true) {
     if (!this.ensure() || this.ctx.state !== 'running' || !this._can('ambient')) return false;
-    const ctx = this.ctx, at = ctx.currentTime + 0.01;
-    const osc = ctx.createOscillator(), gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(opening ? 230 : 140, at);
-    osc.frequency.exponentialRampToValueAtTime(opening ? 155 : 75, at + 0.17);
-    gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(0.04, at + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.23);
-    osc.connect(gain).connect(this.ch.ambient); osc.start(at); osc.stop(at + 0.25);
-    osc.onended = () => { osc.disconnect(); gain.disconnect(); };
+    const ctx = this.ctx, t = ctx.currentTime + 0.01;
+    const dest = this.ch.ambient;
+    const nodes = [], sources = [];
+    const rnd = (a, b) => a + Math.random() * (b - a);
+
+    // 门把 / 门舌的金属轻响：短促的带通噪声 + 一点三角波「嗒」
+    const latch = (start, level) => {
+      if (this.noiseBuf) {
+        const src = ctx.createBufferSource();
+        src.buffer = this.noiseBuf;
+        src.playbackRate.value = rnd(1.2, 1.6);
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass'; bp.frequency.value = rnd(1900, 2500); bp.Q.value = 2.2;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t + start);
+        g.gain.linearRampToValueAtTime(level, t + start + 0.003);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + start + 0.06);
+        src.connect(bp).connect(g).connect(dest);
+        src.start(t + start); src.stop(t + start + 0.09);
+        nodes.push(src, bp, g); sources.push(src);
+      }
+      const osc = ctx.createOscillator(), g2 = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(rnd(1350, 1650), t + start);
+      osc.frequency.exponentialRampToValueAtTime(820, t + start + 0.05);
+      g2.gain.setValueAtTime(0.0001, t + start);
+      g2.gain.linearRampToValueAtTime(level * 0.55, t + start + 0.004);
+      g2.gain.exponentialRampToValueAtTime(0.0001, t + start + 0.085);
+      osc.connect(g2).connect(dest);
+      osc.start(t + start); osc.stop(t + start + 0.1);
+      nodes.push(osc, g2); sources.push(osc);
+    };
+
+    // 铰链的「吱呀」声：锯齿波带着滑音穿过窄带通，做成一节一节起落的涩响。
+    // 两路略微错开频率，叠出老木门合页的摩擦质感；开门往上扬，关门往下落。
+    const creak = (start, dur, base, peak) => {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      const pts = new Float32Array(18);
+      for (let i = 0; i < pts.length; i++) {
+        const k = i / (pts.length - 1);
+        pts[i] = base * (opening ? (0.82 + 0.42 * k) : (1.18 - 0.34 * k)) * (1 + 0.045 * Math.sin(k * 34));
+      }
+      osc.frequency.setValueCurveAtTime(pts, t + start, dur);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = base * 2.7; bp.Q.value = 6.5;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + start);
+      g.gain.linearRampToValueAtTime(peak, t + start + dur * 0.2);
+      g.gain.linearRampToValueAtTime(peak * 0.45, t + start + dur * 0.42);
+      g.gain.linearRampToValueAtTime(peak * 0.9, t + start + dur * 0.62);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + start + dur);
+      osc.connect(bp).connect(g).connect(dest);
+      osc.start(t + start); osc.stop(t + start + dur + 0.02);
+      nodes.push(osc, bp, g); sources.push(osc);
+    };
+
+    // 门扇划过空气的轻「呼」声：低通噪声，很轻，只用来垫出动作
+    if (this.noiseBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      const dur = opening ? 0.5 : 0.36;
+      lp.frequency.setValueAtTime(opening ? 620 : 480, t + 0.04);
+      lp.frequency.exponentialRampToValueAtTime(opening ? 220 : 150, t + 0.04 + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + 0.04);
+      g.gain.linearRampToValueAtTime(0.028, t + 0.04 + dur * 0.25);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04 + dur);
+      src.connect(lp).connect(g).connect(dest);
+      src.start(t + 0.04); src.stop(t + 0.04 + dur + 0.02);
+      nodes.push(src, lp, g); sources.push(src);
+    }
+
+    if (opening) {
+      latch(0, 0.05);
+      creak(0.07, 0.66, 300, 0.065);
+      creak(0.12, 0.58, 318, 0.028);
+    } else {
+      creak(0.02, 0.4, 355, 0.055);
+      creak(0.06, 0.34, 372, 0.024);
+    }
+
+    let remaining = sources.length;
+    for (const source of sources) source.onended = () => {
+      if (--remaining === 0) for (const node of nodes) node.disconnect();
+    };
+    return true;
+  }
+
+  /** 门扇靠上门框那一下：低沉的「咚」+ 门舌落位「嗒」，在门真正合上时调用 */
+  playDoorImpact() {
+    if (!this.ensure() || this.ctx.state !== 'running' || !this._can('ambient')) return false;
+    const ctx = this.ctx, t = ctx.currentTime + 0.005, dest = this.ch.ambient;
+    const nodes = [], sources = [];
+
+    const thump = ctx.createOscillator(), g = ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(118, t);
+    thump.frequency.exponentialRampToValueAtTime(52, t + 0.2);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.15, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    thump.connect(g).connect(dest);
+    thump.start(t); thump.stop(t + 0.32);
+    nodes.push(thump, g); sources.push(thump);
+
+    if (this.noiseBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      src.playbackRate.value = 0.7;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 460;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, t);
+      ng.gain.linearRampToValueAtTime(0.085, t + 0.006);
+      ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+      src.connect(lp).connect(ng).connect(dest);
+      src.start(t); src.stop(t + 0.16);
+      nodes.push(src, lp, ng); sources.push(src);
+    }
+
+    // 门舌落位的轻响
+    const click = ctx.createOscillator(), cg = ctx.createGain();
+    click.type = 'triangle';
+    click.frequency.setValueAtTime(1450, t + 0.035);
+    click.frequency.exponentialRampToValueAtTime(880, t + 0.085);
+    cg.gain.setValueAtTime(0.0001, t + 0.035);
+    cg.gain.linearRampToValueAtTime(0.03, t + 0.04);
+    cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+    click.connect(cg).connect(dest);
+    click.start(t + 0.035); click.stop(t + 0.14);
+    nodes.push(click, cg); sources.push(click);
+
+    let remaining = sources.length;
+    for (const source of sources) source.onended = () => {
+      if (--remaining === 0) for (const node of nodes) node.disconnect();
+    };
     return true;
   }
 
@@ -359,6 +488,214 @@ export class PuddingAudio {
     osc.connect(og).connect(this.ch.slap);
     osc.start(t);
     osc.stop(t + 0.16);
+  }
+
+  /* =========================================================
+   * 卖萌小动作的轻音效（走独立 cute 声道，受总开关 / 自身音量控制）
+   *   bubble 泡泡啵啵 / bell 叮铃铃 / squish 软糯咕叽 / chime 八音盒
+   *   drum 小鼓点 / pop 啵 / boing 弹簧 / twinkle 闪一闪
+   *   marimba 小木琴 / harp 小竖琴 / blip 电子哔波 / splash 水滴噗通
+   *   clink 玻璃叮当 / whoosh 轻轻呼 / woodblock 小木鱼 / frog 小蛙鸣
+   *   kiss 啾咪 / purr 呼噜呼噜
+   * ========================================================= */
+  playCuteSfx(timbre = 'bubble', intensity = 0.6) {
+    if (!this.ensure() || !this._can('cute')) return false;
+    const now = performance.now();
+    if (now - (this.lastCute || 0) < 90) return false;
+    this.lastCute = now;
+    const ctx = this.ctx;
+    const t = ctx.currentTime + 0.01;
+    const I = Math.max(0.1, Math.min(1, intensity));
+    const dest = this.ch.cute;
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const nodes = [];
+    let lastOsc = null;
+    const tone = (freq, start, dur, peak, type = 'sine', glideTo = 0, attack = 0.008) => {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      const at = t + start;
+      osc.frequency.setValueAtTime(Math.max(20, freq), at);
+      if (glideTo > 0) osc.frequency.exponentialRampToValueAtTime(Math.max(20, glideTo), at + dur * 0.85);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.linearRampToValueAtTime(Math.max(0.0002, peak * I), at + attack);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      osc.connect(g).connect(dest);
+      osc.start(at);
+      osc.stop(at + dur + 0.03);
+      nodes.push(osc, g);
+      lastOsc = osc;
+      return osc;
+    };
+    switch (timbre) {
+      case 'bell':
+        tone(1318.5, 0, 0.34, 0.16, 'sine');
+        tone(1975.5, 0.05, 0.30, 0.09, 'sine');
+        tone(2637, 0, 0.18, 0.03, 'triangle');
+        break;
+      case 'squish':
+        tone(240, 0, 0.16, 0.20, 'sine', 110, 0.012);
+        tone(150, 0.05, 0.18, 0.14, 'sine', 80, 0.02);
+        if (this.noiseBuf) {
+          const src = ctx.createBufferSource();
+          src.buffer = this.noiseBuf;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.Q.value = 1.1;
+          bp.frequency.setValueAtTime(rnd(900, 1400), t);
+          bp.frequency.exponentialRampToValueAtTime(320, t + 0.16);
+          const ng = ctx.createGain();
+          ng.gain.setValueAtTime(0.0001, t);
+          ng.gain.linearRampToValueAtTime(0.12 * I, t + 0.02);
+          ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.17);
+          src.connect(bp).connect(ng).connect(dest);
+          src.start(t);
+          src.stop(t + 0.2);
+          nodes.push(src, bp, ng);
+        }
+        break;
+      case 'chime': {
+        const notes = [783.99, 987.77, 1174.66];
+        notes.forEach((f, i) => {
+          tone(f, i * 0.11, 0.34, 0.12 - i * 0.012, 'sine', 0, 0.01);
+          tone(f * 2, i * 0.11 + 0.008, 0.2, 0.022, 'triangle');
+        });
+        break;
+      }
+      case 'drum':
+        tone(140, 0, 0.14, 0.24, 'sine', 60, 0.006);
+        tone(150, 0.13, 0.12, 0.18, 'sine', 70, 0.006);
+        tone(120, 0.28, 0.16, 0.20, 'sine', 55, 0.006);
+        break;
+      case 'pop':
+        tone(420, 0, 0.09, 0.22, 'sine', 180, 0.004);
+        tone(900, 0, 0.05, 0.06, 'triangle', 420, 0.002);
+        break;
+      case 'boing': {
+        const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(230, t);
+        osc.frequency.exponentialRampToValueAtTime(330, t + 0.10);
+        osc.frequency.exponentialRampToValueAtTime(200, t + 0.34);
+        const lfo = ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.setValueAtTime(18, t);
+        lfo.frequency.exponentialRampToValueAtTime(5, t + 0.32);
+        const lg = ctx.createGain();
+        lg.gain.value = 26;
+        lfo.connect(lg).connect(osc.frequency);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.linearRampToValueAtTime(0.2 * I, t + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+        osc.connect(g).connect(dest);
+        osc.start(t);
+        osc.stop(t + 0.42);
+        lfo.start(t);
+        lfo.stop(t + 0.42);
+        nodes.push(osc, lfo, lg, g);
+        lastOsc = osc;
+        break;
+      }
+      case 'twinkle': {
+        const fs = [rnd(1500, 1900), rnd(2100, 2600), rnd(1700, 2200)];
+        fs.forEach((f, i) => tone(f, i * 0.07, 0.14, 0.07, 'sine', 0, 0.004));
+        break;
+      }
+      case 'marimba':
+        tone(523.25, 0, 0.24, 0.20, 'sine', 0, 0.003);
+        tone(1046.5, 0, 0.10, 0.05, 'triangle', 0, 0.002);
+        tone(659.25, 0.10, 0.22, 0.13, 'sine', 0, 0.003);
+        tone(1318.5, 0.10, 0.08, 0.03, 'triangle', 0, 0.002);
+        break;
+      case 'harp':
+        tone(392.0, 0, 0.46, 0.13, 'triangle', 0, 0.004);
+        tone(587.33, 0.06, 0.44, 0.11, 'triangle', 0, 0.004);
+        tone(783.99, 0.12, 0.40, 0.09, 'triangle', 0, 0.004);
+        tone(1567.98, 0.12, 0.20, 0.025, 'sine', 0, 0.002);
+        break;
+      case 'blip':
+        tone(880, 0, 0.06, 0.10, 'square', 0, 0.002);
+        tone(1174.66, 0.08, 0.06, 0.09, 'square', 0, 0.002);
+        tone(1318.5, 0.16, 0.09, 0.07, 'square', 0, 0.002);
+        break;
+      case 'splash':
+        tone(700, 0, 0.14, 0.15, 'sine', 300, 0.004);
+        tone(420, 0.10, 0.16, 0.09, 'sine', 700, 0.006);
+        if (this.noiseBuf) {
+          const src = ctx.createBufferSource();
+          src.buffer = this.noiseBuf;
+          const hp = ctx.createBiquadFilter();
+          hp.type = 'bandpass';
+          hp.Q.value = 0.9;
+          hp.frequency.setValueAtTime(rnd(1800, 2400), t);
+          hp.frequency.exponentialRampToValueAtTime(900, t + 0.18);
+          const ng = ctx.createGain();
+          ng.gain.setValueAtTime(0.0001, t);
+          ng.gain.linearRampToValueAtTime(0.10 * I, t + 0.015);
+          ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.20);
+          src.connect(hp).connect(ng).connect(dest);
+          src.start(t);
+          src.stop(t + 0.24);
+          nodes.push(src, hp, ng);
+        }
+        break;
+      case 'clink':
+        tone(2093, 0, 0.22, 0.12, 'sine', 0, 0.002);
+        tone(3136, 0.01, 0.18, 0.07, 'triangle', 0, 0.002);
+        tone(4186, 0.02, 0.12, 0.04, 'sine', 0, 0.002);
+        break;
+      case 'whoosh':
+        if (this.noiseBuf) {
+          const src = ctx.createBufferSource();
+          src.buffer = this.noiseBuf;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.Q.value = 1.4;
+          bp.frequency.setValueAtTime(420, t);
+          bp.frequency.exponentialRampToValueAtTime(1400, t + 0.12);
+          bp.frequency.exponentialRampToValueAtTime(520, t + 0.28);
+          const ng = ctx.createGain();
+          ng.gain.setValueAtTime(0.0001, t);
+          ng.gain.linearRampToValueAtTime(0.14 * I, t + 0.06);
+          ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.30);
+          src.connect(bp).connect(ng).connect(dest);
+          src.start(t);
+          src.stop(t + 0.34);
+          nodes.push(src, bp, ng);
+        } else {
+          tone(600, 0, 0.26, 0.10, 'sine', 1100, 0.05);
+        }
+        break;
+      case 'woodblock':
+        tone(1100, 0, 0.055, 0.16, 'triangle', 900, 0.002);
+        tone(920, 0.12, 0.055, 0.13, 'triangle', 760, 0.002);
+        tone(1240, 0.24, 0.05, 0.08, 'triangle', 1000, 0.002);
+        break;
+      case 'frog':
+        tone(190, 0, 0.09, 0.13, 'sawtooth', 120, 0.006);
+        tone(170, 0.13, 0.10, 0.11, 'sawtooth', 110, 0.006);
+        tone(185, 0.28, 0.09, 0.08, 'sawtooth', 115, 0.006);
+        break;
+      case 'kiss':
+        tone(1200, 0, 0.06, 0.10, 'sine', 2400, 0.002);
+        tone(1800, 0.07, 0.09, 0.08, 'sine', 1200, 0.002);
+        break;
+      case 'purr':
+        tone(110, 0, 0.14, 0.13, 'sine', 96, 0.02);
+        tone(100, 0.15, 0.15, 0.11, 'sine', 88, 0.02);
+        tone(92, 0.31, 0.18, 0.09, 'sine', 82, 0.02);
+        break;
+      case 'bubble':
+      default:
+        tone(300, 0, 0.14, 0.20, 'sine', 560, 0.008);
+        tone(600, 0.07, 0.10, 0.09, 'sine', 520, 0.006);
+        break;
+    }
+    if (lastOsc) lastOsc.onended = () => {
+      for (const n of nodes) { try { n.disconnect(); } catch (e) { /* already gone */ } }
+    };
+    return true;
   }
 
   /* =========================================================

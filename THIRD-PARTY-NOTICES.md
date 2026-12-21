@@ -9,7 +9,7 @@
 
 # 第三方组件许可
 
-本项目通过 `index.html` 中的 import map，从 unpkg 以 CDN 方式加载 three.js r187（`three.webgpu.js`、`three.tsl.js` 以及 `examples/jsm/` 下的附加模块），并不在仓库内复制 three.js 源码。
+本项目通过 `index.html` 中的 import map，从本地 `assets/three/` 加载 three.js r187（`three.webgpu.js`、`three.tsl.js`、`three.core.js` 以及 `examples/jsm/` 下的附加模块），页面运行时不请求任何 CDN。
 
 three.js 以 MIT 许可证发布，许可原文如下：
 
@@ -45,11 +45,19 @@ SPDX-License-Identifier: MIT
 
 上游项目：<https://threejs.org/> · 源码：<https://github.com/mrdoob/three.js>
 
+## Font Awesome Free
+
+本项目在 `assets/fontawesome/` 保存 Font Awesome Free 6.4.0 的 CSS 与 woff2 字体文件（`css/all.min.css`、`webfonts/`），页面运行时不请求任何 CDN。上游项目：<https://fontawesome.com/> · 源码：<https://github.com/FortAwesome/Font-Awesome>。
+
+- 代码（CSS）采用 MIT License
+- 图标素材采用 Creative Commons Attribution 4.0 International（CC BY 4.0）
+- 字体文件采用 SIL Open Font License 1.1（OFL-1.1）
+
 ## Twemoji
 
-本项目通过 `JS/twemoji.js` 从 jsDelivr CDN 加载 Twemoji 14.0.2 JavaScript 表情解析器，不在仓库内复制其代码或图片素材。JavaScript 文件地址：<https://cdn.jsdelivr.net/npm/twemoji@14.0.2/dist/twemoji.min.js>。Twemoji SVG 图片从 <https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/> 加载。
+本项目通过 `JS/twemoji.js` 加载 Twemoji 14.0.2 JavaScript 表情解析器。解析器脚本随仓库保存在 `JS/vendor/twemoji.min.js`，页面实际用到的 SVG 图片保存在 `assets/twemoji/svg/`，页面运行时不请求任何 CDN。上游 JavaScript 文件地址：<https://cdn.jsdelivr.net/npm/twemoji@14.0.2/dist/twemoji.min.js>。上游 Twemoji SVG 图片地址：<https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/>。
 
-名称及来源：Twemoji（Twitter Emoji），作者为 Twitter, Inc. 和其他贡献者；本项目使用的版本上游为 <https://github.com/twitter/twemoji/tree/v14.0.2>。JavaScript 代码采用 MIT License（官方许可：<https://github.com/twitter/twemoji/blob/v14.0.2/LICENSE>）；图片素材采用 Creative Commons Attribution 4.0 International（CC BY 4.0，官方许可：<https://github.com/twitter/twemoji/blob/v14.0.2/LICENSE-GRAPHICS>）。图像归属为 Twitter, Inc. 和其他贡献者，本项目通过 CDN 原样呈现这些图片，未修改图片。CC BY 4.0 许可全文及署名要求：<https://creativecommons.org/licenses/by/4.0/>。
+名称及来源：Twemoji（Twitter Emoji），作者为 Twitter, Inc. 和其他贡献者；本项目使用的版本上游为 <https://github.com/twitter/twemoji/tree/v14.0.2>。JavaScript 代码采用 MIT License（官方许可：<https://github.com/twitter/twemoji/blob/v14.0.2/LICENSE>）；图片素材采用 Creative Commons Attribution 4.0 International（CC BY 4.0，官方许可：<https://github.com/twitter/twemoji/blob/v14.0.2/LICENSE-GRAPHICS>）。图像归属为 Twitter, Inc. 和其他贡献者，本项目原样保存这些图片，未修改图片。CC BY 4.0 许可全文及署名要求：<https://creativecommons.org/licenses/by/4.0/>。
 
 Twemoji JavaScript 代码的 MIT 许可原文如下：
 

@@ -8,18 +8,18 @@ export function createSoftPartContact(phys, solver, { margin = .22 } = {}) {
   if (!phys.softParts?.size || !phys.bodyNodeCount) return null;
   const contactParts = [...phys.softParts.values()].filter(part => part.bodyContact);
   if (!contactParts.length) return null;
-  const x = solver.x, weights = solver.invMass, triangles = [];
+  const x = solver.x, prev = solver.prev, weights = solver.invMass, triangles = [];
   for (let i = 0; i < phys.indices.length; i += 3) {
     const a = phys.indices[i], b = phys.indices[i + 1], c = phys.indices[i + 2];
     if (a < phys.bodyNodeCount && b < phys.bodyNodeCount && c < phys.bodyNodeCount)
       triangles.push([a, b, c]);
   }
   if (!triangles.length) return null;
-  const free = [];
+  const candidates = [];
   for (const part of contactParts) {
     const roots = new Set(part.rootNodes);
     for (let i = part.nodeStart; i < part.nodeStart + part.nodeCount; i++)
-      if (!roots.has(i)) free.push(i);
+      if (!roots.has(i)) candidates.push(i);
   }
   // A refitted hierarchy over the actual deforming body skin avoids testing
   // every ear node against every body face on every solver iteration.
@@ -144,6 +144,15 @@ export function createSoftPartContact(phys, solver, { margin = .22 } = {}) {
     closest.signed = sign * Math.sqrt(closest.distance2);
     return closest;
   }
+  // Only nodes that start outside the contact shell take part. Nodes buried in
+  // the body at rest are supposed to stay inside: pushing them out on every
+  // body wobble tears the stiff part loose and makes ears/antlers plunge.
+  // Keeping the base nodes out of `free` also means the first frame never
+  // shoves an already-seated appendage off its rest shape.
+  // (Refit the boxes first: build() leaves them zeroed until the first refit.)
+  refit();
+  const restSigned = candidates.map(i => { const c = nearest(i); return { id: i, signed: c.signed }; });
+  const free = restSigned.filter(c => c.signed > margin).map(c => c.id);
   function project() {
     refit();
     let contacts = 0;
@@ -157,7 +166,14 @@ export function createSoftPartContact(phys, solver, { margin = .22 } = {}) {
       const ids = [i, a, b, d], gradients = [1, -u, -v, -w];
       for (let j = 0; j < 4; j++) {
         const k = ids[j] * 3, correction = weights[ids[j]] * gradients[j] * lambda;
-        x[k] += c.nx * correction; x[k + 1] += c.ny * correction; x[k + 2] += c.nz * correction;
+        const dx = c.nx * correction, dy = c.ny * correction, dz = c.nz * correction;
+        x[k] += dx; x[k + 1] += dy; x[k + 2] += dz;
+        // A contact is a non-penetration correction, not a spring impulse. If
+        // only x moves, the solver's (x - prev) / dt velocity turns this tiny
+        // positional fix into a 10-20 unit/s kick that pumps energy into the
+        // stiff ears and folds them over. Moving prev along keeps the velocity
+        // unchanged; the edge/tet constraints still respond on the next pass.
+        if (prev) { prev[k] += dx; prev[k + 1] += dy; prev[k + 2] += dz; }
       }
       contacts++;
     }
@@ -169,5 +185,5 @@ export function createSoftPartContact(phys, solver, { margin = .22 } = {}) {
     for (const i of free) { const c = nearest(i); if (c.signed < 0) { intrusion = Math.max(intrusion, -c.signed); count++; } }
     return { intrusion, count, freeNodes: free.length };
   }
-  return { project, measure };
+  return { project, measure, restSigned };
 }

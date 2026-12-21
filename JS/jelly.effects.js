@@ -4,17 +4,244 @@ import { makeLitBillboardMaterial } from './overlay.material.js';
 
 const CAPACITY = 28;
 const TAU = Math.PI * 2;
-const STYLES = ['none', 'sparkles', 'hearts', 'bubbles', 'petals'];
-const COUNTS = [0, 28, 24, 24, 28];
+const STYLES = [
+  'none', 'sparkles', 'hearts', 'bubbles', 'petals',
+  'candies', 'strawberries', 'cherries', 'puddings', 'marshmallows',
+  'ribbons', 'notes', 'confetti', 'donuts',
+];
+const COUNTS = [0, 28, 24, 24, 28, 24, 22, 22, 20, 22, 20, 20, 28, 20];
+// Use a power-of-two atlas width (16 cells) so mipmaps stay safe on every backend.
+const CELL = 128;
+const ATLAS_COLS = 16;
+const ATLAS_W = ATLAS_COLS * CELL;
+// One palette per style; a particle picks its tint by index, so styles may have
+// three colors (pastel trio) or more (confetti sprinkles).
+const PALETTES = [
+  null,
+  ['#fff2a8', '#ffe0ec', '#fff9df'],
+  ['#ff9fc7', '#ffc4dc', '#ffb0bf'],
+  ['#c7f5ff', '#e7d7ff', '#d9fff2'],
+  ['#ffbfd6', '#ffe0e9', '#fff0d1'],
+  ['#ffc4dc', '#c7f5ff', '#fff2a8'],
+  ['#ff8fa3', '#ffa6b8', '#ffb8c8'],
+  ['#ff7a93', '#ff95ad', '#ffb3c4'],
+  ['#ffe6a8', '#ffd98a', '#fff0c4'],
+  ['#ffffff', '#ffe0ec', '#e7d7ff'],
+  ['#ffb3d1', '#e7d7ff', '#ffc4dc'],
+  ['#cdb8ff', '#c7f5ff', '#ffd6a5'],
+  ['#ffb3c1', '#ffe680', '#b8e6ff', '#c8f5d4', '#f0c4ff'],
+  ['#ffd1dc', '#ffe0b2', '#ffe6f0'],
+];
+// Per-style motion settings. Styles 1-4 keep their original motion; the newer
+// dessert-themed icons rise gently with a soft rocking tilt instead of tumbling.
+const MOTION = [
+  null,
+  { mode: 'orbit' },
+  { mode: 'rise', speed: 0.13, heart: true, rock: 0.16 },
+  { mode: 'rise', speed: 0.095, bubble: true, rock: 0 },
+  { mode: 'rise', speed: 0.085, tumble: true, rock: 0.16 },
+  { mode: 'rise', speed: 0.11, size: 1.4, rock: 0.45 },
+  { mode: 'rise', speed: 0.08, size: 1.45, rock: 0.28 },
+  { mode: 'rise', speed: 0.09, size: 1.5, rock: 0.35 },
+  { mode: 'rise', speed: 0.07, size: 1.55, rock: 0.18 },
+  { mode: 'rise', speed: 0.10, size: 1.5, rock: 0.32 },
+  { mode: 'rise', speed: 0.10, size: 1.42, rock: 0.5 },
+  { mode: 'rise', speed: 0.12, size: 1.4, rock: 0.4 },
+  { mode: 'rise', speed: 0.14, size: 1.7, rock: 0, spin: 1.2 },
+  { mode: 'rise', speed: 0.075, size: 1.5, rock: 0.25 },
+];
 const NO_RAYCAST = () => {};
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawCandy(ctx, cx, cy) {
+  // wrapper, center, wrapper
+  ctx.beginPath(); ctx.ellipse(cx, cy, 30, 22, 0, 0, TAU); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(cx - 27, cy); ctx.lineTo(cx - 54, cy - 24);
+  ctx.quadraticCurveTo(cx - 46, cy, cx - 54, cy + 24);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(cx + 27, cy); ctx.lineTo(cx + 54, cy - 24);
+  ctx.quadraticCurveTo(cx + 46, cy, cx + 54, cy + 24);
+  ctx.closePath(); ctx.fill();
+  // stripes cut out of the center
+  ctx.save();
+  ctx.beginPath(); ctx.ellipse(cx, cy, 29, 21, 0, 0, TAU); ctx.clip();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.strokeStyle = '#000'; ctx.lineWidth = 5;
+  for (const ox of [-14, 0, 14]) {
+    ctx.beginPath(); ctx.moveTo(cx + ox - 10, cy - 26); ctx.lineTo(cx + ox + 10, cy + 26); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawStrawberry(ctx, cx, cy) {
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + 50);
+  ctx.bezierCurveTo(cx - 48, cy + 20, cx - 44, cy - 22, cx - 6, cy - 30);
+  ctx.bezierCurveTo(cx + 40, cy - 22, cx + 48, cy + 18, cx, cy + 50);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(cx - 34, cy - 30);
+  ctx.quadraticCurveTo(cx - 18, cy - 52, cx, cy - 38);
+  ctx.quadraticCurveTo(cx + 18, cy - 52, cx + 34, cy - 30);
+  ctx.quadraticCurveTo(cx + 10, cy - 22, cx, cy - 32);
+  ctx.quadraticCurveTo(cx - 10, cy - 22, cx - 34, cy - 30);
+  ctx.closePath(); ctx.fill();
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  const seeds = [[-18, 6], [0, 12], [18, 6], [-10, -8], [10, -8], [-22, 26], [0, 30], [22, 26], [10, 44], [-8, 44]];
+  for (const [sx, sy] of seeds) {
+    ctx.beginPath(); ctx.ellipse(cx + sx, cy + sy, 3, 4.5, 0, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawCherry(ctx, cx, cy) {
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(cx - 16, cy + 22); ctx.quadraticCurveTo(cx - 8, cy - 22, cx + 4, cy - 44); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx + 16, cy + 16); ctx.quadraticCurveTo(cx + 14, cy - 20, cx + 4, cy - 44); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(cx + 24, cy - 44, 16, 8, -0.45, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx - 18, cy + 28, 24, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx + 18, cy + 22, 24, 0, TAU); ctx.fill();
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath(); ctx.arc(cx - 26, cy + 20, 5, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx + 10, cy + 14, 5, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+function drawPudding(ctx, cx, cy) {
+  ctx.beginPath();
+  ctx.moveTo(cx - 40, cy + 38);
+  ctx.bezierCurveTo(cx - 38, cy + 6, cx - 34, cy - 14, cx - 26, cy - 24);
+  ctx.bezierCurveTo(cx - 8, cy - 46, cx + 8, cy - 46, cx + 26, cy - 24);
+  ctx.bezierCurveTo(cx + 34, cy - 14, cx + 38, cy + 6, cx + 40, cy + 38);
+  ctx.quadraticCurveTo(cx, cy + 46, cx - 40, cy + 38);
+  ctx.closePath(); ctx.fill();
+  // wavy caramel line + a little highlight
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.strokeStyle = '#000'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - 30, cy - 12);
+  ctx.quadraticCurveTo(cx - 18, cy - 2, cx - 6, cy - 12);
+  ctx.quadraticCurveTo(cx + 6, cy - 22, cx + 18, cy - 12);
+  ctx.quadraticCurveTo(cx + 26, cy - 5, cx + 32, cy - 12);
+  ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(cx - 18, cy + 12, 4, 10, 0.25, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+function drawMarshmallow(ctx, cx, cy) {
+  ctx.beginPath();
+  ctx.moveTo(cx - 28, cy - 24);
+  ctx.lineTo(cx + 28, cy - 24);
+  ctx.lineTo(cx + 28, cy + 28);
+  ctx.quadraticCurveTo(cx + 28, cy + 42, cx, cy + 42);
+  ctx.quadraticCurveTo(cx - 28, cy + 42, cx - 28, cy + 28);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(cx, cy - 24, 28, 14, 0, 0, TAU); ctx.fill();
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath(); ctx.ellipse(cx - 14, cy - 24, 8, 5, 0, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+function drawRibbon(ctx, cx, cy) {
+  // two tails
+  ctx.beginPath(); ctx.moveTo(cx - 4, cy + 4); ctx.lineTo(cx - 22, cy + 48); ctx.lineTo(cx - 6, cy + 40); ctx.lineTo(cx + 2, cy + 16); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(cx + 4, cy + 4); ctx.lineTo(cx + 22, cy + 48); ctx.lineTo(cx + 6, cy + 40); ctx.lineTo(cx - 2, cy + 16); ctx.closePath(); ctx.fill();
+  // loops
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + 2);
+  ctx.bezierCurveTo(cx - 34, cy - 40, cx - 58, cy - 12, cx - 45, cy + 10);
+  ctx.bezierCurveTo(cx - 34, cy + 28, cx - 14, cy + 16, cx, cy + 2);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + 2);
+  ctx.bezierCurveTo(cx + 34, cy - 40, cx + 58, cy - 12, cx + 45, cy + 10);
+  ctx.bezierCurveTo(cx + 34, cy + 28, cx + 14, cy + 16, cx, cy + 2);
+  ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(cx, cy + 2, 11, 13, 0, 0, TAU); ctx.fill();
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath(); ctx.ellipse(cx - 30, cy - 6, 8, 12, -0.5, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(cx + 30, cy - 6, 8, 12, 0.5, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+function drawNotes(ctx, cx, cy) {
+  ctx.beginPath(); ctx.ellipse(cx - 24, cy + 28, 16, 11, -0.35, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(cx + 16, cy + 20, 16, 11, -0.35, 0, TAU); ctx.fill();
+  ctx.fillRect(cx - 13, cy - 34, 6, 64);
+  ctx.fillRect(cx + 27, cy - 44, 6, 64);
+  ctx.beginPath();
+  ctx.moveTo(cx - 13, cy - 34); ctx.lineTo(cx + 33, cy - 44);
+  ctx.lineTo(cx + 33, cy - 26); ctx.lineTo(cx - 13, cy - 16);
+  ctx.closePath(); ctx.fill();
+}
+
+function drawConfetti(ctx, cx, cy) {
+  ctx.save();
+  ctx.translate(cx, cy); ctx.rotate(Math.PI / 4);
+  roundRect(ctx, -32, -11, 64, 22, 11); ctx.fill();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.fillRect(-8, -8, 16, 16);
+  ctx.restore();
+}
+
+function drawDonut(ctx, cx, cy) {
+  ctx.beginPath(); ctx.arc(cx, cy, 44, 0, TAU); ctx.fill();
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.beginPath(); ctx.arc(cx, cy, 17, 0, TAU); ctx.fill();
+  // wavy icing boundary
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let i = 0; i <= 24; i++) {
+    const a = i / 24 * TAU;
+    const rr = 30 + Math.sin(a * 6) * 4;
+    const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr;
+    if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+  }
+  ctx.stroke();
+  // sprinkles
+  for (let i = 0; i < 10; i++) {
+    const a = i / 10 * TAU + 0.3;
+    const px = cx + Math.cos(a) * 36, py = cy + Math.sin(a) * 36;
+    ctx.save(); ctx.translate(px, py); ctx.rotate(a + 0.8);
+    ctx.fillRect(-4, -1.4, 8, 2.8);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+const ICON_DRAWERS = [
+  null,
+  null, null, null, null,
+  drawCandy, drawStrawberry, drawCherry, drawPudding, drawMarshmallow,
+  drawRibbon, drawNotes, drawConfetti, drawDonut,
+];
 
 // White artwork carries alpha; the batch supplies each particle's pastel tint.
 function makeAtlas() {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128;
+  canvas.width = ATLAS_W;
+  canvas.height = CELL;
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#fff';
+
+  // ---- cell 0: star ----
   ctx.beginPath();
   for (let i = 0; i < 8; i++) {
     const angle = i * Math.PI / 4 - Math.PI / 2;
@@ -26,6 +253,7 @@ function makeAtlas() {
   ctx.closePath();
   ctx.fill();
 
+  // ---- cell 1: heart ----
   ctx.beginPath();
   ctx.moveTo(192, 109);
   ctx.bezierCurveTo(111, 60, 151, 5, 192, 38);
@@ -33,7 +261,7 @@ function makeAtlas() {
   ctx.closePath();
   ctx.fill();
 
-  // A faint interior, a bright rim and two highlights read as soap bubbles.
+  // ---- cell 2: bubble ----
   const glow = ctx.createRadialGradient(308, 43, 3, 320, 64, 48);
   glow.addColorStop(0, 'rgba(255,255,255,0.12)');
   glow.addColorStop(0.8, 'rgba(255,255,255,0.035)');
@@ -50,6 +278,7 @@ function makeAtlas() {
   ctx.fillStyle = 'rgba(255,255,255,0.8)';
   ctx.beginPath(); ctx.arc(343, 88, 4, 0, TAU); ctx.fill();
 
+  // ---- cell 3: petal ----
   ctx.fillStyle = '#fff';
   ctx.beginPath();
   ctx.moveTo(448, 15);
@@ -59,6 +288,19 @@ function makeAtlas() {
   ctx.strokeStyle = 'rgba(255,255,255,0.45)';
   ctx.lineWidth = 2;
   ctx.beginPath(); ctx.moveTo(448, 99); ctx.quadraticCurveTo(432, 61, 448, 30); ctx.stroke();
+
+  // ---- cells 4..12: dessert icons ----
+  for (let s = 5; s < STYLES.length; s++) {
+    const drawer = ICON_DRAWERS[s];
+    if (!drawer) continue;
+    ctx.fillStyle = '#fff';
+    ctx.strokeStyle = '#fff';
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+    drawer(ctx, (s - 1) * CELL + 64, 64);
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  }
 
   const texture = linearMipmap(new THREE.CanvasTexture(canvas));
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -107,12 +349,7 @@ export class JellyEffects {
     this.mesh.raycast = NO_RAYCAST;
     scene.add(this.mesh);
     // Construct colors once; update only copies their linear RGB components.
-    this._palette = [
-      new THREE.Color('#fff2a8'), new THREE.Color('#ffe0ec'), new THREE.Color('#fff9df'),
-      new THREE.Color('#ff9fc7'), new THREE.Color('#ffc4dc'), new THREE.Color('#ffb0bf'),
-      new THREE.Color('#c7f5ff'), new THREE.Color('#e7d7ff'), new THREE.Color('#d9fff2'),
-      new THREE.Color('#ffbfd6'), new THREE.Color('#ffe0e9'), new THREE.Color('#fff0d1'),
-    ];
+    this._palette = PALETTES.map(list => list ? list.map(hex => new THREE.Color(hex)) : null);
   }
 
   get style() { return this._style; }
@@ -129,14 +366,14 @@ export class JellyEffects {
     this.geometry.setDrawRange(0, COUNTS[next] * 6);
     if (!next) return;
     // Half-pixel inset prevents neighboring atlas cells leaking at their edges.
-    const left = ((next - 1) * 128 + 0.5) / 512;
-    const right = (next * 128 - 0.5) / 512;
+    const left = ((next - 1) * CELL + 0.5) / ATLAS_W;
+    const right = (next * CELL - 0.5) / ATLAS_W;
     for (let i = 0; i < COUNTS[next]; i++) {
       const j = i * 8;
-      this.uvs[j] = left; this.uvs[j + 1] = 0.5 / 128;
-      this.uvs[j + 2] = right; this.uvs[j + 3] = 0.5 / 128;
-      this.uvs[j + 4] = right; this.uvs[j + 5] = 127.5 / 128;
-      this.uvs[j + 6] = left; this.uvs[j + 7] = 127.5 / 128;
+      this.uvs[j] = left; this.uvs[j + 1] = 0.5 / CELL;
+      this.uvs[j + 2] = right; this.uvs[j + 3] = 0.5 / CELL;
+      this.uvs[j + 4] = right; this.uvs[j + 5] = (CELL - 0.5) / CELL;
+      this.uvs[j + 6] = left; this.uvs[j + 7] = (CELL - 0.5) / CELL;
     }
     this.geometry.attributes.uv.needsUpdate = true;
   }
@@ -202,6 +439,8 @@ export class JellyEffects {
     const depth = Math.abs(f.x) * h.x + Math.abs(f.y) * h.y + Math.abs(f.z) * h.z;
     const unit = Math.max(0.1, Math.min(halfW, halfH));
     const t = this._time, style = this._styleIndex, count = COUNTS[style];
+    const cfg = MOTION[style];
+    const palette = this._palette[style];
     for (let i = 0; i < count; i++) {
       const seed = ((i * 0.61803398875) % 1);
       const phase = seed * TAU;
@@ -218,7 +457,7 @@ export class JellyEffects {
         angle = phase * 0.15 + t * (i % 2 ? 0.22 : -0.22);
         alpha = 0.25 + twinkle * 0.65;
       } else {
-        const speed = style === 2 ? 0.13 : style === 3 ? 0.095 : 0.085;
+        const speed = cfg.speed;
         const cycle = (seed + t * speed) % 1;
         const side = i % 2 ? 1 : -1;
         const sway = Math.sin(t * (0.65 + seed * 0.4) + phase);
@@ -232,31 +471,33 @@ export class JellyEffects {
         }
         z = Math.sin(phase + t * 0.3) * depth * 0.35;
         alpha = Math.min(1, cycle * 8, (1 - cycle) * 8);
-        angle = sway * 0.16;
-        width = height = size * 1.45;
-        if (style === 2) {
+        angle = sway * (cfg.rock || 0);
+        width = height = size * (cfg.size || 1.45);
+        if (cfg.heart) {
           x += side * cycle * unit * 0.15;
           alpha *= 0.8;
           width *= 0.85 + cycle * 0.2;
           height = width;
-        } else if (style === 3) {
+        } else if (cfg.bubble) {
           width = height = size * (1.4 + cycle * 0.9);
           alpha *= 0.68;
           angle = 0;
-        } else {
+        } else if (cfg.tumble) {
           y = -y + halfH * 0.35;
           x += Math.sin(t * 1.6 + phase) * unit * 0.12;
           angle = phase + t * (i % 2 ? 0.65 : -0.55);
           width = size * (0.32 + 0.68 * Math.abs(Math.cos(t * 1.8 + phase)));
           height = size * 1.55;
           alpha *= 0.85;
+        } else if (cfg.spin) {
+          angle = phase + t * (i % 2 ? cfg.spin : -cfg.spin);
         }
       }
       const wx = this.center.x + r.x * x + u.x * y + f.x * z;
       const wy = this.center.y + r.y * x + u.y * y + f.y * z;
       const wz = this.center.z + r.z * x + u.z * y + f.z * z;
       const c = Math.cos(angle), s = Math.sin(angle);
-      const color = this._palette[(style - 1) * 3 + i % 3];
+      const color = palette[i % palette.length];
       for (let k = 0; k < 4; k++) {
         const dx = (k === 0 || k === 3 ? -0.5 : 0.5) * width;
         const dy = (k < 2 ? -0.5 : 0.5) * height;

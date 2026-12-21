@@ -35,6 +35,17 @@ export const PATTERN_LIST = [
   { id: 'leopard',  names: { 'zh-CN': '豹纹', 'zh-TW': '豹紋', en: 'Leopard' } },
   { id: 'confetti', names: { 'zh-CN': '彩色碎屑', 'zh-TW': '彩色碎屑', en: 'Confetti' } },
   { id: 'rainbow',  names: { 'zh-CN': '彩虹斜纹', 'zh-TW': '彩虹斜紋', en: 'Rainbow' } },
+  // ---- 第 80 轮新增花纹 ----
+  { id: 'paw',      names: { 'zh-CN': '小爪印', 'zh-TW': '小爪印', en: 'Paw Prints' } },
+  { id: 'moon',     names: { 'zh-CN': '月牙', 'zh-TW': '月牙', en: 'Moons' } },
+  { id: 'cherry',   names: { 'zh-CN': '樱桃', 'zh-TW': '櫻桃', en: 'Cherries' } },
+  { id: 'lemon',    names: { 'zh-CN': '柠檬片', 'zh-TW': '檸檬片', en: 'Lemon Slices' } },
+  { id: 'diamond',  names: { 'zh-CN': '菱形', 'zh-TW': '菱形', en: 'Diamonds' } },
+  { id: 'triangle', names: { 'zh-CN': '小三角', 'zh-TW': '小三角', en: 'Triangles' } },
+  { id: 'ring',     names: { 'zh-CN': '圆环', 'zh-TW': '圓環', en: 'Rings' } },
+  { id: 'zigzag',   names: { 'zh-CN': '锯齿折线', 'zh-TW': '鋸齒折線', en: 'Zigzag' } },
+  { id: 'plaid',    names: { 'zh-CN': '格纹', 'zh-TW': '格紋', en: 'Plaid' } },
+  { id: 'clover',   names: { 'zh-CN': '四叶草', 'zh-TW': '四葉草', en: 'Clover' } },
   // ---- 表皮肌理（第 28 轮新增）：不改变颜色，只做「表面的手感质感」 ----
   { id: 'skinGroove', names: { 'zh-CN': '表皮肌理 · 浅色刻痕凹格', 'zh-TW': '表皮肌理 · 淺色刻痕凹格', en: 'Skin · Pale Groove Cells' } },
   { id: 'skinRidge',  names: { 'zh-CN': '表皮肌理 · 凸起棱线', 'zh-TW': '表皮肌理 · 凸起稜線', en: 'Skin · Raised Ridges' } },
@@ -159,6 +170,53 @@ export function drawWrapPattern(canvas, o = {}) {
     case 'tiger':   drawTiger(ctx, size, k); break;
     case 'cow':     drawCow(ctx, size, k, rng); break;
     case 'rainbow': drawRainbow(ctx, size, k); break;
+    case 'paw':     drawTileGrid(ctx, size, k, 14.0, (px, py) => {
+      ctx.beginPath(); ctx.ellipse(px, py + 4 * k, 6 * k, 5 * k, 0, 0, TAU); ctx.fill();
+      for (let p = 0; p < 4; p++) {
+        const a = (-0.9 + p * 0.6);
+        ctx.beginPath();
+        ctx.ellipse(px + Math.sin(a) * 7 * k, py - 4 * k - Math.cos(a) * 3 * k, 2 * k, 2.8 * k, a, 0, TAU);
+        ctx.fill();
+      }
+    }); break;
+    case 'moon':    drawTileGrid(ctx, size, k, 13.0, (px, py) => {
+      ctx.beginPath(); ctx.arc(px, py, 7 * k, 0, TAU); ctx.fill();
+      ctx.save(); ctx.globalCompositeOperation = 'destination-out';
+      ctx.beginPath(); ctx.arc(px + 3.5 * k, py - 2 * k, 6 * k, 0, TAU); ctx.fill();
+      ctx.restore();
+    }); break;
+    case 'cherry':  drawTileGrid(ctx, size, k, 16.0, (px, py) => {
+      ctx.beginPath(); ctx.arc(px - 4 * k, py + 4 * k, 4.5 * k, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(px + 5 * k, py + 5 * k, 4.5 * k, 0, TAU); ctx.fill();
+      ctx.lineWidth = 1.6 * k;
+      ctx.beginPath(); ctx.moveTo(px - 4 * k, py + 4 * k); ctx.quadraticCurveTo(px, py - 6 * k, px + 3 * k, py - 8 * k); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(px + 5 * k, py + 5 * k); ctx.quadraticCurveTo(px + 3 * k, py - 4 * k, px + 3 * k, py - 8 * k); ctx.stroke();
+    }); break;
+    case 'lemon':   drawTileGrid(ctx, size, k, 16.0, (px, py) => {
+      ctx.beginPath(); ctx.arc(px, py, 8 * k, 0, TAU); ctx.lineWidth = 1.8 * k; ctx.stroke();
+      for (let p = 0; p < 6; p++) {
+        const a = p / 6 * TAU;
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + Math.cos(a) * 7 * k, py + Math.sin(a) * 7 * k); ctx.lineWidth = 1.2 * k; ctx.stroke();
+      }
+    }); break;
+    case 'diamond': drawTileGrid(ctx, size, k, 12.0, (px, py) => {
+      ctx.beginPath(); ctx.moveTo(px, py - 7 * k); ctx.lineTo(px + 6 * k, py); ctx.lineTo(px, py + 7 * k); ctx.lineTo(px - 6 * k, py); ctx.closePath(); ctx.fill();
+    }); break;
+    case 'triangle': drawTileGrid(ctx, size, k, 12.0, (px, py) => {
+      ctx.beginPath(); ctx.moveTo(px, py - 6 * k); ctx.lineTo(px + 6 * k, py + 5 * k); ctx.lineTo(px - 6 * k, py + 5 * k); ctx.closePath(); ctx.fill();
+    }); break;
+    case 'ring':    drawTileGrid(ctx, size, k, 11.0, (px, py) => {
+      ctx.beginPath(); ctx.arc(px, py, 5 * k, 0, TAU); ctx.lineWidth = 2.2 * k; ctx.stroke();
+    }); break;
+    case 'zigzag':  drawZigzag(ctx, size, k, 7); break;
+    case 'plaid':   drawPlaid(ctx, size, k); break;
+    case 'clover':  drawTileGrid(ctx, size, k, 15.0, (px, py) => {
+      for (let p = 0; p < 4; p++) {
+        const a = p / 4 * TAU + Math.PI / 4;
+        ctx.beginPath(); ctx.ellipse(px + Math.cos(a) * 3.6 * k, py + Math.sin(a) * 3.6 * k, 3.4 * k, 2.6 * k, a, 0, TAU); ctx.fill();
+      }
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + 2 * k, py + 9 * k); ctx.lineWidth = 1.6 * k; ctx.stroke();
+    }); break;
     // ---- 表皮肌理两种（第 28 轮）----
     // 都不上色：只用「比底色亮一点 / 暗一点」的极浅灰来画起伏，
     // 挂在 map 上时就是把本体颜色按明暗调制一下 —— 读起来是「表面的凹凸」，
@@ -223,6 +281,33 @@ function drawWaves(ctx, size, k, rows) {
       if (x === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     }
     ctx.stroke();
+  }
+}
+
+function drawZigzag(ctx, size, k, rows) {
+  ctx.lineWidth = 3 * k;
+  const step = size / 24;
+  for (let r = 0; r < rows; r++) {
+    const y0 = ((r + 0.5) / rows) * size;
+    const amp = size / (rows * 6);
+    ctx.beginPath();
+    for (let i = 0; i <= 24; i++) {
+      const x = i * step;
+      const y = y0 + (i % 2 === 0 ? -amp : amp);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+}
+
+function drawPlaid(ctx, size, k) {
+  const n = 8;
+  const cell = size / n;
+  for (let i = 0; i < n; i++) {
+    if (i % 2 === 0) {
+      ctx.fillRect(i * cell, 0, cell * 0.5, size);
+      ctx.fillRect(0, i * cell, size, cell * 0.5);
+    }
   }
 }
 

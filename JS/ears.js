@@ -44,10 +44,12 @@ function capsule(radius,stem,widthScale=()=>1,depthScale=1,base=0) {
   };
 }
 
-// Right half of the former quadratic outline, ordered bottom to top. Adding
-// the old .1 bevel width at the rim keeps the cat/fox/pig silhouette familiar.
+// Right half of the former quadratic outline, ordered bottom to top. The base
+// segment now starts wide (about 70% of the full width) so cat/fox/pig ears meet
+// the jelly with a broad, round bottom instead of a pinched point; the old .1
+// bevel rim keeps the familiar silhouette at the top.
 const POINT_CURVES = [
-  [[0,-.40],[.5,-.40],[1,-.30]],
+  [[.70,-.40],[.88,-.37],[1,-.30]],
   [[1,-.30],[.65,.25],[.13,.65]],
   [[.13,.65],[.065,.725],[0,.725]],
 ];
@@ -105,7 +107,14 @@ function hangingEar(side,rabbit) {
 // A softly curved, tapered tube with hemispherical ends. Its section stays
 // perpendicular to the centerline, so a bent stem never becomes a flat stick.
 function antlerTube(side, points, radius) {
-  const curve = new THREE.CubicBezierCurve3(...points.map(([x,y,z=0])=>new THREE.Vector3(side*x,y,z)));
+  // 控制点数量不固定（主枝 5 个、内侧分叉 3 个），用穿过所有点的 Catmull-Rom 曲线；
+  // 以前用 CubicBezierCurve3 只吃前 4 个点，多出来的点被丢掉、不足 4 个点时终点
+  // 变成 undefined/零向量，导致角上多出一块绕回角根的细管。
+  const curve = new THREE.CatmullRomCurve3(
+    points.map(([x,y,z=0])=>new THREE.Vector3(side*x,y,z)),
+    false,
+    'centripetal'
+  );
   return (t,u,v) => {
     const p=curve.getPoint(t), tangent=curve.getTangent(t);
     const normal=new THREE.Vector3(tangent.y,-tangent.x,0).normalize();
@@ -126,6 +135,16 @@ function placed(map,angle,x,y,z) {
   return (t,u,v) => {
     const p=map(t,u,v);
     return [p[0]*c-p[1]*s+x,p[0]*s+p[1]*c+y,p[2]+z];
+  };
+}
+// Compliance multiplier along a limb (smaller = stiffer). Root stays firm,
+// then rigidity fades smoothly toward the free tip with a smoothstep, so
+// neighbouring tetrahedra never meet at an abrupt hard/soft step.
+function decayingStiffness(root,tip) {
+  return t => {
+    const s=Math.min(1,Math.max(0,t));
+    const ease=s*s*(3-2*s);
+    return root+(tip-root)*ease;
   };
 }
 function geometry(positions,uvs,indices) {
@@ -195,9 +214,10 @@ function signedSixVolume(nodes,a,b,c,d) {
   return bx*(cy*dz-cz*dy)-by*(cx*dz-cz*dx)+bz*(cx*dy-cy*dx);
 }
 function solid(map,part,steps=9,segments=8,rootLimit=.24) {
-  const nodes=[],tets=[],rootNodes=[];
+  const nodes=[],tets=[],rootNodes=[],nodeT=[];
   const add=(t,u,v)=> {
     const index=nodes.length/3;nodes.push(...map(t,u,v));
+    nodeT.push(t);
     if(t<=rootLimit)rootNodes.push(index);
     return index;
   };
@@ -228,7 +248,7 @@ function solid(map,part,steps=9,segments=8,rootLimit=.24) {
     const ring=rings[rings.length-1];
     tet(last,ring[0],ring[a],ring[b]);
   }
-  return {part,nodes,tets,rootNodes};
+  return {part,nodes,tets,rootNodes,nodeT};
 }
 
 /**
@@ -242,7 +262,7 @@ export function buildEars(type,h) {
   const result={outer:[],inner:[],solids:[]},cfg=PRESETS[type];
   if(!cfg)return result;
   let nextPart=1;
-  const append=(map,{patch=null,steps=9,segments=8,rootLimit=.24,bodyContact=false,parentPart=null}={})=> {
+  const append=(map,{patch=null,steps=9,segments=8,rootLimit=.24,bodyContact=false,parentPart=null,complianceScale=1}={})=> {
     const part=nextPart++,outer=surface(map);
     outer.userData.softPart=part;
     result.outer.push(outer);
@@ -250,7 +270,7 @@ export function buildEars(type,h) {
       const inner=frontPatch(map,...patch);inner.userData.softPart=part;
       result.inner.push(inner);
     }
-    result.solids.push({...solid(map,part,steps,segments,rootLimit),bodyContact,parentPart});
+    result.solids.push({...solid(map,part,steps,segments,rootLimit),bodyContact,parentPart,complianceScale});
     return part;
   };
   for(const side of [-1,1]) {
@@ -274,20 +294,28 @@ export function buildEars(type,h) {
       }
       map=placed(map,cfg.angle*side,side*cfg.x,h*cfg.y,0);
     }
-    append(map,{patch,rootLimit:hanging?.34:cfg.shape==='round'?.34:.24,bodyContact:hanging});
-    if(type==='codeCow')append(placed(cowHorn(side),0,side*1.28,h*.92,.02),{steps:5,segments:6});
+    // Upright point/petal ears (cat, pig, sheep, cow, deer) protrude far enough
+    // that without body contact they can swing straight into the jelly.
+    const standing = !hanging && (cfg.shape === 'point' || cfg.shape === 'petal');
+    // Standing ears are firm at the root and fade to soft at the tip. Round
+    // ears (bear, panda, mouse, hamster, tiger) keep the plain soft jelly feel.
+    const earScale = standing ? decayingStiffness(.30, .72) : 1;
+    append(map,{patch,rootLimit:hanging?.34:cfg.shape==='round'?.34:.24,bodyContact:hanging||standing,complianceScale:earScale});
+    if(type==='codeCow')append(placed(cowHorn(side),0,side*1.28,h*.92,.02),{steps:5,segments:6,bodyContact:true,complianceScale:decayingStiffness(.04,.24)});
     if(type==='codeDeer') {
       // 鹿角：一根主枝 + 三根分叉，分叉根部分开落在主枝不同高度，
       // 避免两根分叉的根部挨在一起融成一坨（m49764/m50297 截图里黄框那块）。
       const origin=[side*.87,h*.94,-.08];
       const tube=(points,radius)=>placed(antlerTube(side,points,radius),0,...origin);
-      const stem=append(tube([[0,-.22],[.00,.22],[.16,.66],[.34,1.10],[.30,1.50]],.20),{steps:10,segments:8,rootLimit:.28});
+      // 鹿角：根部很硬、往尖端平滑变软，像真正的角一样保持形状又带一点弹性。
+      const horn={bodyContact:true,complianceScale:decayingStiffness(.035,.20)};
+      const stem=append(tube([[0,-.22],[.00,.22],[.16,.66],[.34,1.10],[.30,1.50]],.20),{steps:10,segments:8,rootLimit:.28,...horn});
       // 下外侧长枝：从主枝低处往外上走，拉开和上面两根分叉的距离
-      append(tube([[.12,.44],[.30,.58],[.60,.80],[.78,1.06]],.135),{steps:7,segments:8,rootLimit:.30,parentPart:stem});
+      append(tube([[.12,.44],[.30,.58],[.60,.80],[.78,1.06]],.135),{steps:7,segments:8,rootLimit:.30,parentPart:stem,...horn});
       // 上外侧分叉：根部高、朝外上方，末端超过主枝
-      append(tube([[.30,1.02],[.46,1.16],[.60,1.32],[.64,1.50]],.11),{steps:6,segments:8,rootLimit:.30,parentPart:stem});
+      append(tube([[.30,1.02],[.46,1.16],[.60,1.32],[.64,1.50]],.11),{steps:6,segments:8,rootLimit:.30,parentPart:stem,...horn});
       // 内侧小分叉：短、细、只微微向内，不再绕回主枝形成闭环
-      append(tube([[.27,1.24],[.20,1.36],[.14,1.50]],.08),{steps:4,segments:8,rootLimit:.30,parentPart:stem});
+      append(tube([[.27,1.24],[.20,1.36],[.14,1.50]],.08),{steps:4,segments:8,rootLimit:.30,parentPart:stem,...horn});
     }
   }
   if(type==='codeSheep')for(let i=0;i<5;i++) {

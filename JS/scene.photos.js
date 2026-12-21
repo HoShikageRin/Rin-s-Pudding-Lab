@@ -97,7 +97,7 @@ function makeGlassGlareTexture() {
 }
 
 /** Three print materials plus one merged mesh for all frames, bows, mats and pearls. */
-export async function buildRoomPhotos({ basePath = './Texture/', anisotropy = 8 } = {}) {
+export async function buildRoomPhotos({ basePath = './assets/textures/', anisotropy = 8 } = {}) {
   const group = new THREE.Group();
   const materials = [];
   group.name = 'roomFamilyPhotos';

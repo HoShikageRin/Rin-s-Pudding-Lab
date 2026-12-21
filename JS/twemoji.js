@@ -1,6 +1,6 @@
-// Optional presentation enhancement: native text remains available if either CDN request fails.
-const TWEMOJI_SCRIPT = 'https://cdn.jsdelivr.net/npm/twemoji@14.0.2/dist/twemoji.min.js';
-const TWEMOJI_ASSETS = 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/';
+// Optional presentation enhancement: the parser and the SVG assets used by this page are served locally.
+const TWEMOJI_SCRIPT = new URL('./vendor/twemoji.min.js', import.meta.url).href;
+const TWEMOJI_ASSETS = new URL('../assets/twemoji/', import.meta.url).href;
 const SKIP_EMOJI = 'script, style, noscript, textarea, input, select, option, code, pre, .twemoji-native-fallback';
 
 // Avoid native emoji font differences while leaving UI text and form controls untouched.
@@ -63,7 +63,6 @@ function startTwemoji(twemoji) {
 const script = document.createElement('script');
 script.src = TWEMOJI_SCRIPT;
 script.async = true;
-script.crossOrigin = 'anonymous';
 script.onload = () => {
   if (window.twemoji && document.body) startTwemoji(window.twemoji);
 };

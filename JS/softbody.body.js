@@ -425,6 +425,7 @@ export class XpbdBody {
       edges: phys.edges, edgeCount: phys.edgeCount, restLen: phys.restLen,
       invMass: phys.invMass, totalMass: phys.totalMass,
       nodeDepth,
+      nodeComplianceScale: phys.nodeComplianceScale || null,
       anchoredFree: phys.anchoredFree || null,
       surfIds: new Int32Array(0), surfWeights: new Float32Array(0), surfaceCount: 0,
     });

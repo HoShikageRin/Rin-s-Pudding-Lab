@@ -2,7 +2,7 @@
  * emotion.js — 粉笔手绘风萌系表情贴图生成器
  * ---------------------------------------------------------
  * 全部表情在运行时用 Canvas 2D 实时绘制，输出透明底贴图，
- * 不依赖 emotion/ 目录里的预制 PNG。
+ * 不依赖 old_assets/emotion/ 目录里的预制 PNG。
  *
  * 画风对齐用户手绘作品：
  *   · 低饱和马卡龙配色，整体偏浅、偏柔
@@ -76,7 +76,7 @@ function makeRng(seed) {
 
 const L = {
   cx: 50,
-  // 以下数值直接量自手绘稿 emotion/*.png（480×480 画布换算成 100 单位网格）
+  // 以下数值直接量自手绘稿 old_assets/emotion/*.png（480×480 画布换算成 100 单位网格）
   eyeY: 49.3,       // 眼心纵向位置
   eyeDX: 20.4,      // 眼距（中心到眼心）：手绘稿实测 20.4
   eyeRX: 7.0,       // 眼珠横向半径（手绘 68px 宽 ≈ 7.1）
@@ -125,6 +125,9 @@ export const DEFAULT_FACE_STATE = {
   blushStyle: 'soft',        // soft | lines | dots | heart | none
   blushScale: 1.0,
   glasses: false,
+  // 惊讶眼环眼样式（可选开关）：开启后 wide / wideAngry / wideSad 改用
+  // old_assets/emotion/surprised.png 那种「粗墨环 + 白心」的手绘圆环眼。
+  wideRing: false,
 };
 
 const names = (cn, tw, en) => ({ 'zh-CN': cn, 'zh-TW': tw, en });
@@ -316,6 +319,7 @@ export const EYE_STYLES = [
   { id: 'wide',     names: names('惊讶眼', '驚訝眼', 'Shocked') },
   { id: 'wideAngry',names: names('生气惊讶眼', '生氣驚訝眼', 'Shocked Angry') },
   { id: 'wideSad',  names: names('悲伤惊讶眼', '悲傷驚訝眼', 'Shocked Sad') },
+  { id: 'wideCry',  names: names('惊讶哭泣眼', '驚訝哭泣眼', 'Shocked Crying') },
   { id: 'half',     names: names('半眯眼', '半瞇眼', 'Half-lid') },
   { id: 'droopy',   names: names('丧丧眼', '喪喪眼', 'Dejected') },
   { id: 'teary',    names: names('泪眼', '淚眼', 'Tearful') },
@@ -329,10 +333,14 @@ export const EYE_STYLES = [
   { id: 'wink',     names: names('单眼眨', '單眼眨', 'Wink') , cat: 'fun' },
   { id: 'blade',    names: names('刀片眯眼', '刀片瞇眼', 'Blade Squint') },
   { id: 'sadInk',   names: names('泪眼压眼皮', '淚眼壓眼皮', 'Sad Ink') },
+  { id: 'ring',     names: names('圆环眼', '圓環眼', 'Ring') },
+  { id: 'flat',     names: names('一字眼', '一字眼', 'Flat Line') },
+  { id: 'slash',    names: names('斜线眼', '斜線眼', 'Slash') },
+  { id: 'blank',    names: names('呆滞眼', '呆滯眼', 'Blank Stare') },
 ];
 
 /** 自身就是闭合造型的眼型，不参与眨眼动画 */
-export const CLOSED_EYES = new Set(['arc', 'arcStar', 'cryArc', 'sleepArc', 'x', 'chevron', 'squeeze', 'wink', 'blade']);
+export const CLOSED_EYES = new Set(['arc', 'arcStar', 'cryArc', 'sleepArc', 'x', 'chevron', 'squeeze', 'wink', 'blade', 'flat', 'slash']);
 
 const AMBER = '#E8B45E';
 
@@ -386,6 +394,18 @@ export const HIGHLIGHT_STYLES = [
   { id: 'bubble',  names: names('泡泡双点', '泡泡雙點', 'Two bubbles') , cat: 'happy' },
   { id: 'gradient',names: names('渐变瞳', '漸變瞳', 'Gradient') },
   { id: 'crescent',names: names('月牙高光', '月牙高光', 'Crescent') },
+  { id: 'pair',    names: names('对角双点', '對角雙點', 'Diagonal pair') },
+  { id: 'triple',  names: names('三点高光', '三點高光', 'Triple dots') },
+  { id: 'diamond', names: names('菱形高光', '菱形高光', 'Diamond') },
+  { id: 'twinkle', names: names('星群高光', '星群高光', 'Twinkle') },
+  { id: 'plus',    names: names('加号高光', '加號高光', 'Plus') },
+  { id: 'flower',  names: names('小花高光', '小花高光', 'Flower') },
+  { id: 'window',  names: names('窗格高光', '窗格高光', 'Window') },
+  { id: 'bar',     names: names('竖条高光', '豎條高光', 'Bar') },
+  { id: 'wing',    names: names('羽翼高光', '羽翼高光', 'Wing') },
+  { id: 'hearts',  names: names('双爱心高光', '雙愛心高光', 'Twin hearts') },
+  { id: 'crescent2', names: names('双月牙高光', '雙月牙高光', 'Twin crescents') },
+  { id: 'petal',   names: names('花瓣高光', '花瓣高光', 'Petal') },
   { id: 'none',    names: names('无高光', '無高光', 'None') },
 ];
 
@@ -465,6 +485,139 @@ function drawHighlight(ctx, cx, cy, rx, ry, o) {
     ctx.beginPath();
     ctx.arc(cx, cy + ry * 0.30, rx * 0.52 * hs, Math.PI * 1.15, Math.PI * 1.85);
     ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if (style === 'pair') {
+    pupilHole(ctx, cx - rx * 0.26, cy - ry * 0.34, rx * 0.28 * hs, ry * 0.22 * hs, col, 0.98);
+    pupilHole(ctx, cx + rx * 0.24, cy + ry * 0.28, rx * 0.20 * hs, ry * 0.16 * hs, col, 0.92);
+    return;
+  }
+  if (style === 'triple') {
+    pupilHole(ctx, cx - rx * 0.30, cy - ry * 0.30, rx * 0.26 * hs, ry * 0.20 * hs, col, 0.98);
+    pupilHole(ctx, cx + rx * 0.28, cy - ry * 0.10, rx * 0.16 * hs, ry * 0.13 * hs, col, 0.95);
+    pupilHole(ctx, cx - rx * 0.05, cy + ry * 0.40, rx * 0.34 * hs, ry * 0.22 * hs, col, 0.95);
+    return;
+  }
+  if (style === 'diamond') {
+    ctx.save();
+    ctx.fillStyle = withAlpha(col, 0.97);
+    const dx = cx - rx * 0.06, dy = cy - ry * 0.30;
+    const dw = rx * 0.40 * hs, dh = ry * 0.42 * hs;
+    ctx.beginPath();
+    ctx.moveTo(dx, dy - dh); ctx.lineTo(dx + dw, dy); ctx.lineTo(dx, dy + dh); ctx.lineTo(dx - dw, dy);
+    ctx.closePath(); ctx.fill();
+    const sx = cx + rx * 0.32, sy = cy + ry * 0.32;
+    const sw = rx * 0.18 * hs, sh = ry * 0.20 * hs;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - sh); ctx.lineTo(sx + sw, sy); ctx.lineTo(sx, sy + sh); ctx.lineTo(sx - sw, sy);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+    return;
+  }
+  if (style === 'twinkle') {
+    ctx.save();
+    ctx.fillStyle = withAlpha(col, 0.98);
+    starPath(ctx, cx - rx * 0.22, cy - ry * 0.28, rx * 0.46 * hs, 0.22); ctx.fill();
+    starPath(ctx, cx + rx * 0.30, cy + ry * 0.10, rx * 0.26 * hs, 0.22); ctx.fill();
+    starPath(ctx, cx - rx * 0.10, cy + ry * 0.44, rx * 0.18 * hs, 0.22); ctx.fill();
+    ctx.restore();
+    return;
+  }
+  if (style === 'plus') {
+    ctx.save();
+    ctx.fillStyle = withAlpha(col, 0.98);
+    const t = rx * 0.16 * hs;
+    const px = cx - rx * 0.18, py = cy - ry * 0.24;
+    ctx.fillRect(px - rx * 0.34 * hs, py - t / 2, rx * 0.68 * hs, t);
+    ctx.fillRect(px - t / 2, py - ry * 0.34 * hs, t, ry * 0.68 * hs);
+    ctx.beginPath();
+    ctx.arc(cx + rx * 0.30, cy + ry * 0.34, rx * 0.14 * hs, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  if (style === 'flower') {
+    ctx.save();
+    ctx.fillStyle = withAlpha(col, 0.96);
+    const fx = cx - rx * 0.12, fy = cy - ry * 0.22;
+    const pr = rx * 0.22 * hs;
+    for (let i = 0; i < 5; i++) {
+      const ang = -Math.PI / 2 + (i * TAU) / 5;
+      ctx.beginPath();
+      ctx.ellipse(fx + Math.cos(ang) * pr * 1.15, fy + Math.sin(ang) * pr * 1.15, pr * 0.78, pr * 0.62, ang, 0, TAU);
+      ctx.fill();
+    }
+    ctx.beginPath(); ctx.arc(fx, fy, pr * 0.42, 0, TAU); ctx.fill();
+    ctx.restore();
+    return;
+  }
+  if (style === 'window') {
+    ctx.save();
+    ctx.fillStyle = withAlpha(col, 0.95);
+    ctx.translate(cx - rx * 0.10, cy - ry * 0.18);
+    ctx.rotate(-0.32);
+    ctx.fillRect(-rx * 0.52 * hs, -ry * 0.46 * hs, rx * 0.34 * hs, ry * 0.80 * hs);
+    ctx.fillRect(-rx * 0.04 * hs, -ry * 0.36 * hs, rx * 0.26 * hs, ry * 0.66 * hs);
+    ctx.restore();
+    return;
+  }
+  if (style === 'bar') {
+    ctx.save();
+    ctx.fillStyle = withAlpha(col, 0.97);
+    ctx.beginPath();
+    ctx.roundRect(cx - rx * 0.44 * hs, cy - ry * 0.46 * hs, rx * 0.30 * hs, ry * 0.88 * hs, rx * 0.15 * hs);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx + rx * 0.28, cy + ry * 0.30, rx * 0.18 * hs, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+  if (style === 'wing') {
+    ctx.save();
+    ctx.strokeStyle = withAlpha(col, 0.95);
+    ctx.lineWidth = Math.max(0.4, rx * 0.14 * hs);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx - rx * 0.22, cy - ry * 0.20, rx * 0.34 * hs, Math.PI * 0.95, Math.PI * 1.75);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + rx * 0.22, cy - ry * 0.20, rx * 0.34 * hs, Math.PI * 1.25, Math.PI * 2.05);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if (style === 'hearts') {
+    ctx.save();
+    ctx.fillStyle = withAlpha(col, 0.97);
+    heartPath(ctx, cx - rx * 0.22, cy - ry * 0.26, rx * 0.36 * hs); ctx.fill();
+    heartPath(ctx, cx + rx * 0.28, cy + ry * 0.28, rx * 0.24 * hs); ctx.fill();
+    ctx.restore();
+    return;
+  }
+  if (style === 'crescent2') {
+    ctx.save();
+    ctx.strokeStyle = withAlpha(col, 0.95);
+    ctx.lineWidth = Math.max(0.4, rx * 0.15 * hs);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx - rx * 0.10, cy - ry * 0.18, rx * 0.40 * hs, Math.PI * 1.10, Math.PI * 1.70);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + rx * 0.12, cy + ry * 0.32, rx * 0.34 * hs, Math.PI * 0.10, Math.PI * 0.70);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+  if (style === 'petal') {
+    ctx.save();
+    ctx.fillStyle = withAlpha(col, 0.94);
+    for (const [ox, oy, rot] of [[-0.24, -0.26, -0.6], [0.22, -0.20, 0.6], [-0.10, 0.32, 0.5], [0.30, 0.30, -0.4]]) {
+      ctx.beginPath();
+      ctx.ellipse(cx + rx * ox, cy + ry * oy, rx * 0.30 * hs, ry * 0.18 * hs, rot, 0, TAU);
+      ctx.fill();
+    }
     ctx.restore();
     return;
   }
@@ -642,6 +795,14 @@ function eyeChevronOld(ctx, o, rnd) {
   ], 2.1, o.eye, rnd, { jitter: 0.3 });
 }
 
+/** 环眼款的几何（m06099 手绘稿实测）：外半径 8.85 单位（rx=7 时 = 1.264×rx），
+ *  描边粗细约 1.0，白区半径约 7.85。返回圆心半径 R（描边中心线）与外半径 outer。 */
+function wideRingGeom(o) {
+  const outer = o.rx * 1.264;
+  const lw = Math.max(1.0, outer * 0.113);
+  return { outer, lw, R: outer - lw * 0.5 };
+}
+
 function eyeWide(ctx, o, rnd, opts) {
   // 惊讶眼：整块深色底盘 + 上面压一片白色圆片。
   // 白片比底盘小一圈，露出来的那圈底盘就是「描边」——不用 stroke，
@@ -651,6 +812,28 @@ function eyeWide(ctx, o, rnd, opts) {
   const rx = o.rx * 1.10, ry = o.ry * 1.06;
   // 异色瞳时底盘跟着左右眼各自的瞳色走；普通眼型保持单色（不能因为默认异色瞳色而变蓝）
   const body = o.hetero ? (o.side === 'L' ? o.eye : o.heteroR) : o.eye;
+
+  // 环眼款（可选开关 wideRing）：按手绘稿（m04984）重做 ——
+  // 正圆碗形眼白 + 粗墨环（碗底粗、平顶略细）。wideAngry / wideSad 的斜眼睑
+  // 裁剪在调用方已经套好，这里直接画整圆，被裁掉上半后剩下的就是「碗」。
+  if (o.wideRing) {
+    const g = wideRingGeom(o);
+    const R = g.R;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, TAU);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.lineWidth = g.lw;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = body;
+    ctx.shadowColor = withAlpha(body, 0.2);
+    ctx.shadowBlur = 1.0;
+    ctx.stroke();
+    ctx.restore();
+    if (!(opts && opts.noWrinkles)) drawWideRingWrinkle(ctx, o);
+    return;
+  }
 
   // 1) 墨色底盘（略粗糙的手绘边）
   ctx.save();
@@ -678,6 +861,28 @@ function eyeWide(ctx, o, rnd, opts) {
   // 换高光颜色会把眼白染色、缩小高光连眼白一起缩。眼白现在固定是白的。
   const inset = Math.max(1.2, rx * insetScale);
   pupilHole(ctx, 0, 0, Math.max(0.4, rx - inset), Math.max(0.4, ry - inset), '#FFFFFF', 1);
+}
+
+/** 环眼（手绘款）左下外侧的两道皱纹：一条长弧 + 一条短划（按 m05615/m05617 手绘稿） */
+function drawWideRingWrinkle(ctx, o) {
+  const outer = wideRingGeom(o).outer;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = withAlpha(o.eye, 0.95);
+  ctx.shadowColor = withAlpha(o.eye, 0.15);
+  ctx.shadowBlur = 0.6;
+  // 长弧：半径约 1.15×外径，从 25° 扫到 45°（局部 +x = 眼尾外侧，y 向下）
+  ctx.lineWidth = Math.max(0.33, o.rx * 0.047);
+  ctx.beginPath();
+  ctx.arc(0, 0, outer * 1.15, 25 * Math.PI / 180, 45 * Math.PI / 180);
+  ctx.stroke();
+  // 短划：半径约 1.27×外径，从 41° 到 49°
+  ctx.lineWidth = Math.max(0.28, o.rx * 0.04);
+  ctx.beginPath();
+  ctx.arc(0, 0, outer * 1.27, 41 * Math.PI / 180, 49 * Math.PI / 180);
+  ctx.stroke();
+  ctx.restore();
 }
 
 /** 把眼睑线以下的区域设为裁剪区：整只眼在眼睑线以上的部分全部裁掉（眼眶上方不留眼白和描边） */
@@ -713,26 +918,26 @@ function eyeWideAngry(ctx, o, rnd) {
   // 在惊讶眼（黑底 + 白圆）基础上，用内低外高的斜眼睑压下来 → 又惊讶又生气
   // 眼睑以上整块裁掉：眼睛上半圈不保留（用户要求「眼眶上面的部分剔除」）
   const rx = o.rx * 1.12;
-  const lid = extendQuad(
-    { x: rx, y: -o.ry * 0.95 },
-    { x: 0, y: -o.ry * 0.30 },
-    { x: -rx, y: o.ry * 0.10 },
-  );
+  // 环眼款：按手绘稿用平直斜顶（外上角高 → 内角低），两个端点正好落在圆上，
+  // 裁掉上半后就是「碗」形；普通款保持原来的二次曲线眼睑。
+  const ringLid = o.wideRing;
+  const R = ringLid ? wideRingGeom(o).R : o.rx * 1.08;
+  const p0 = ringLid ? { x: R * 0.57, y: -R * 0.82 } : { x: rx, y: -o.ry * 0.95 };
+  const c  = ringLid ? { x: -R * 0.215, y: -R * 0.49 } : { x: 0, y: -o.ry * 0.30 };
+  const p1 = ringLid ? { x: -R, y: 0 } : { x: -rx, y: o.ry * 0.10 };
+  const lid = extendQuad(p0, c, p1);
   ctx.save();
   eyeLidClipBelow(ctx, lid, o.ry * 3);
   // 再收一道眼眶边界，免得眼睑线的收笔伸出眼角外
   ctx.beginPath();
-  ctx.ellipse(0, 0, o.rx * 1.18, o.ry * 1.14, 0, 0, TAU);
+  ctx.ellipse(0, 0, o.rx * (ringLid ? 1.42 : 1.18), o.ry * (ringLid ? 1.32 : 1.14), 0, 0, TAU);
   ctx.clip();
-  eyeWide(ctx, o, rnd, { thinOutline: true });
+  eyeWide(ctx, o, rnd, { thinOutline: true, noWrinkles: true });
   // 眼睑线只需要一道和描边同细的线，勾出被眼皮压住的上沿；
   // 以前 rx*0.30 的粗黑条横在眼球上（m50288 要求去掉）。
-  chalk(ctx, quadPts(
-    { x: rx, y: -o.ry * 0.95 },
-    { x: 0, y: -o.ry * 0.30 },
-    { x: -rx, y: o.ry * 0.10 }, 20
-  ), Math.max(1.4, o.rx * 0.05), o.eye, rnd, { jitter: 0.04, taper: 0.15, blur: 0.25, alpha: 0.9 });
+  chalk(ctx, quadPts(p0, c, p1, 20), ringLid ? Math.max(0.85, R * 0.09) : Math.max(1.4, o.rx * 0.05), o.eye, rnd, { jitter: 0.04, taper: 0.15, blur: 0.25, alpha: 0.9 });
   ctx.restore();
+  if (ringLid) drawWideRingWrinkle(ctx, o);
 }
 
 function eyeWideSad(ctx, o, rnd) {
@@ -740,23 +945,115 @@ function eyeWideSad(ctx, o, rnd) {
   // （内眼角高、外眼角低才是难过；之前写反成了内低外高）
   // 同样把眼睑以上整块裁掉，只留下半只眼。
   const rx = o.rx * 1.10;
-  const lid = extendQuad(
-    { x: -rx, y: -o.ry * 0.55 },
-    { x: 0, y: -o.ry * 0.95 },
-    { x: rx, y: -o.ry * 0.20 },
-  );
+  const ringLid = o.wideRing;
+  const R = ringLid ? wideRingGeom(o).R : o.rx * 1.08;
+  const p0 = ringLid ? { x: -R * 0.57, y: -R * 0.82 } : { x: -rx, y: -o.ry * 0.55 };
+  const c  = ringLid ? { x: R * 0.215, y: -R * 0.49 } : { x: 0, y: -o.ry * 0.95 };
+  const p1 = ringLid ? { x: R, y: 0 } : { x: rx, y: -o.ry * 0.20 };
+  const lid = extendQuad(p0, c, p1);
   ctx.save();
   eyeLidClipBelow(ctx, lid, o.ry * 3);
   ctx.beginPath();
-  ctx.ellipse(0, 0, o.rx * 1.18, o.ry * 1.14, 0, 0, TAU);
+  ctx.ellipse(0, 0, o.rx * (ringLid ? 1.42 : 1.18), o.ry * (ringLid ? 1.32 : 1.14), 0, 0, TAU);
   ctx.clip();
-  eyeWide(ctx, o, rnd, { thinOutline: true });
+  eyeWide(ctx, o, rnd, { thinOutline: true, noWrinkles: true });
   // 上眼睑用同样细的线勾边（与 wideAngry 一致），不再压一根粗黑条
-  chalkArc(ctx, quadPts(
-    { x: -rx, y: -o.ry * 0.55 },
-    { x: 0, y: -o.ry * 0.95 },
-    { x: rx, y: -o.ry * 0.20 }, 14
-  ), Math.max(1.4, o.rx * 0.05), o.eye, rnd, { taper: 0.15, jitter: 0.04, blur: 0.25, alpha: 0.9 });
+  chalkArc(ctx, quadPts(p0, c, p1, 14), ringLid ? Math.max(0.85, R * 0.09) : Math.max(1.4, o.rx * 0.05), o.eye, rnd, { taper: 0.15, jitter: 0.04, blur: 0.25, alpha: 0.9 });
+  ctx.restore();
+  if (ringLid) drawWideRingWrinkle(ctx, o);
+}
+
+/** 惊讶哭泣眼的轮廓路径：大圆眶 + 下外角的小圆凸耳（两圆并集，交界处是内凹缺口）。
+ *  R 是描边中心线半径；手绘环眼款与普通款共用这一份几何，只是描边粗细不同。 */
+function wideCryOutlinePath(ctx, R) {
+  const th = 68 * Math.PI / 180;
+  const d = R * 0.85;
+  const r = R * 0.40;
+  const cx = d * Math.cos(th), cy = d * Math.sin(th);
+  // 圆眶与小凸耳的两个交点（在圆眶上的极角）
+  const a = (R * R - r * r + d * d) / (2 * d);
+  const phi = Math.acos(Math.max(-1, Math.min(1, a / R)));
+  const p1a = th + phi, p2a = th - phi;
+  const p1 = { x: R * Math.cos(p1a), y: R * Math.sin(p1a) };
+  const p2 = { x: R * Math.cos(p2a), y: R * Math.sin(p2a) };
+  let b1 = Math.atan2(p1.y - cy, p1.x - cx);
+  const b2 = Math.atan2(p2.y - cy, p2.x - cx);
+  while (b1 < b2) b1 += TAU;
+  ctx.beginPath();
+  ctx.moveTo(p1.x, p1.y);
+  ctx.arc(0, 0, R, p1a, p2a + TAU, false);
+  ctx.arc(cx, cy, r, b2, b1, false);
+  ctx.closePath();
+}
+
+/** 惊讶哭泣眼（设计稿 m06208 / m06210）：白色大圆眼眶 + 细墨描边，
+ *  下外角带一个小圆凸耳（与眼眶相接处是内凹缺口），眶内纯白无高光、不挂泪滴。
+ *  受「惊讶眼皱纹」开关（wideRing）影响：开启后改用粗墨环 + 皱纹的手绘款，
+ *  但下外角的小圆凸耳必须保留（m07941）。 */
+function eyeWideCry(ctx, o, rnd) {
+  const body = o.hetero ? (o.side === 'L' ? o.eye : o.heteroR) : o.eye;
+  const ring = o.wideRing;
+  const R = ring ? wideRingGeom(o).R : o.rx * 1.05;
+  ctx.save();
+  wideCryOutlinePath(ctx, R);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = ring ? wideRingGeom(o).lw : Math.max(1.0, o.rx * 0.13);
+  ctx.strokeStyle = body;
+  ctx.shadowColor = withAlpha(body, 0.2);
+  ctx.shadowBlur = 1.0;
+  ctx.stroke();
+  ctx.restore();
+  if (ring) drawWideRingWrinkle(ctx, o);
+}
+
+/** 圆环眼：白心 + 粗墨环（手绘稿 surprised.png 的圆环款） */
+function eyeRing(ctx, o, rnd) {
+  const R = o.rx * 1.05;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, R, 0, TAU);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.lineWidth = Math.max(2.0, R * 0.20);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = o.eye;
+  ctx.shadowColor = withAlpha(o.eye, 0.2);
+  ctx.shadowBlur = 1.0;
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** 一字眼：眯成一条水平线，带一点点手绘弧度 */
+function eyeFlat(ctx, o, rnd) {
+  const hw = o.rx * 1.15;
+  chalk(ctx, quadPts({ x: -hw, y: 0.2 }, { x: 0, y: -0.35 }, { x: hw, y: 0.2 }, 12),
+    Math.max(2.2, o.ry * 0.28), o.eye, rnd, { jitter: 0.2, taper: 0.3, blur: 0.8, alpha: 0.97 });
+}
+
+/** 斜线眼：两道向内下方倾斜的短粗线（无语 / 不屑） */
+function eyeSlash(ctx, o, rnd) {
+  const s = o.rx * 0.9;
+  chalk(ctx, [{ x: s, y: -s * 0.55 }, { x: -s, y: s * 0.45 }],
+    Math.max(2.2, o.rx * 0.30), o.eye, rnd, { jitter: 0.2, taper: 0.25, blur: 0.8, alpha: 0.97 });
+}
+
+/** 呆滞眼：白眼球 + 中间一颗小墨点（发呆 / 无语） */
+function eyeBlank(ctx, o, rnd) {
+  const R = o.rx * 1.02;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(0, 0, R, 0, TAU);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.6, R * 0.14);
+  ctx.strokeStyle = o.eye;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(0, 0, R * 0.26, 0, TAU);
+  ctx.fillStyle = o.eye;
+  ctx.fill();
   ctx.restore();
 }
 
@@ -932,6 +1229,20 @@ function eyeSleepArc(ctx, o, rnd) {
 }
 
 function drawOneEye(ctx, o, style, blink) {
+  if (style === 'wide' || style === 'wideAngry' || style === 'wideSad' || style === 'wideCry') {
+    return withReliefTag(0.5, true, () => drawOneEyeImpl(ctx, o, style, blink));
+  }
+  if (style === 'wink') {
+    const tag = o.side === 'R' ? 0.9 : 0.2;
+    return withReliefTag(tag, false, () => drawOneEyeImpl(ctx, o, style, blink));
+  }
+  const lineEye = style === 'x' || style === 'chevron' || style === 'squeeze' || style === 'blade'
+    || style === 'sadInk' || style === 'arc' || style === 'arcStar' || style === 'cryArc' || style === 'sleepArc'
+    || style === 'flat' || style === 'slash';
+  return withReliefTag(lineEye ? 0.2 : 0.9, false, () => drawOneEyeImpl(ctx, o, style, blink));
+}
+
+function drawOneEyeImpl(ctx, o, style, blink) {
   switch (style) {
     case 'soft':     eyeSoft(ctx, o, o.rnd); break;
     case 'sparkle':  eyeSparkle(ctx, o, o.rnd); break;
@@ -946,6 +1257,7 @@ function drawOneEye(ctx, o, style, blink) {
     case 'wide':      eyeWide(ctx, o, o.rnd); break;
     case 'wideAngry': eyeWideAngry(ctx, o, o.rnd); break;
     case 'wideSad':   eyeWideSad(ctx, o, o.rnd); break;
+    case 'wideCry':   eyeWideCry(ctx, o, o.rnd); break;
     case 'half':     eyeHalf(ctx, o, o.rnd); break;
     case 'droopy':   eyeDroopy(ctx, o, o.rnd); break;
     case 'teary':    eyeTeary(ctx, o, o.rnd); break;
@@ -967,6 +1279,10 @@ function drawOneEye(ctx, o, style, blink) {
       break;
     case 'blade':    eyeBlade(ctx, o, o.rnd); break;
     case 'sadInk':   eyeSadInk(ctx, o, o.rnd); break;
+    case 'ring':     eyeRing(ctx, o, o.rnd); break;
+    case 'flat':     eyeFlat(ctx, o, o.rnd); break;
+    case 'slash':    eyeSlash(ctx, o, o.rnd); break;
+    case 'blank':    eyeBlank(ctx, o, o.rnd); break;
     default: eyeSoft(ctx, o, o.rnd);
   }
 }
@@ -979,12 +1295,13 @@ function drawOneEye(ctx, o, style, blink) {
 function blinkTransition(ctx, o, b, drawOpen) {
   const squash = Math.max(0.04, 1 - Math.pow(Math.min(1, b / 0.72), 0.7) * 0.96);
   const fade = b < 0.26 ? 1 : Math.max(0, 1 - (b - 0.26) / 0.12);
+  const wideLegacy = o.eyeStyle === 'wide' || o.eyeStyle === 'wideAngry' || o.eyeStyle === 'wideSad' || o.eyeStyle === 'wideCry';
   if (fade > 0.01) {
     ctx.save();
     ctx.globalAlpha = fade;
     ctx.translate(0, o.ry * (1 - squash) * 0.5);
     ctx.scale(1 + b * 0.04, squash);
-    drawOpen();
+    withReliefTag(0.9, wideLegacy, drawOpen);
     ctx.restore();
   }
   if (b > 0.30) {
@@ -992,7 +1309,8 @@ function blinkTransition(ctx, o, b, drawOpen) {
     const k = Math.min(1, (b - 0.30) / 0.34);
     ctx.globalAlpha = k;
     ctx.translate(0, o.ry * 0.2 * k);
-    eyeArc(ctx, o, o.rnd, 1.0 + 1.1 * k);
+    const wideLegacy = o.eyeStyle === 'wide' || o.eyeStyle === 'wideAngry' || o.eyeStyle === 'wideSad' || o.eyeStyle === 'wideCry';
+    withReliefTag(0.2, wideLegacy, () => eyeArc(ctx, o, o.rnd, 1.0 + 1.1 * k));
     ctx.restore();
   }
 }
@@ -1015,6 +1333,7 @@ function drawEyes(ctx, o, style, blink, rndL, rndR) {
       ...o,
       rnd,
       side,
+      eyeStyle: orig,
       hetero: heteroOn,
       eye: (heteroOn && side === 'R') ? o.heteroR : o.eye
     };
@@ -1025,9 +1344,10 @@ function drawEyes(ctx, o, style, blink, rndL, rndR) {
     // 豆豆眼只有一颗圆点，没有眼皮可挂睫毛，一律不画
     const lashOn = o.lash && o.lash !== 'none' && !closedThisSide && orig !== 'dot';
 
+    const wideLegacy = orig === 'wide' || orig === 'wideAngry' || orig === 'wideSad' || orig === 'wideCry';
     const drawLashHere = () => {
       ctx.save();
-      drawLashes(ctx, { ...eyeO, eyeStyle: orig }, o.lash);
+      withReliefTag(0.2, wideLegacy, () => drawLashes(ctx, { ...eyeO, eyeStyle: orig }, o.lash));
       ctx.restore();
     };
 
@@ -1061,14 +1381,28 @@ export const BROW_STYLES = [
   { id: 'angry',  names: names('怒眉', '怒眉', 'Angry') , cat: 'angry' },
   { id: 'raised', names: names('挑眉', '挑眉', 'Raised') },
   { id: 'oneSide', names: names('单边眉', '單邊眉', 'One Side') },
+  { id: 'flat',   names: names('一字眉', '一字眉', 'Flat') },
+  { id: 'firm',   names: names('坚定眉', '堅定眉', 'Firm') },
+  { id: 'high',   names: names('高挑眉', '高挑眉', 'High arch') },
+  { id: 'arch',   names: names('拱眉', '拱眉', 'Arch') },
+  { id: 'wavy',   names: names('波浪眉', '波浪眉', 'Wavy') },
+  { id: 'short',  names: names('短眉', '短眉', 'Short') },
+  { id: 'thick',  names: names('粗眉', '粗眉', 'Thick') },
+  { id: 'long',   names: names('长眉', '長眉', 'Long') },
+  { id: 'dot',    names: names('豆豆眉', '豆豆眉', 'Dot') },
+  { id: 'slash',  names: names('斜眉', '斜眉', 'Slash') },
+  { id: 'peak',   names: names('尖挑眉', '尖挑眉', 'Peak') },
+  { id: 'outerUp', names: names('外挑眉', '外挑眉', 'Outer up') },
+  { id: 'innerUp', names: names('内挑眉', '內挑眉', 'Inner up') },
+  { id: 'oneAngry', names: names('单边怒眉', '單邊怒眉', 'Angry (one)') },
 ];
 
 function drawBrows(ctx, o, style, rnd) {
   if (!style || style === 'none') return;
   for (const side of ['L', 'R']) {
-    if (style === 'oneSide' && side === 'R') continue;
+    if ((style === 'oneSide') && side === 'R') continue;
     // 手绘稿里的眉毛只有外侧那一条（sad.png / angry.png 都是单边示意）
-    if (style === 'sadOne' && side === 'L') continue;
+    if ((style === 'sadOne' || style === 'oneAngry') && side === 'L') continue;
     const x = L.cx + (side === 'L' ? -1 : 1) * L.eyeDX;
 
     ctx.save();
@@ -1076,19 +1410,67 @@ function drawBrows(ctx, o, style, rnd) {
     if (side === 'L') ctx.scale(-1, 1);
 
     let pts;
+    let bw = 1.3;
     if (style === 'soft') {
       pts = quadPts({ x: -5.2, y: 1.0 }, { x: 0, y: -1.4 }, { x: 5.2, y: 0.6 }, 12);
     } else if (style === 'sad' || style === 'sadOne') {
       pts = quadPts({ x: -4.6, y: -1.6 }, { x: 0, y: -1.2 }, { x: 4.6, y: 1.4 }, 12);
-    } else if (style === 'angry') {
+    } else if (style === 'angry' || style === 'oneAngry') {
       pts = quadPts({ x: -5.2, y: 2.2 }, { x: 0, y: 0.9 }, { x: 5.2, y: -1.9 }, 12);
     } else if (style === 'raised') {
       // 挑眉：原来的拱太高，看着像惊讶的毛毛虫；压平一些
       pts = quadPts({ x: -4.6, y: 1.0 }, { x: 0, y: -1.7 }, { x: 4.6, y: 0.5 }, 12);
+    } else if (style === 'flat') {
+      // 一字眉：几乎水平的一条，略带手绘弧度
+      pts = quadPts({ x: -5.0, y: 0.4 }, { x: 0, y: -0.1 }, { x: 5.0, y: 0.3 }, 12);
+    } else if (style === 'firm') {
+      // 坚定眉：内侧微微压低、外侧略抬，比怒眉温和
+      pts = quadPts({ x: -5.0, y: 1.1 }, { x: 0, y: 0.4 }, { x: 5.0, y: -0.9 }, 12);
+    } else if (style === 'high') {
+      // 高挑眉：高高拱起
+      pts = quadPts({ x: -4.6, y: 2.4 }, { x: 0, y: -3.0 }, { x: 4.6, y: 1.9 }, 12);
+    } else if (style === 'arch') {
+      // 拱眉：对称的圆拱
+      pts = quadPts({ x: -4.8, y: 1.6 }, { x: 0, y: -2.3 }, { x: 4.8, y: 1.5 }, 12);
+    } else if (style === 'wavy') {
+      // 波浪眉：两段起伏
+      pts = [];
+      for (let i = 0; i <= 16; i++) {
+        const t = i / 16;
+        pts.push({ x: -5.0 + 10.0 * t, y: Math.sin(t * Math.PI * 2) * 1.1 });
+      }
+    } else if (style === 'short') {
+      pts = quadPts({ x: -2.9, y: 1.0 }, { x: 0, y: -1.1 }, { x: 2.9, y: 0.6 }, 10);
+    } else if (style === 'thick') {
+      // 粗眉：更粗的平眉
+      pts = quadPts({ x: -4.8, y: 1.2 }, { x: 0, y: -1.5 }, { x: 4.8, y: 0.7 }, 12);
+      bw = 2.5;
+    } else if (style === 'long') {
+      pts = quadPts({ x: -6.4, y: 1.2 }, { x: 0, y: -1.5 }, { x: 6.4, y: 0.8 }, 14);
+    } else if (style === 'dot') {
+      // 豆豆眉：一个小圆点
+      ctx.beginPath();
+      ctx.ellipse(0, -1.2, 1.5, 1.0, 0, 0, TAU);
+      ctx.fillStyle = withAlpha(o.ink, 0.85);
+      withReliefTag(0.2, false, () => ctx.fill());
+      ctx.restore();
+      continue;
+    } else if (style === 'slash') {
+      // 斜眉：一条直斜线
+      pts = quadPts({ x: -4.6, y: -1.4 }, { x: 0, y: 0.2 }, { x: 4.6, y: 1.8 }, 12);
+    } else if (style === 'peak') {
+      // 尖挑眉：中间尖尖地挑起
+      pts = [{ x: -4.8, y: 1.5 }, { x: -1.4, y: -1.4 }, { x: 0, y: -2.4 }, { x: 1.4, y: -1.4 }, { x: 4.8, y: 1.5 }];
+    } else if (style === 'outerUp') {
+      // 外挑眉：外侧抬起
+      pts = quadPts({ x: -4.8, y: 1.0 }, { x: 0, y: 0.2 }, { x: 4.8, y: -2.0 }, 12);
+    } else if (style === 'innerUp') {
+      // 内挑眉：内侧抬起（比八字眉更明显）
+      pts = quadPts({ x: -4.8, y: -2.0 }, { x: 0, y: -0.6 }, { x: 4.8, y: 1.2 }, 12);
     } else {
       pts = quadPts({ x: -4.8, y: 1.2 }, { x: 0, y: -1.5 }, { x: 4.8, y: 0.7 }, 12);
     }
-    chalkArc(ctx, pts, 1.3, withAlpha(o.ink, 0.85), rnd, { taper: 0.4, jitter: 0.3, blur: 1.2, alpha: 0.85 });
+    withReliefTag(0.2, false, () => chalkArc(ctx, pts, bw, withAlpha(o.ink, 0.85), rnd, { taper: 0.4, jitter: 0.3, blur: 1.2, alpha: 0.85 }));
     ctx.restore();
   }
 }
@@ -1098,6 +1480,7 @@ function drawBrows(ctx, o, style, rnd) {
  * ========================================================= */
 export const MOUTH_STYLES = [
   { id: 'w',      names: names('猫嘴 w', '貓嘴 w', 'Cat w') },
+  { id: 'wOpen',  names: names('猫嘴张嘴', '貓嘴張嘴', 'Cat w Open') },
   { id: 'v',      names: names('小 v 嘴', '小 v 嘴', 'Small v') },
   { id: 'smile',  names: names('微笑', '微笑', 'Smile') , cat: 'basic' },
   { id: 'open',   names: names('张嘴', '張嘴', 'Open') },
@@ -1115,6 +1498,8 @@ export const MOUTH_STYLES = [
   { id: 'smirk',  names: names('坏笑', '壞笑', 'Smirk') },
   { id: 'teeth',  names: names('露牙', '露牙', 'Teeth') },
   { id: 'dot',    names: names('小点嘴', '小點嘴', 'Tiny Dot') },
+  { id: 'wavyOpen', names: names('波浪张嘴', '波浪張嘴', 'Wavy Open'), cat: 'fun' },
+  { id: 'pout',   names: names('撅嘴', '撅嘴', 'Pout'), cat: 'fun' },
 ];
 
 function openMouthFill(ctx, w, h, color) {
@@ -1127,7 +1512,7 @@ function openMouthFill(ctx, w, h, color) {
   ctx.fillStyle = color;
   ctx.shadowColor = withAlpha(color, 0.5);
   ctx.shadowBlur = 1.4;
-  ctx.fill();
+  withReliefTag(0.06, false, () => ctx.fill());
   ctx.shadowBlur = 0;
 }
 
@@ -1157,7 +1542,7 @@ function drawOpenMouth(ctx, o, w, h, withTongue, rnd) {
   ctx.quadraticCurveTo(0, -h * 0.16, w * 0.9, 0.4);
   ctx.strokeStyle = withAlpha(shade(o.mouth, 0.75), 0.6);
   ctx.lineWidth = 0.7;
-  ctx.stroke();
+  withReliefTag(0.15, false, () => ctx.stroke());
 }
 
 /** 舌头：单独一个颜色（默认比嘴巴深），下缘一点浅色，不画竖舌沟 */
@@ -1168,12 +1553,12 @@ function tongueShape(ctx, o, x, y, rx, ry, rnd) {
   ctx.fillStyle = col;
   ctx.shadowColor = withAlpha(col, 0.35);
   ctx.shadowBlur = 1.1;
-  ctx.fill();
+  withReliefTag(0.85, false, () => ctx.fill());
   ctx.shadowBlur = 0;
   ctx.beginPath();
   ctx.ellipse(x, y + ry * 0.30, rx * 0.72, ry * 0.42, 0, 0, Math.PI);
   ctx.fillStyle = withAlpha(shade(col, 0.42), 0.35);
-  ctx.fill();
+  withReliefTag(0.9, false, () => ctx.fill());
   ctx.restore();
 }
 
@@ -1200,6 +1585,40 @@ function drawMouthByStyle(ctx, o, style) {
       ctx.shadowBlur = 1.0;
       stroke(quadPts({ x: -w, y: -0.10 }, { x: -w * 0.55, y: h }, { x: -0.12, y: 0.42 }, 12));
       stroke(quadPts({ x: 0.12, y: 0.42 }, { x: w * 0.55, y: h }, { x: w, y: -0.10 }, 12));
+      ctx.restore();
+      break;
+    }
+    case 'wOpen': {
+      // 猫嘴张嘴：上唇是两瓣 w 圆弧、中间小翘点，下方是张开的嘴腔
+      const w = 3.0, h = 2.6;
+      const inner = shade(o.mouth, -0.34);
+      const topLip = () => {
+        ctx.moveTo(-w, -0.25);
+        ctx.quadraticCurveTo(-w * 0.55, 1.55, -0.12, 0.15);
+        ctx.lineTo(0.12, 0.15);
+        ctx.quadraticCurveTo(w * 0.55, 1.55, w, -0.25);
+      };
+      ctx.beginPath();
+      topLip();
+      ctx.quadraticCurveTo(w * 0.95, h * 1.3, 0, h);
+      ctx.quadraticCurveTo(-w * 0.95, h * 1.3, -w, -0.25);
+      ctx.closePath();
+      ctx.fillStyle = inner;
+      ctx.shadowColor = withAlpha(inner, 0.5);
+      ctx.shadowBlur = 1.4;
+      withReliefTag(0.06, false, () => ctx.fill());
+      ctx.shadowBlur = 0;
+      // 上唇 w 线压在最上面
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = withAlpha(o.mouth, 0.95);
+      ctx.lineWidth = 1.2;
+      ctx.shadowColor = withAlpha(o.mouth, 0.3);
+      ctx.shadowBlur = 0.8;
+      ctx.beginPath();
+      topLip();
+      ctx.stroke();
       ctx.restore();
       break;
     }
@@ -1326,7 +1745,7 @@ function drawMouthByStyle(ctx, o, style) {
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.ellipse(dir * 2.6, 0.9, 2.6, 2.0, 0, 0, TAU);
-        ctx.fill();
+        withReliefTag(0.5, false, () => ctx.fill());
       }
       ctx.restore();
 
@@ -1354,75 +1773,126 @@ function drawMouthByStyle(ctx, o, style) {
       break;
     }
     case 'teeth': {
-      // 露牙：小口微张 + 嘴角细线 + 上一道浅白高光 + 两颗短宽圆润的门牙
-      // 口腔用淡粉（不是纯白大块），牙齿只有小小两颗，边角全部磨圆
-      const w = 4.1, h = 2.9;
-      // 口腔用「淡粉」：口腔色偏向粉底而不是深红，整体柔和
-      const cavity = mixHex(shade(o.mouth, -0.10), '#ffffff', 0.30);
-      const lipTop = shade(o.mouth, 0.74);
-
-      openMouthFill(ctx, w, h, cavity);
-
-      // 上唇那条浅白高光（保留，略薄一点更软）
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(-w * 0.95, -0.22);
-      ctx.quadraticCurveTo(0, -h * 0.45, w * 0.95, -0.22);
-      ctx.lineTo(w * 0.95, 0.26);
-      ctx.quadraticCurveTo(0, 0.02, -w * 0.95, 0.26);
-      ctx.closePath();
-      ctx.fillStyle = withAlpha(lipTop, 0.9);
-      ctx.fill();
-      ctx.restore();
-
-      // 两颗小门牙：短、宽、圆角（用圆角矩形而不是三角）
-      // 牙齿贴在口腔上沿（上唇下面），短、宽、圆角
-      const toothW = 1.30, toothH = 1.05;
-      const toothY = 0.22;
-      const gap = 0.22;
-      const tooth = (cx) => {
+      // 露牙：圆角笑口 + 上排圆润白牙（裁在口腔内）+ 下方一点舌头
+      const w = 4.2, h = 2.7;
+      const inner = shade(o.mouth, -0.30);
+      const cavityPath = () => {
         ctx.beginPath();
-        const x0 = cx - toothW / 2, x1 = cx + toothW / 2;
-        const y0 = toothY, y1 = toothY + toothH;
-        const r = Math.min(toothW, toothH) * 0.46;   // 大圆角 → 软萌
-        ctx.moveTo(x0 + r, y0);
-        ctx.lineTo(x1 - r, y0);
-        ctx.quadraticCurveTo(x1, y0, x1, y0 + r);
-        ctx.lineTo(x1, y1 - r);
-        ctx.quadraticCurveTo(x1, y1, x1 - r, y1);
-        ctx.lineTo(x0 + r, y1);
-        ctx.quadraticCurveTo(x0, y1, x0, y1 - r);
-        ctx.lineTo(x0, y0 + r);
-        ctx.quadraticCurveTo(x0, y0, x0 + r, y0);
+        ctx.moveTo(-w, -0.10);
+        ctx.quadraticCurveTo(-w * 0.86, h * 1.16, 0, h);
+        ctx.quadraticCurveTo(w * 0.86, h * 1.16, w, -0.10);
+        ctx.quadraticCurveTo(0, -h * 0.30, -w, -0.10);
         ctx.closePath();
       };
-
+      // 口腔底色
+      cavityPath();
+      ctx.fillStyle = inner;
+      ctx.shadowColor = withAlpha(inner, 0.45);
+      ctx.shadowBlur = 1.2;
+      withReliefTag(0.06, false, () => ctx.fill());
+      ctx.shadowBlur = 0;
       ctx.save();
-      // 牙齿不做纯白，用带一点暖调的米白，避免和口腔对比过强
-      const toothCol = mixHex('#ffffff', o.mouth, 0.14);
-      ctx.fillStyle = withAlpha(toothCol, 0.97);
-      ctx.shadowColor = withAlpha(toothCol, 0.35);
-      ctx.shadowBlur = 0.6;
-      tooth(-(toothW / 2 + gap / 2));
-      ctx.fill();
-      tooth(+(toothW / 2 + gap / 2));
-      ctx.fill();
+      cavityPath();
+      ctx.clip();
+      // 舌头在嘴腔下部，被牙齿压住一点
+      tongueShape(ctx, o, 0, h * 0.84, w * 0.42, h * 0.36, o.rnd);
+      // 上排牙齿：四颗圆底小白牙
+      const toothCol = mixHex('#ffffff', o.mouth, 0.06);
+      const toothW = 1.22, gap = 0.10, toothH = 1.25, y0 = 0.02;
+      const total = toothW * 4 + gap * 3;
+      ctx.save();
+      ctx.fillStyle = withAlpha(toothCol, 0.98);
+      ctx.shadowColor = withAlpha(shade(toothCol, -0.18), 0.28);
+      ctx.shadowBlur = 0.5;
+      for (let i = 0; i < 4; i++) {
+        const x0 = -total / 2 + i * (toothW + gap);
+        const x1 = x0 + toothW;
+        const r = 0.40;
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y0);
+        ctx.lineTo(x1, y0 + toothH - r);
+        ctx.quadraticCurveTo(x1, y0 + toothH, x1 - r, y0 + toothH);
+        ctx.lineTo(x0 + r, y0 + toothH);
+        ctx.quadraticCurveTo(x0, y0 + toothH, x0, y0 + toothH - r);
+        ctx.closePath();
+        withReliefTag(0.92, false, () => ctx.fill());
+      }
       ctx.restore();
-
-      // 两牙之间一条很淡的缝
+      ctx.restore();
+      // 牙缝细线，让「一排牙」更清楚
       ctx.save();
-      ctx.strokeStyle = withAlpha(shade(toothCol, -0.14), 0.5);
-      ctx.lineWidth = 0.22;
+      ctx.strokeStyle = withAlpha(shade(toothCol, -0.16), 0.55);
+      ctx.lineWidth = 0.18;
       ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(0, toothY + 0.16);
-      ctx.lineTo(0, toothY + toothH - 0.18);
-      ctx.stroke();
+      for (let i = 0; i < 3; i++) {
+        const x = -total / 2 + i * (toothW + gap) + toothW + gap / 2;
+        ctx.beginPath();
+        ctx.moveTo(x, y0 + 0.10);
+        ctx.lineTo(x, y0 + toothH - 0.16);
+        withReliefTag(0.10, false, () => ctx.stroke());
+      }
       ctx.restore();
       break;
     }
     case 'dot': {
       dot(ctx, 0, 0.6, 1.0, o.mouth, 0.95);
+      break;
+    }
+    case 'pout': {
+      // 撅嘴：两片小嘴唇向前嘟起，中间一条浅浅的唇缝
+      const w = 2.4, h = 1.6;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(-w, 0.2);
+      ctx.quadraticCurveTo(-w * 0.45, -h * 0.9, 0, -h * 0.2);
+      ctx.quadraticCurveTo(w * 0.45, -h * 0.9, w, 0.2);
+      ctx.quadraticCurveTo(w * 0.55, h * 1.5, 0, h * 1.1);
+      ctx.quadraticCurveTo(-w * 0.55, h * 1.5, -w, 0.2);
+      ctx.closePath();
+      ctx.fillStyle = withAlpha(shade(o.mouth, -0.08), 0.95);
+      withReliefTag(0.35, false, () => ctx.fill());
+      ctx.strokeStyle = withAlpha(shade(o.mouth, -0.45), 0.9);
+      ctx.lineWidth = 0.8;
+      withReliefTag(0.15, false, () => ctx.stroke());
+      // 唇缝
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.55, 0.35);
+      ctx.quadraticCurveTo(0, 0.9, w * 0.55, 0.35);
+      ctx.strokeStyle = withAlpha(shade(o.mouth, -0.55), 0.75);
+      ctx.lineWidth = 0.55;
+      withReliefTag(0.05, false, () => ctx.stroke());
+      ctx.restore();
+      break;
+    }
+    case 'wavyOpen': {
+      // 波浪张嘴：哭闹/委屈时上下唇都在抖的粉色张嘴（参考 ref-mouth-16x）
+      // 上下边都是波浪形，口腔粉色填充 + 深一号唇线描边，底部微微鼓起。
+      const w = 3.3, h = 4.2;
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      // 上唇：两个小波浪（左低、中高、右低）
+      ctx.moveTo(-w, -0.2);
+      ctx.quadraticCurveTo(-w * 0.5, -1.2, -w * 0.05, -0.5);
+      ctx.quadraticCurveTo(w * 0.45, 0.2, w, -0.3);
+      // 右侧向下
+      ctx.quadraticCurveTo(w * 1.05, h * 0.5, w * 0.95, h * 0.85);
+      // 下唇：波浪（中段向上鼓）
+      ctx.quadraticCurveTo(w * 0.5, h * 1.15, w * 0.1, h * 0.8);
+      ctx.quadraticCurveTo(-w * 0.35, h * 0.5, -w * 0.75, h * 0.9);
+      ctx.quadraticCurveTo(-w * 1.05, h * 0.55, -w, -0.2);
+      ctx.closePath();
+      ctx.fillStyle = shade(o.mouth, -0.12);
+      ctx.shadowColor = withAlpha(o.mouth, 0.4);
+      ctx.shadowBlur = 1.2;
+      withReliefTag(0.06, false, () => ctx.fill());
+      ctx.shadowBlur = 0;
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = withAlpha(o.mouth, 0.95);
+      withReliefTag(0.2, false, () => ctx.stroke());
+      ctx.restore();
       break;
     }
     default: {
@@ -1437,7 +1907,7 @@ function drawMouthByStyle(ctx, o, style) {
 function drawMouth(ctx, o, style) {
   ctx.save();
   ctx.translate(L.cx, L.mouthY);
-  drawMouthByStyle(ctx, { ...o, rnd: o.rndMouth }, style);
+  withReliefTag(0.16, false, () => drawMouthByStyle(ctx, { ...o, rnd: o.rndMouth }, style));
   ctx.restore();
 }
 
@@ -1522,30 +1992,35 @@ function drawBlush(ctx, o, amount, rnd) {
       continue;
     }
 
-    // ② 井字格纹
+    // ② 井字格纹：圆形粉色腮红 + 中间一个圆头「#」井字
     if (style === 'grid') {
       ctx.save();
-      const gr = ctx.createRadialGradient(x, y, 0, x, y, L.blushRX * 1.15 * bs);
-      gr.addColorStop(0, withAlpha(o.blush, clamp(0.62 + 0.3 * a, 0, 0.95)));
+      const gx = L.blushRX * 0.94 * bs;
+      const gy = L.blushRY * 1.70 * bs;
+      const gr = ctx.createRadialGradient(x, y, 0, x, y, gx);
+      gr.addColorStop(0, withAlpha(o.blush, clamp(0.55 + 0.35 * a, 0, 0.9)));
+      gr.addColorStop(0.70, withAlpha(o.blush, clamp(0.5 + 0.32 * a, 0, 0.86)));
       gr.addColorStop(1, withAlpha(o.blush, 0));
       ctx.fillStyle = gr;
       ctx.beginPath();
-      ctx.ellipse(x, y, L.blushRX * 1.15 * bs, L.blushRY * 1.15 * bs, 0, 0, TAU);
+      ctx.ellipse(x, y, gx, gy, 0, 0, TAU);
       ctx.fill();
-      ctx.strokeStyle = withAlpha(shade(o.blush, -0.22), 0.75);
-      ctx.lineWidth = 0.55;
-      for (let i = -1; i <= 1; i++) {
-        const off = i * L.blushRY * 0.52 * bs;
-        ctx.beginPath();
-        ctx.moveTo(x - L.blushRX * 0.98 * bs, y + off);
-        ctx.lineTo(x + L.blushRX * 0.98 * bs, y + off);
-        ctx.stroke();
-        const off2 = i * L.blushRX * 0.42 * bs;
-        ctx.beginPath();
-        ctx.moveTo(x + off2, y - L.blushRY * 0.98 * bs);
-        ctx.lineTo(x + off2, y + L.blushRY * 0.98 * bs);
-        ctx.stroke();
+      // 井字：两竖两横，圆头粗线，只占圆心附近
+      const hc = shade(o.blush, -0.30);
+      ctx.strokeStyle = withAlpha(hc, clamp(0.62 + 0.25 * a, 0, 0.92));
+      ctx.lineWidth = 1.05 * bs;
+      ctx.lineCap = 'round';
+      const off = 1.65 * bs;
+      const hv = 4.0 * bs;
+      const hh = 3.8 * bs;
+      ctx.beginPath();
+      for (const s of [-1, 1]) {
+        ctx.moveTo(x + s * off, y - hv);
+        ctx.lineTo(x + s * off, y + hv);
+        ctx.moveTo(x - hh, y + s * off);
+        ctx.lineTo(x + hh, y + s * off);
       }
+      ctx.stroke();
       ctx.restore();
       continue;
     }
@@ -1707,24 +2182,24 @@ function drawGlasses(ctx, o, rnd) {
   ctx.lineWidth = 1.05;
 
   if (style === 'square') {
-    for (const side of [-1, 1]) lens(side, r * 0.92, r * 0.80, false);
+    withReliefTag(0.82, false, () => { for (const side of [-1, 1]) lens(side, r * 0.92, r * 0.80, false); });
   } else if (style === 'oval') {
-    for (const side of [-1, 1]) lens(side, r * 1.02, r * 0.58, true);
+    withReliefTag(0.82, false, () => { for (const side of [-1, 1]) lens(side, r * 1.02, r * 0.58, true); });
   } else if (style === 'mono') {
-    lens(-1, r * 1.02, r * 0.94, true);
+    withReliefTag(0.82, false, () => lens(-1, r * 1.02, r * 0.94, true));
     ctx.beginPath();
     ctx.moveTo(L.cx - dx - r * 0.7, y + r * 0.75);
     ctx.quadraticCurveTo(L.cx - dx - r * 1.4, y + r * 1.5, L.cx - dx - r * 0.9, y + r * 2.0);
-    ctx.stroke();
+    withReliefTag(0.82, false, () => ctx.stroke());
   } else {
-    for (const side of [-1, 1]) lens(side, r, r * 0.88, true);
+    withReliefTag(0.82, false, () => { for (const side of [-1, 1]) lens(side, r, r * 0.88, true); });
   }
 
   if (style !== 'mono') {
     ctx.beginPath();
     ctx.moveTo(L.cx - dx + r * 0.95, y - 0.9);
     ctx.quadraticCurveTo(L.cx, y - 2.2, L.cx + dx - r * 0.95, y - 0.9);
-    ctx.stroke();
+    withReliefTag(0.82, false, () => ctx.stroke());
   }
 
   ctx.globalAlpha = 0.8;
@@ -1736,7 +2211,7 @@ function drawGlasses(ctx, o, rnd) {
     ctx.beginPath();
     ctx.moveTo(gx - 1.1, y - 3.0);
     ctx.lineTo(gx + 1.1, y - 3.0);
-    ctx.stroke();
+    withReliefTag(0.95, false, () => ctx.stroke());
   }
   ctx.restore();
 }
@@ -1757,6 +2232,7 @@ const ITEM_TINT = {
   hearts: ['mouth'], zzz: ['ink'], question: ['ink'], flush: ['blush'],
   notes: ['mouth'], dizzy: ['highlight'], exclaim: ['anger'], dots3: ['ink'],
   blushy: ['blush'], steam: ['blush'], shine: ['highlight'],
+  gloom: [], gloomPink: ['blush'], snot: ['tear'],
 };
 
 // 目录常量在文件后面声明，这里只能惰性求值
@@ -1819,19 +2295,20 @@ const ICON_INK = '#4A3A3A';
 /** 描边宽度（按 100 单位画布） */
 const ICON_LW = 0.62;
 
-/** 一个「带描边的形状」：先画 fill，再描一圈深棕边 */
-function iconShape(ctx, drawPath, fill, lw) {
+/** 一个「带描边的形状」：先画 fill，再描一圈深棕边。
+ *  tag 是浮雕高度（0 凹、0.5 平、1 凸）；不给时保持原来的整体凸起。 */
+function iconShape(ctx, drawPath, fill, lw, tag) {
   ctx.beginPath();
   drawPath();
   if (fill) {
     // fill 会隐式闭合，stroke 不会；显式闭合让两者共用同一个外轮廓。
     ctx.closePath();
     ctx.fillStyle = fill;
-    ctx.fill();
+    withReliefTag(tag == null ? 0.9 : tag, false, () => ctx.fill());
   }
   ctx.lineWidth = lw == null ? ICON_LW : lw;
   ctx.strokeStyle = withAlpha(ICON_INK, 0.92);
-  ctx.stroke();
+  withReliefTag(0.25, false, () => ctx.stroke());
 }
 
 /**
@@ -1857,10 +2334,11 @@ function roundRectPath(ctx, x, y, w, h, r) {
 /** 图标先在透明层上画完整，再一次合成；半透明时接点不会重复累积 alpha。 */
 const iconLayers = new WeakMap();
 function iconGroup(ctx, draw) {
-  let layer = iconLayers.get(ctx);
+  const layerKey = (ctx && ctx.canvas) || ctx;
+  let layer = iconLayers.get(layerKey);
   if (!layer) {
     layer = document.createElement('canvas');
-    iconLayers.set(ctx, layer);
+    iconLayers.set(layerKey, layer);
   }
   if (layer.width !== ctx.canvas.width) layer.width = ctx.canvas.width;
   if (layer.height !== ctx.canvas.height) layer.height = ctx.canvas.height;
@@ -1871,7 +2349,29 @@ function iconGroup(ctx, draw) {
   paint.setTransform(ctx.getTransform());
   paint.lineCap = 'round';
   paint.lineJoin = 'round';
-  draw(paint);
+  const meta = ctx.__reliefMeta;
+  let paintArg = paint;
+  if (meta) {
+    let reliefLayer = iconReliefLayers.get(layer);
+    if (!reliefLayer) {
+      reliefLayer = document.createElement('canvas');
+      iconReliefLayers.set(layer, reliefLayer);
+    }
+    if (reliefLayer.width !== layer.width) reliefLayer.width = layer.width;
+    if (reliefLayer.height !== layer.height) reliefLayer.height = layer.height;
+    const reliefPaint = reliefLayer.getContext('2d');
+    reliefPaint.setTransform(1, 0, 0, 1, 0, 0);
+    reliefPaint.globalAlpha = 1;
+    reliefPaint.globalCompositeOperation = 'source-over';
+    reliefPaint.clearRect(0, 0, reliefLayer.width, reliefLayer.height);
+    reliefPaint.save();
+    reliefPaint.setTransform(ctx.getTransform());
+    reliefPaint.lineCap = 'round';
+    reliefPaint.lineJoin = 'round';
+    paintArg = makeReliefContextProxy(paint, reliefPaint);
+  }
+  draw(paintArg);
+  if (meta) paintArg.__reliefMeta.rel.restore();
   paint.restore();
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1879,13 +2379,13 @@ function iconGroup(ctx, draw) {
   ctx.restore();
 }
 
-/** 圆头描边折线 / 曲线 */
-function iconStroke(ctx, drawPath, color, lw, alpha) {
+/** 圆头描边折线 / 曲线。tag 不给时是凹下去的描边槽。 */
+function iconStroke(ctx, drawPath, color, lw, alpha, tag) {
   ctx.beginPath();
   drawPath();
   ctx.lineWidth = lw;
   ctx.strokeStyle = withAlpha(color, alpha == null ? 1 : alpha);
-  ctx.stroke();
+  withReliefTag(tag == null ? 0.25 : tag, false, () => ctx.stroke());
 }
 
 /**
@@ -1961,31 +2461,31 @@ function decoAnger(ctx, o, rnd) {
     ctx.beginPath(); path();
     ctx.lineWidth = LW + 1.15;
     ctx.strokeStyle = withAlpha(ICON_INK, 0.9);
-    ctx.stroke();
+    withReliefTag(0.25, false, () => ctx.stroke());
     ctx.beginPath(); path();
     ctx.lineWidth = LW;
     ctx.strokeStyle = o.anger;
-    ctx.stroke();
+    withReliefTag(0.92, false, () => ctx.stroke());
     ctx.restore();
   };
   for (let k = 0; k < 4; k++) arc(k * Math.PI / 2);
   ctx.restore();
 }
 
-/** 一颗带描边的大水滴 */
-function iconDrop(ctx, x, y, r, color, squash) {
+/** 一颗带描边的大水滴。tag 是水滴表面的凸起程度。 */
+function iconDrop(ctx, x, y, r, color, squash, tag) {
   const sy = squash == null ? 1 : squash;
   iconShape(ctx, () => {
     ctx.moveTo(x, y - r * 2.25 * sy);
     ctx.quadraticCurveTo(x + r * 1.05, y - r * 0.55 * sy, x + r * 0.95, y + r * 0.42 * sy);
     ctx.bezierCurveTo(x + r * 0.88, y + r * 1.15 * sy, x - r * 0.88, y + r * 1.15 * sy, x - r * 0.95, y + r * 0.42 * sy);
     ctx.quadraticCurveTo(x - r * 1.05, y - r * 0.55 * sy, x, y - r * 2.25 * sy);
-  }, color);
+  }, color, undefined, tag == null ? 0.92 : tag);
   // 高光点
   ctx.beginPath();
   ctx.ellipse(x - r * 0.34, y - r * 0.25 * sy, r * 0.20, r * 0.30 * sy, -0.35, 0, TAU);
   ctx.fillStyle = withAlpha('#FFFFFF', 0.85);
-  ctx.fill();
+  withReliefTag(0.98, false, () => ctx.fill());
 }
 
 function decoSweat(ctx, o, rnd) {
@@ -2005,9 +2505,9 @@ function decoSparkles(ctx, o, rnd) {
   // 闪光：一大四角星 + 两颗小星（参考图第四格，米黄）
   const gold = '#F5D98A';
   ctx.save();
-  iconShape(ctx, () => roundedStarPath(ctx, 79.6, 24.6, 4.15, 4, 0.34, 0.55), gold);
-  iconShape(ctx, () => roundedStarPath(ctx, 85.6, 20.2, 1.45, 4, 0.34, 0.7), gold, 0.42);
-  iconShape(ctx, () => roundedStarPath(ctx, 86.4, 31.0, 1.15, 4, 0.34, 0.7), gold, 0.42);
+  iconShape(ctx, () => roundedStarPath(ctx, 79.6, 24.6, 4.15, 4, 0.34, 0.55), gold, undefined, 0.93);
+  iconShape(ctx, () => roundedStarPath(ctx, 85.6, 20.2, 1.45, 4, 0.34, 0.7), gold, 0.42, 0.88);
+  iconShape(ctx, () => roundedStarPath(ctx, 86.4, 31.0, 1.15, 4, 0.34, 0.7), gold, 0.42, 0.88);
   ctx.restore();
 }
 
@@ -2015,11 +2515,11 @@ function decoHearts(ctx, o, rnd) {
   // 爱心：一颗大爱心 + 高光（参考图第五格）
   const pink = mixHex(o.mouth, '#F6A8B8', 0.5);
   ctx.save();
-  iconShape(ctx, () => heartPath(ctx, 80.6, 25.4, 3.5), pink);
+  iconShape(ctx, () => heartPath(ctx, 80.6, 25.4, 3.5), pink, undefined, 0.92);
   ctx.beginPath();
   ctx.ellipse(79.4, 23.9, 1.0, 0.62, -0.4, 0, TAU);
   ctx.fillStyle = withAlpha('#FFFFFF', 0.72);
-  ctx.fill();
+  withReliefTag(0.98, false, () => ctx.fill());
   ctx.restore();
 }
 
@@ -2041,11 +2541,11 @@ function decoZzz(ctx, o, rnd) {
     ctx.beginPath(); path();
     ctx.lineWidth = 1.75;
     ctx.strokeStyle = withAlpha(ICON_INK, 0.9);
-    ctx.stroke();
+    withReliefTag(0.25, false, () => ctx.stroke());
     ctx.beginPath(); path();
     ctx.lineWidth = 1.05;
     ctx.strokeStyle = withAlpha(col, 0.95);
-    ctx.stroke();
+    withReliefTag(0.92, false, () => ctx.stroke());
   }
   ctx.restore();
 }
@@ -2065,12 +2565,12 @@ function decoQuestion(ctx, o, rnd) {
     paint.beginPath(); hook();
     paint.lineWidth = 3.35;
     paint.strokeStyle = withAlpha(ICON_INK, 0.9);
-    paint.stroke();
+    withReliefTag(0.25, false, () => paint.stroke());
     paint.lineWidth = 2.15;
     paint.strokeStyle = col;
-    paint.stroke();
+    withReliefTag(0.92, false, () => paint.stroke());
     // 与收笔留出透明空隙，避免圆点和钩的描边相碰。
-    iconShape(paint, () => { paint.arc(cx, cy + ry * 2.35, 1.6, 0, TAU); }, col, 0.5);
+    iconShape(paint, () => { paint.arc(cx, cy + ry * 2.35, 1.6, 0, TAU); }, col, 0.5, 0.92);
   });
 }
 
@@ -2101,6 +2601,72 @@ function decoFlush(ctx, o, rnd) {
     ctx.fill();
     ctx.restore();
   }
+}
+
+function decoGloom(ctx, o, rnd, pink) {
+  // 紫色阴影 / 粉色阴影：两眼之间一片半透明椭圆 + 五道竖向阴影线。
+  // 中心压在眼睛的中心轴（L.eyeY）上，尺寸收在两眼之间，不再顶到额头。
+  // pink=true 时是粉色阴影，颜色跟着腮红调色板走；紫色阴影固定用灰紫色。
+  const cx = L.cx, cy = L.eyeY;
+  const rx = 12.0, ry = 4.4;
+  const base = pink ? mixHex(o.blush, '#F6AEC6', 0.45) : '#8C79C2';
+  const line = pink ? mixHex(o.blush, '#B4507A', 0.75) : '#3F3270';
+  ctx.save();
+  // 半透明椭圆底
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, TAU);
+  ctx.fillStyle = withAlpha(base, pink ? 0.50 : 0.54);
+  withReliefTag(0.5, false, () => ctx.fill());
+  // 五道竖线：中间最长、两侧渐短，整体落在椭圆里
+  const hs = [2.0, 3.1, 3.8, 3.1, 2.0];
+  const xs = [-7.6, -3.8, 0, 3.8, 7.6];
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = withAlpha(line, 0.85);
+  ctx.lineWidth = 1.3;
+  for (let i = 0; i < xs.length; i++) {
+    ctx.beginPath();
+    ctx.moveTo(cx + xs[i], cy - hs[i]);
+    ctx.lineTo(cx + xs[i], cy + hs[i]);
+    withReliefTag(0.5, false, () => ctx.stroke());
+  }
+  ctx.restore();
+}
+
+function decoSnot(ctx, o, rnd) {
+  // 流鼻涕：从鼻尖（两眼之间、嘴上方）垂下的两条细鼻涕丝，末端各挂一颗小水滴。
+  // 细丝从上往下连进水滴顶端，水滴圆头朝下、去掉大高光，避免看起来像两片叶子。
+  const col = mixHex(o.tear, '#A9E3C6', 0.55);
+  const cx = L.cx;
+  const drips = [
+    { x: cx - 1.8, y0: 46.0, y1: 48.4, r: 0.95, sway: -0.5 },  // 左鼻孔，短
+    { x: cx + 1.8, y0: 45.8, y1: 49.8, r: 1.2, sway: 0.5 },    // 右鼻孔，长
+  ];
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const d of drips) {
+    const midY = d.y0 + (d.y1 - d.y0) * 0.45;
+    const path = () => {
+      // 细丝左边缘 + 圆底 + 右边缘（顶部不封口，像从鼻子里流出来）
+      ctx.moveTo(d.x - 0.45, d.y0);
+      ctx.bezierCurveTo(d.x - 0.55 + d.sway, midY, d.x - d.r * 0.9, d.y1 - d.r * 0.85, d.x - d.r, d.y1);
+      ctx.bezierCurveTo(d.x - d.r * 1.08, d.y1 + d.r * 1.05, d.x + d.r * 1.08, d.y1 + d.r * 1.05, d.x + d.r, d.y1);
+      ctx.bezierCurveTo(d.x + d.r * 0.9, d.y1 - d.r * 0.85, d.x + 0.55 + d.sway, midY, d.x + 0.45, d.y0);
+    };
+    ctx.beginPath(); path();
+    ctx.fillStyle = withAlpha(col, 0.92);
+    withReliefTag(0.78, false, () => ctx.fill());
+    ctx.beginPath(); path();
+    ctx.lineWidth = 0.42;
+    ctx.strokeStyle = withAlpha(ICON_INK, 0.85);
+    withReliefTag(0.22, false, () => ctx.stroke());
+    // 一点很小的高光，只提亮不抢眼
+    ctx.beginPath();
+    ctx.ellipse(d.x - d.r * 0.34, d.y1 + d.r * 0.15, d.r * 0.15, d.r * 0.24, -0.3, 0, TAU);
+    ctx.fillStyle = withAlpha('#FFFFFF', 0.65);
+    withReliefTag(0.95, false, () => ctx.fill());
+  }
+  ctx.restore();
 }
 
 function decoNotes(ctx, o, rnd) {
@@ -2140,7 +2706,7 @@ function decoNotes(ctx, o, rnd) {
     paint.restore();
     paint.lineWidth = 0.5;
     paint.strokeStyle = withAlpha(ICON_INK, 0.92);
-    paint.stroke();
+    withReliefTag(0.25, false, () => paint.stroke());
   });
 }
 
@@ -2154,9 +2720,11 @@ function decoDizzy(ctx, o, rnd) {
   // 线要细、圈距要大，才看得出一圈一圈往里收
   // 五边形螺旋（参考图是五个拐角一圈，不是四个）
   spiralPath(ctx, cx, cy, rx, ry, 2.4, rnd, 0.16, 5);
-  ctx.lineWidth = 1.20; ctx.strokeStyle = withAlpha(ICON_INK, 0.38); ctx.stroke();
+  ctx.lineWidth = 1.20; ctx.strokeStyle = withAlpha(ICON_INK, 0.38);
+  withReliefTag(0.25, false, () => ctx.stroke());
   spiralPath(ctx, cx, cy, rx, ry, 2.4, makeRng(11), 0.16, 5);
-  ctx.lineWidth = 0.72; ctx.strokeStyle = withAlpha(col, 0.95); ctx.stroke();
+  ctx.lineWidth = 0.72; ctx.strokeStyle = withAlpha(col, 0.95);
+  withReliefTag(0.92, false, () => ctx.stroke());
   ctx.restore();
 }
 
@@ -2168,17 +2736,19 @@ function decoExclaim(ctx, o, rnd) {
   ctx.lineCap = 'round';
   const body = () => { ctx.moveTo(x, y0); ctx.lineTo(x, y1); };
   ctx.beginPath(); body();
-  ctx.lineWidth = 2.9; ctx.strokeStyle = withAlpha(ICON_INK, 0.9); ctx.stroke();
+  ctx.lineWidth = 2.9; ctx.strokeStyle = withAlpha(ICON_INK, 0.9);
+  withReliefTag(0.25, false, () => ctx.stroke());
   ctx.beginPath(); body();
-  ctx.lineWidth = 1.9; ctx.strokeStyle = col; ctx.stroke();
-  iconShape(ctx, () => { ctx.arc(x, 29.6, 1.55, 0, TAU); }, col, 0.5);
+  ctx.lineWidth = 1.9; ctx.strokeStyle = col;
+  withReliefTag(0.92, false, () => ctx.stroke());
+  iconShape(ctx, () => { ctx.arc(x, 29.6, 1.55, 0, TAU); }, col, 0.5, 0.92);
   ctx.restore();
 }
 
 function decoDots3(ctx, o, rnd) {
   // 省略号：三个等大圆点（参考图省略号那格）
   const col = mixHex(o.anger, '#F3A6A6', 0.55);
-  for (let i = 0; i < 3; i++) iconShape(ctx, () => { ctx.arc(74.6 + i * 4.0, 25.4, 1.55, 0, TAU); }, col);
+  for (let i = 0; i < 3; i++) iconShape(ctx, () => { ctx.arc(74.6 + i * 4.0, 25.4, 1.55, 0, TAU); }, col, undefined, 0.92);
 }
 
 function decoBlushLines(ctx, o, rnd) {
@@ -2236,11 +2806,11 @@ function decoSteam(ctx, o, rnd) {
     ctx.beginPath(); path();
     ctx.lineWidth = 1.65;
     ctx.strokeStyle = withAlpha(ICON_INK, 0.75);
-    ctx.stroke();
+    withReliefTag(0.25, false, () => ctx.stroke());
     ctx.beginPath(); path();
     ctx.lineWidth = 0.85;
     ctx.strokeStyle = withAlpha(col, 0.95);
-    ctx.stroke();
+    withReliefTag(0.8, false, () => ctx.stroke());
   }
   ctx.restore();
 }
@@ -2260,7 +2830,7 @@ function decoShine(ctx, o, rnd) {
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0 * 0.92);
     ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1 * 0.92);
-    ctx.stroke();
+    withReliefTag(0.9, false, () => ctx.stroke());
   }
   ctx.restore();
 }
@@ -2282,7 +2852,7 @@ function drawAccessories(ctx, o, items, rnd) {
       if (it.scale !== 1) ctx.scale(it.scale, it.scale);
       ctx.translate(-a[0], -a[1]);
       // 每个配饰的颜色、描边先画为整体，外层 alpha 只合成一次。
-      iconGroup(ctx, drawFn);
+      withReliefTag(0.9, false, () => iconGroup(ctx, drawFn));
       ctx.restore();
     });
   };
@@ -2296,21 +2866,21 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.save();
         ctx.translate(cx, L.eyeY);
         ctx.scale(K, K);
-        // 左右环
+        // 左右环（鼓起的绸带）
         iconShape(ctx, () => {
           ctx.moveTo(-0.45, 0);
           ctx.quadraticCurveTo(-4.2, -3.0, -4.0, -0.4);
           ctx.quadraticCurveTo(-3.9, 2.0, -0.45, 0.55);
-        }, c, 0.4);
+        }, c, 0.4, 0.84);
         iconShape(ctx, () => {
           ctx.moveTo(0.45, 0);
           ctx.quadraticCurveTo(4.2, -3.0, 4.0, -0.4);
           ctx.quadraticCurveTo(3.9, 2.0, 0.45, 0.55);
-        }, c, 0.4);
-        // 中间结
+        }, c, 0.4, 0.84);
+        // 中间结（压在两个环上面，最高）
         iconShape(ctx, () => {
           roundRectPath(ctx, -0.9, -0.85, 1.8, 1.7, 0.45);
-        }, shade(c, 0.12), 0.4);
+        }, shade(c, 0.12), 0.4, 0.97);
         ctx.restore();
       }); break;
 
@@ -2325,9 +2895,9 @@ function drawAccessories(ctx, o, items, rnd) {
         for (let i = 0; i < 5; i++) {
           const a = (i / 5) * TAU - Math.PI / 2;
           const px = Math.cos(a) * 1.55, py = Math.sin(a) * 1.55;
-          iconShape(ctx, () => { ctx.ellipse(px, py, 1.28, 1.28, 0, 0, TAU); }, petal, 0.34);
+          iconShape(ctx, () => { ctx.ellipse(px, py, 1.28, 1.28, 0, 0, TAU); }, petal, 0.34, 0.82);
         }
-        iconShape(ctx, () => { ctx.arc(0, 0, 1.05, 0, TAU); }, heart, 0.34);
+        iconShape(ctx, () => { ctx.arc(0, 0, 1.05, 0, TAU); }, heart, 0.34, 0.97);
         ctx.restore();
       }); break;
 
@@ -2338,20 +2908,20 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.save();
         ctx.translate(cx, L.eyeY);
         ctx.scale(K, K);
-        // 发夹（后面的细条）
+        // 发夹（后面的细条，贴着表面稍微凸起）
         ctx.beginPath();
         ctx.moveTo(1.2, 0.4);
         ctx.lineTo(3.6, 1.4);
         ctx.lineWidth = 0.44;
         ctx.strokeStyle = withAlpha(shade(gold, -0.30), 0.85);
-        ctx.stroke();
-        iconShape(ctx, () => roundedStarPath(ctx, 0, 0, 2.35, 5, 0.46, 0.62), gold, 0.4);
+        withReliefTag(0.55, false, () => ctx.stroke());
+        iconShape(ctx, () => roundedStarPath(ctx, 0, 0, 2.35, 5, 0.46, 0.62), gold, 0.4, 0.92);
         ctx.restore();
       }); break;
 
       case 'drop': withItem(it, ctx => {
         // 小水滴：一颗大蓝水滴（参考图小水滴那格）
-        iconDrop(ctx, cx, L.eyeY + 0.6, 2.05 * accScale, '#BEDFF2', 1.05);
+        iconDrop(ctx, cx, L.eyeY + 0.6, 2.05 * accScale, '#BEDFF2', 1.05, 0.93);
       }); break;
 
       case 'sprout': withItem(it, ctx => {
@@ -2361,12 +2931,12 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.save();
         ctx.translate(cx, L.eyeY);
         ctx.scale(K, K);
-        // 茎
-        iconStroke(ctx, () => { ctx.moveTo(0, 2.6); ctx.lineTo(0, 0.4); }, '#8FC47E', 0.5, 0.95);
+        // 茎（细茎贴面微凸，不是凹槽）
+        iconStroke(ctx, () => { ctx.moveTo(0, 2.6); ctx.lineTo(0, 0.4); }, '#8FC47E', 0.5, 0.95, 0.6);
         // 左叶
-        iconShape(ctx, () => { ctx.ellipse(-1.25, 0.15, 1.35, 0.72, -0.5, 0, TAU); }, leaf, 0.36);
+        iconShape(ctx, () => { ctx.ellipse(-1.25, 0.15, 1.35, 0.72, -0.5, 0, TAU); }, leaf, 0.36, 0.88);
         // 右叶
-        iconShape(ctx, () => { ctx.ellipse(1.25, -0.5, 1.35, 0.72, 0.5, 0, TAU); }, leaf, 0.36);
+        iconShape(ctx, () => { ctx.ellipse(1.25, -0.5, 1.35, 0.72, 0.5, 0, TAU); }, leaf, 0.36, 0.88);
         ctx.restore();
       }); break;
 
@@ -2379,20 +2949,20 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.rotate(-0.10);
         ctx.scale(K, K);
         ctx.lineCap = 'round';
-        // 细梗
+        // 细梗（细梗微微凸起）
         iconStroke(ctx, () => {
           ctx.moveTo(-1.15, 0.45);
           ctx.quadraticCurveTo(-0.5, -1.65, 1.0, -1.85);
-        }, shade(berryCol, -0.42), 0.42, 0.8);
+        }, shade(berryCol, -0.42), 0.42, 0.8, 0.55);
         iconStroke(ctx, () => {
           ctx.moveTo(1.25, 0.62);
           ctx.quadraticCurveTo(1.1, -1.1, 1.0, -1.85);
-        }, shade(berryCol, -0.42), 0.42, 0.8);
+        }, shade(berryCol, -0.42), 0.42, 0.8, 0.55);
         // 叶
-        iconShape(ctx, () => { ctx.ellipse(1.95, -1.6, 1.0, 0.46, 0.55, 0, TAU); }, '#A8D98C', 0.34);
-        // 两粒果
-        iconShape(ctx, () => { ctx.ellipse(-1.15, 0.75, 1.28, 1.24, 0, 0, TAU); }, berryCol, 0.4);
-        iconShape(ctx, () => { ctx.ellipse(1.25, 0.95, 1.02, 1.0, 0, 0, TAU); }, berryCol, 0.4);
+        iconShape(ctx, () => { ctx.ellipse(1.95, -1.6, 1.0, 0.46, 0.55, 0, TAU); }, '#A8D98C', 0.34, 0.82);
+        // 两粒果（圆鼓鼓的果子）
+        iconShape(ctx, () => { ctx.ellipse(-1.15, 0.75, 1.28, 1.24, 0, 0, TAU); }, berryCol, 0.4, 0.96);
+        iconShape(ctx, () => { ctx.ellipse(1.25, 0.95, 1.02, 1.0, 0, 0, TAU); }, berryCol, 0.4, 0.96);
         ctx.restore();
       }); break;
 
@@ -2404,8 +2974,8 @@ function drawAccessories(ctx, o, items, rnd) {
         ctx.translate(cx, L.eyeY);
         ctx.scale(K, K);
         ctx.lineCap = 'round';
-        // 顶环
-        iconStroke(ctx, () => { ctx.arc(0, -1.7, 0.38, Math.PI * 0.05, Math.PI * 1.95); }, shade(bellCol, -0.25), 0.3, 0.9);
+        // 顶环（小提环，细条微凸）
+        iconStroke(ctx, () => { ctx.arc(0, -1.7, 0.38, Math.PI * 0.05, Math.PI * 1.95); }, shade(bellCol, -0.25), 0.3, 0.9, 0.55);
         // 铃体
         iconShape(ctx, () => {
           ctx.moveTo(-0.38, -1.45);
@@ -2414,14 +2984,14 @@ function drawAccessories(ctx, o, items, rnd) {
           ctx.lineTo(0.5, 1.02);
           ctx.quadraticCurveTo(1.2, 1.0, 1.55, 0.4);
           ctx.quadraticCurveTo(1.5, -0.95, 0.38, -1.45);
-        }, bellCol, 0.4);
-        // 底沿
+        }, bellCol, 0.4, 0.86);
+        // 底沿（鼓出来的亮边）
         iconStroke(ctx, () => {
           ctx.moveTo(-1.36, 0.68);
           ctx.quadraticCurveTo(0, 1.02, 1.36, 0.68);
-        }, shade(bellCol, 0.35), 0.34, 0.9);
+        }, shade(bellCol, 0.35), 0.34, 0.9, 0.95);
         // 锤丸
-        iconShape(ctx, () => { ctx.arc(0, 1.42, 0.5, 0, TAU); }, shade(bellCol, -0.3), 0.32);
+        iconShape(ctx, () => { ctx.arc(0, 1.42, 0.5, 0, TAU); }, shade(bellCol, -0.3), 0.32, 0.95);
         ctx.restore();
       }); break;
 
@@ -2437,22 +3007,22 @@ function drawAccessories(ctx, o, items, rnd) {
           ctx.moveTo(-4.6, 0.9);
           ctx.quadraticCurveTo(0, 2.2, 4.6, 0.9);
           ctx.quadraticCurveTo(0, 0.2, -4.6, 0.9);
-        }, c, 0.36);
+        }, c, 0.36, 0.78);
         // 蝴蝶结环
         iconShape(ctx, () => {
           ctx.moveTo(-0.4, -1.1);
           ctx.quadraticCurveTo(-3.4, -3.4, -3.2, -1.4);
           ctx.quadraticCurveTo(-3.0, 0.2, -0.4, -0.6);
-        }, c, 0.36);
+        }, c, 0.36, 0.86);
         iconShape(ctx, () => {
           ctx.moveTo(0.4, -1.1);
           ctx.quadraticCurveTo(3.4, -3.4, 3.2, -1.4);
           ctx.quadraticCurveTo(3.0, 0.2, 0.4, -0.6);
-        }, c, 0.36);
+        }, c, 0.36, 0.86);
         // 结心
         iconShape(ctx, () => {
           roundRectPath(ctx, -0.72, -1.35, 1.44, 1.3, 0.35);
-        }, shade(c, 0.14), 0.36);
+        }, shade(c, 0.14), 0.36, 0.97);
         ctx.restore();
       }); break;
 
@@ -2472,7 +3042,7 @@ function drawAccessories(ctx, o, items, rnd) {
           ctx.bezierCurveTo(1.44, -0.56, 1.6, -0.72, 1.9, -0.7);
           ctx.bezierCurveTo(3.15, -0.65, 3.1, 1.3, 1.7, 1.3);
           ctx.closePath();
-        }, '#EAF4FA', 0.42);
+        }, '#EAF4FA', 0.42, 0.86);
         ctx.restore();
       }); break;
 
@@ -2485,16 +3055,18 @@ function drawAccessories(ctx, o, items, rnd) {
         const rr = (w, h, r) => {
           roundRectPath(ctx, -w / 2, -h / 2, w, h, r);
         };
-        iconShape(ctx, () => rr(bw, bh, bh / 2), withAlpha(mixHex('#FFF4EC', o.blush, 0.22), 0.97), 0.28);
-        iconShape(ctx, () => ctx.rect(-1.15, -bh / 2 + 0.42, 2.3, bh - 0.84), withAlpha('#FFFFFF', 0.94), 0.2);
+        iconShape(ctx, () => rr(bw, bh, bh / 2), withAlpha(mixHex('#FFF4EC', o.blush, 0.22), 0.97), 0.28, 0.78);
+        iconShape(ctx, () => ctx.rect(-1.15, -bh / 2 + 0.42, 2.3, bh - 0.84), withAlpha('#FFFFFF', 0.94), 0.2, 0.94);
         ctx.fillStyle = withAlpha(shade(o.blush, -0.18), 0.55);
-        for (const sx of [-1, 1]) {
-          for (const [px, py] of [[1.75, -0.42], [1.75, 0.42]]) {
-            ctx.beginPath();
-            ctx.arc(sx * px, py, 0.16, 0, TAU);
-            ctx.fill();
+        withReliefTag(0.1, false, () => {
+          for (const sx of [-1, 1]) {
+            for (const [px, py] of [[1.75, -0.42], [1.75, 0.42]]) {
+              ctx.beginPath();
+              ctx.arc(sx * px, py, 0.16, 0, TAU);
+              ctx.fill();
+            }
           }
-        }
+        });
         ctx.restore();
       }); break;
 
@@ -2506,16 +3078,16 @@ function drawAccessories(ctx, o, items, rnd) {
         const er = L.eyeRX * 1.20 * accScale;
         const eh = L.eyeRY * 1.16 * accScale;
         ctx.save();
-        // 横向系带（从贴片左右两侧平着伸出去，贴着脸上）
+        // 横向系带（细带贴着表面微微凸起，从贴片左右两侧平着伸出去）
         iconStroke(ctx, () => {
           ctx.moveTo(ex - er * 1.05, ey - eh * 0.10);
           ctx.lineTo(ex - er * 1.85, ey - eh * 0.34);
           ctx.moveTo(ex + er * 1.05, ey - eh * 0.10);
           ctx.lineTo(ex + er * 1.85, ey - eh * 0.34);
-        }, o.eye, 1.0, 0.85);
+        }, o.eye, 1.0, 0.85, 0.55);
         // 贴片
         iconShape(ctx, () => { ctx.ellipse(ex, ey, er, eh, 0, 0, TAU); },
-          withAlpha(mixHex('#FFFBF6', o.blush, 0.10), 0.97), 0.55);
+          withAlpha(mixHex('#FFFBF6', o.blush, 0.10), 0.97), 0.55, 0.9);
         ctx.restore();
       }); break;
 
@@ -2532,10 +3104,10 @@ function drawAccessories(ctx, o, items, rnd) {
           roundRectPath(ctx, -w / 2, -h / 2, w, h, r);
         };
         iconShape(ctx, () => rrect(gw, gh, gw * 0.18),
-          withAlpha(mixHex('#FFFFFF', o.blush, 0.10), 0.97), 1.05);
-        // 中间方窗：又大又圆（参考图那种「大圆角方形」）
+          withAlpha(mixHex('#FFFFFF', o.blush, 0.10), 0.97), 1.05, 0.84);
+        // 中间方窗：又大又圆，鼓得比外圈更高（参考图那种「大圆角方形」）
         iconShape(ctx, () => rrect(gw * 0.86, gh * 0.72, gw * 0.27),
-          withAlpha('#FFFFFF', 0.97), 0.42);
+          withAlpha('#FFFFFF', 0.97), 0.42, 0.96);
         ctx.restore();
       }); break;
 
@@ -2557,13 +3129,13 @@ function drawAccessories(ctx, o, items, rnd) {
             const w = mw * 0.52;
             const x0 = dir > 0 ? mw * 0.30 : -mw * 0.82;
             roundRectPath(ctx, x0, -mh * 0.17, w, mh * 0.34, mh * 0.12);
-          }, withAlpha(mixHex('#FFFFFF', o.blush, 0.05), 0.92), 0.3);
+          }, withAlpha(mixHex('#FFFFFF', o.blush, 0.05), 0.92), 0.3, 0.62);
         }
         // 棉垫
         iconShape(ctx, () => rr2(mw, mh, mw * 0.20),
-          withAlpha(mixHex('#FFFDF9', o.blush, 0.08), 0.97), 1.05);
-        // 中间方窗：又大又圆（参考图那种）
-        iconShape(ctx, () => rr2(mw * 0.85, mh * 0.71, mw * 0.26), withAlpha('#FFFFFF', 0.96), 0.40);
+          withAlpha(mixHex('#FFFDF9', o.blush, 0.08), 0.97), 1.05, 0.86);
+        // 中间方窗：又大又圆、最鼓（参考图那种）
+        iconShape(ctx, () => rr2(mw * 0.85, mh * 0.71, mw * 0.26), withAlpha('#FFFFFF', 0.96), 0.40, 0.96);
         ctx.restore();
       }); break;
 
@@ -2618,13 +3190,16 @@ const FX_ANCHOR = {
   blushy:   [50.0, 58.0],
   steam:    [79.2, 25.8],
   shine:    [79.6, 25.2],
+  gloom:    [50.0, 49.3],
+  gloomPink:[50.0, 49.3],
+  snot:     [50.0, 46.6],
 };
 
-// 带状特效（红晕 / 小斜线红晕）：它们横跨整张脸，本质是「皮肤的颜色」，
+// 带状特效（红晕 / 小斜线红晕 / 阴影）：它们横跨整张脸，本质是「皮肤的颜色」，
 // 不是贴上去的装饰。用户要求它们必须**被五官盖住**（m10712），
 // 所以它们单独画在一层、renderOrder 排在五官之前；
 // 而眼罩 / 创可贴 / 汗滴这些是贴上去的东西，要盖住五官（落在五官之后）。
-const isBandFx = (sid) => sid === 'flush' || sid === 'blushy';
+const isBandFx = (sid) => sid === 'flush' || sid === 'blushy' || sid === 'gloom' || sid === 'gloomPink';
 
 /**
  * @param {'all'|'only'|'skip'} bandMode
@@ -2650,7 +3225,7 @@ function drawExtras(ctx, o, items, rnd, bandMode = 'all') {
       const anchor = FX_ANCHOR[it.sid];
       // 带状特效（红晕 / 小斜线红晕）横跨整张脸，本身就是「脸的一部分」：
       // 不能按单个图标那样绕锚点放大 1.55 倍，否则两个腮红会朝眼睛方向鼓上去。
-      const band = it.sid === 'flush' || it.sid === 'blushy';
+      const band = isBandFx(it.sid);
       ctx.save();
       ctx.translate(50 + (it.x || 0), 49.3 + (it.y || 0));
       if (!band) {
@@ -2669,7 +3244,8 @@ function drawExtras(ctx, o, items, rnd, bandMode = 'all') {
         if (k !== 1) ctx.scale(k, k);
         ctx.translate(-50, -49.3);
       }
-      drawFn();
+      // 脸颊红晕属于皮肤颜色 → 平；特效图标贴上去 → 凸。
+      withReliefTag(band ? 0.5 : 0.9, false, drawFn);
       ctx.restore();
     });
   };
@@ -2690,6 +3266,9 @@ function drawExtras(ctx, o, items, rnd, bandMode = 'all') {
       case 'blushy':   withItem(it, () => decoBlushLines(ctx, o, rnd)); break;
       case 'steam':    withItem(it, () => decoSteam(ctx, o, rnd)); break;
       case 'shine':    withItem(it, () => decoShine(ctx, o, rnd)); break;
+      case 'gloom':    withItem(it, () => decoGloom(ctx, o, rnd, false)); break;
+      case 'gloomPink':withItem(it, () => decoGloom(ctx, o, rnd, true)); break;
+      case 'snot':     withItem(it, () => decoSnot(ctx, o, rnd)); break;
       default: break;
     }
   }
@@ -2805,6 +3384,9 @@ export const EXTRA_STYLES = [
   { id: 'blushy',   names: names('小斜线红晕', '小斜線紅暈', 'Blush lines') },
   { id: 'steam',    names: names('冒气', '冒氣', 'Steam') },
   { id: 'shine',    names: names('爆闪', '爆閃', 'Shine') },
+  { id: 'gloom',    names: names('紫色阴影', '紫色陰影', 'Gloom') },
+  { id: 'gloomPink',names: names('粉色阴影', '粉色陰影', 'Pink Gloom') },
+  { id: 'snot',     names: names('流鼻涕', '流鼻涕', 'Runny Nose') },
 ];
 
 /* =========================================================
@@ -2862,7 +3444,7 @@ export const EXPRESSION_PRESETS = [
   { id: 'beam',        names: names('超开心', '超開心', 'Beaming'),      eyes: 'arc',       mouth: 'open',       brows: 'raised', blush: 0.86, extras: ['sparkles', 'shine'] , cat: 'happy' },
   { id: 'grin',        names: names('咧嘴笑', '咧嘴笑', 'Grin'),         eyes: 'arcStar',   mouth: 'teeth',      brows: 'soft',   blush: 0.78, extras: ['sparkles'] , cat: 'happy' },
   { id: 'chuckle',     names: names('偷笑', '偷笑', 'Chuckle'),         eyes: 'arc',       mouth: 'smile',      brows: 'soft',   blush: 0.70, extras: ['notes'] , cat: 'happy' },
-  { id: 'meow',        names: names('喵', '喵', 'Meow'),               eyes: 'sparkle',   mouth: 'w',          brows: 'soft',   blush: 0.72, extras: [] , cat: 'basic' },
+  { id: 'meow',        names: names('喵', '喵', 'Meow'),               eyes: 'sparkle',   mouth: 'wOpen',      brows: 'soft',   blush: 0.72, extras: [] , cat: 'basic' },
   { id: 'blink',       names: names('一眨眼', '一眨眼', 'Blink'),       eyes: 'wink',      mouth: 'smile',      brows: 'soft',   blush: 0.66, extras: ['sparkles'] , cat: 'fun' },
   { id: 'sulk',        names: names('闹别扭', '鬧彆扭', 'Sulk'),        eyes: 'droopy',    mouth: 'caret',          brows: 'angry',  blush: 0.52, extras: ['steam'] , cat: 'angry' },
   { id: 'rage',        names: names('暴怒', '暴怒', 'Rage'),            eyes: 'chevron',   mouth: 'caret',      brows: 'angry',  blush: 0.95, extras: ['anger', 'steam'] , cat: 'angry' },
@@ -2876,6 +3458,79 @@ export const EXPRESSION_PRESETS = [
   { id: 'yawn',        names: names('打哈欠', '打哈欠', 'Yawn'),          eyes: 'sleepArc',  mouth: 'bigO',       brows: 'none',   blush: 0.34, extras: ['zzz'] , cat: 'basic' },
   { id: 'oops',        names: names('糟糕', '糟糕', 'Oops'),            eyes: 'wide',      mouth: 'o',          brows: 'soft',   blush: 0.48, extras: ['sweat', 'exclaim'] , cat: 'shock' },
   { id: 'smirkpro',    names: names('意味深长', '意味深長', 'Smug Pro'), eyes: 'half',      mouth: 'smirk',      brows: 'raised', blush: 0.52, extras: ['dots3'] , cat: 'fun' },
+
+  // 新特效配套预设（阴沉紫影 / 粉影害羞 / 感冒鼻涕 / 波浪张嘴哭闹）
+  { id: 'gloom',       names: names('阴沉', '陰沉', 'Gloomy'),           eyes: 'droopy',    mouth: 'wavy',       brows: 'sad',    blush: 0.22, extras: ['gloom'] , cat: 'sad' },
+  { id: 'disgust',     names: names('嫌弃', '嫌棄', 'Disgusted'),        eyes: 'side',      mouth: 'frown',      brows: 'angry',  blush: 0.26, extras: ['gloom'] , cat: 'fun' },
+  { id: 'shypink',     names: names('粉影害羞', '粉影害羞', 'Pink Shy'),   eyes: 'half',      mouth: 'w',          brows: 'soft',   blush: 1.00, extras: ['gloomPink', 'flush'] , cat: 'love' },
+  { id: 'sick',        names: names('感冒', '感冒', 'Sick'),             eyes: 'teary',     mouth: 'wavyOpen',   brows: 'sad',    blush: 0.50, extras: ['snot', 'tears'] , cat: 'sad' },
+  { id: 'wail',        names: names('哭闹', '哭鬧', 'Wailing'),          eyes: 'wide',      mouth: 'wavyOpen',   brows: 'sadOne', blush: 0.58, extras: ['gloom', 'snot'] , cat: 'sad' },
+
+  // 更多组合预设（眼型 × 嘴型 × 眉毛 × 特效，含新特效与波浪张嘴的搭配）
+  { id: 'pleased',     names: names('满意', '滿意', 'Pleased'),           eyes: 'arc',       mouth: 'smile',      brows: 'soft',    blush: 0.62, extras: ['blushy'] , cat: 'basic' },
+  { id: 'excited',     names: names('兴奋', '興奮', 'Excited'),           eyes: 'star',      mouth: 'bigO',       brows: 'raised',  blush: 0.85, extras: ['sparkles', 'shine'] , cat: 'happy' },
+  { id: 'delighted',   names: names('惊喜', '驚喜', 'Delighted'),          eyes: 'sparkle',   mouth: 'openTongue', brows: 'raised',  blush: 0.80, extras: ['sparkles', 'hearts'] , cat: 'happy' },
+  { id: 'dazzled',     names: names('迷倒', '迷倒', 'Dazzled'),           eyes: 'star',      mouth: 'open',       brows: 'raised',  blush: 0.85, extras: ['sparkles', 'blushy'] , cat: 'love' },
+  { id: 'kiss',        names: names('亲亲', '親親', 'Kiss'),              eyes: 'heart',     mouth: 'v',          brows: 'soft',    blush: 0.90, extras: ['hearts', 'flush'] , cat: 'love' },
+  { id: 'puppy',       names: names('狗狗眼', '狗狗眼', 'Puppy Eyes'),     eyes: 'teary',     mouth: 'v',          brows: 'sadOne',  blush: 0.70, extras: ['sparkles'] , cat: 'love' },
+  { id: 'embarrassed', names: names('不好意思', '不好意思', 'Embarrassed'), eyes: 'side',    mouth: 'wavy',       brows: 'sadOne',  blush: 1.00, extras: ['blushy', 'gloomPink'] , cat: 'love' },
+  { id: 'pouty',       names: names('嘟嘴', '嘟嘴', 'Pouty'),              eyes: 'half',      mouth: 'puff',       brows: 'soft',    blush: 0.70, extras: ['blushy'] , cat: 'fun' },
+  { id: 'daydream',    names: names('走神', '走神', 'Daydreaming'),        eyes: 'up',        mouth: 'o',          brows: 'soft',    blush: 0.40, extras: ['dots3'] , cat: 'basic' },
+  { id: 'spaced',      names: names('放空', '放空', 'Spaced Out'),         eyes: 'dot',       mouth: 'tinyO',      brows: 'none',    blush: 0.20, extras: ['dots3'] , cat: 'basic' },
+  { id: 'relieved',    names: names('松口气', '鬆口氣', 'Relieved'),       eyes: 'arc',       mouth: 'o',          brows: 'soft',    blush: 0.50, extras: ['sweat'] , cat: 'basic' },
+  { id: 'confused',    names: names('困惑', '困惑', 'Confused'),           eyes: 'side',      mouth: 'flat',       brows: 'oneSide', blush: 0.30, extras: ['question', 'dots3'] , cat: 'basic' },
+  { id: 'startled',    names: names('吓一跳', '嚇一跳', 'Startled'),       eyes: 'wideSad',   mouth: 'bigO',       brows: 'raised',  blush: 0.25, extras: ['exclaim', 'sweat'] , cat: 'shock' },
+  { id: 'nervous',     names: names('紧张', '緊張', 'Nervous'),            eyes: 'wideSad',   mouth: 'wavy',       brows: 'sadOne',  blush: 0.40, extras: ['sweat', 'gloom'] , cat: 'shock' },
+  { id: 'shivering',   names: names('发抖', '發抖', 'Shivering'),          eyes: 'wide',      mouth: 'wavyOpen',   brows: 'sad',     blush: 0.35, extras: ['sweat', 'steam'] , cat: 'shock' },
+  { id: 'awed',        names: names('惊叹', '驚嘆', 'Awed'),               eyes: 'wide',      mouth: 'o',          brows: 'raised',  blush: 0.35, extras: ['sparkles', 'exclaim'] , cat: 'shock' },
+  { id: 'indignant',   names: names('愤慨', '憤慨', 'Indignant'),          eyes: 'wideAngry', mouth: 'frown',      brows: 'angry',   blush: 0.60, extras: ['anger'] , cat: 'angry' },
+  { id: 'grumpy',      names: names('臭脸', '臭臉', 'Grumpy'),             eyes: 'half',      mouth: 'frown',      brows: 'angry',   blush: 0.40, extras: ['steam'] , cat: 'angry' },
+  { id: 'grossed',     names: names('恶心', '噁心', 'Grossed Out'),        eyes: 'squeeze',   mouth: 'frown',      brows: 'angry',   blush: 0.30, extras: ['gloom'] , cat: 'fun' },
+  { id: 'heartache',   names: names('心疼', '心疼', 'Heartache'),          eyes: 'teary',     mouth: 'wavy',       brows: 'sad',     blush: 0.50, extras: ['tears', 'gloomPink'] , cat: 'sad' },
+  { id: 'sullen',      names: names('闷闷不乐', '悶悶不樂', 'Sullen'),     eyes: 'droopy',    mouth: 'frown',      brows: 'sad',     blush: 0.35, extras: ['gloomPink'] , cat: 'sad' },
+  { id: 'sneeze',      names: names('打喷嚏', '打噴嚏', 'Sneezing'),       eyes: 'squeeze',   mouth: 'wavyOpen',   brows: 'sad',     blush: 0.55, extras: ['snot'] , cat: 'fun' },
+  { id: 'allergy',     names: names('过敏', '過敏', 'Allergy'),            eyes: 'droopy',    mouth: 'wavyOpen',   brows: 'sad',     blush: 0.45, extras: ['snot', 'sweat'] , cat: 'sad' },
+  { id: 'cheeky',      names: names('坏心眼', '壞心眼', 'Cheeky'),         eyes: 'wink',      mouth: 'tongue',     brows: 'oneSide', blush: 0.70, extras: ['notes'] , cat: 'fun' },
+
+  // 再扩充一批组合预设（搭配新眉毛：一字眉/坚定眉，新嘴型：撅嘴）
+  { id: 'overjoyed',   names: names('狂喜', '狂喜', 'Overjoyed'),         eyes: 'arcStar',   mouth: 'bigO',       brows: 'raised',  blush: 0.90, extras: ['sparkles', 'shine', 'hearts'] , cat: 'happy' },
+  { id: 'giggling',    names: names('咯咯笑', '咯咯笑', 'Giggling'),       eyes: 'arc',       mouth: 'wOpen',      brows: 'soft',    blush: 0.75, extras: ['notes', 'sparkles'] , cat: 'happy' },
+  { id: 'content',     names: names('惬意', '愜意', 'Content'),           eyes: 'half',      mouth: 'smile',      brows: 'soft',    blush: 0.50, extras: ['blushy', 'notes'] , cat: 'basic' },
+  { id: 'peaceful',    names: names('安详', '安詳', 'Peaceful'),          eyes: 'arc',       mouth: 'smile',      brows: 'none',    blush: 0.45, extras: ['blushy', 'sparkles'] , cat: 'basic' },
+  { id: 'puzzled',     names: names('纳闷', '納悶', 'Puzzled'),           eyes: 'up',        mouth: 'tinyO',      brows: 'oneSide', blush: 0.30, extras: ['question', 'dots3'] , cat: 'basic' },
+  { id: 'determined',  names: names('坚定', '堅定', 'Determined'),         eyes: 'soft',      mouth: 'flat',       brows: 'firm',    blush: 0.40, extras: ['shine'] , cat: 'basic' },
+  { id: 'touched',     names: names('感动', '感動', 'Touched'),           eyes: 'teary',     mouth: 'smile',      brows: 'sadOne',  blush: 0.80, extras: ['sparkles', 'tears'] , cat: 'love' },
+  { id: 'adore',       names: names('崇拜', '崇拜', 'Adore'),             eyes: 'star',      mouth: 'wOpen',      brows: 'raised',  blush: 0.85, extras: ['hearts', 'sparkles'] , cat: 'love' },
+  { id: 'bashful',     names: names('娇羞', '嬌羞', 'Bashful'),           eyes: 'half',      mouth: 'pout',       brows: 'sadOne',  blush: 1.05, extras: ['flush', 'blushy', 'gloomPink'] , cat: 'love' },
+  { id: 'flirty',      names: names('撩人', '撩人', 'Flirty'),            eyes: 'wink',      mouth: 'smirk',      brows: 'raised',  blush: 0.80, extras: ['hearts', 'notes'] , cat: 'love' },
+  { id: 'lonely',      names: names('寂寞', '寂寞', 'Lonely'),            eyes: 'droopy',    mouth: 'w',          brows: 'sad',     blush: 0.30, extras: ['gloom', 'dots3'] , cat: 'sad' },
+  { id: 'grieving',    names: names('悲伤', '悲傷', 'Grieving'),          eyes: 'cryArc',    mouth: 'wavyOpen',   brows: 'sad',     blush: 0.55, extras: ['tears', 'gloom'] , cat: 'sad' },
+  { id: 'sniffling',   names: names('吸鼻子', '吸鼻子', 'Sniffling'),     eyes: 'teary',     mouth: 'wavy',       brows: 'sadOne',  blush: 0.50, extras: ['snot', 'sweat'] , cat: 'sad' },
+  { id: 'furious',     names: names('狂怒', '狂怒', 'Furious'),           eyes: 'wideAngry', mouth: 'bigO',       brows: 'angry',   blush: 0.95, extras: ['anger', 'steam', 'flush'] , cat: 'angry' },
+  { id: 'seething',    names: names('生闷气', '生悶氣', 'Seething'),       eyes: 'chevron',   mouth: 'frown',      brows: 'angry',   blush: 0.60, extras: ['steam', 'anger'] , cat: 'angry' },
+  { id: 'jealous',     names: names('吃醋', '吃醋', 'Jealous'),           eyes: 'side',      mouth: 'frown',      brows: 'firm',    blush: 0.45, extras: ['gloom', 'dots3'] , cat: 'angry' },
+  { id: 'alarmed',     names: names('警觉', '警覺', 'Alarmed'),           eyes: 'wideSad',   mouth: 'tinyO',      brows: 'raised',  blush: 0.25, extras: ['exclaim', 'sweat'] , cat: 'shock' },
+  { id: 'terrified',   names: names('惊恐', '驚恐', 'Terrified'),         eyes: 'wideSad',   mouth: 'wavyOpen',   brows: 'sad',     blush: 0.20, extras: ['sweat', 'tears', 'gloom'] , cat: 'shock' },
+  { id: 'flabbergasted', names: names('目瞪口呆', '目瞪口呆', 'Flabbergasted'), eyes: 'wide',  mouth: 'bigO',       brows: 'raised',  blush: 0.20, extras: ['exclaim', 'dots3'] , cat: 'shock' },
+  { id: 'speechless',  names: names('无语', '無語', 'Speechless'),         eyes: 'dot',       mouth: 'flat',       brows: 'flat',    blush: 0.20, extras: ['dots3', 'sweat'] , cat: 'fun' },
+  { id: 'silly',       names: names('傻乐', '傻樂', 'Silly'),             eyes: 'arcStar',   mouth: 'wOpen',      brows: 'raised',  blush: 0.70, extras: ['notes', 'sparkles'] , cat: 'fun' },
+  { id: 'mischievous', names: names('调皮', '調皮', 'Mischievous'),       eyes: 'wink',      mouth: 'tongue',     brows: 'raised',  blush: 0.65, extras: ['notes', 'sparkles'] , cat: 'fun' },
+  { id: 'mocking',     names: names('嘲讽', '嘲諷', 'Mocking'),           eyes: 'half',      mouth: 'teeth',      brows: 'oneSide', blush: 0.45, extras: ['notes'] , cat: 'fun' },
+  { id: 'sheepish',    names: names('讪笑', '訕笑', 'Sheepish'),          eyes: 'half',      mouth: 'w',          brows: 'sadOne',  blush: 0.80, extras: ['sweat', 'blushy'] , cat: 'fun' },
+
+  // 惊讶哭泣眼（wideCry）配套预设
+  { id: 'cryShock',       names: names('惊哭', '驚哭', 'Crying Shock'),          eyes: 'wideCry', mouth: 'wavyOpen', brows: 'sad',     blush: 0.45, extras: ['tears', 'gloom'] , cat: 'sad' },
+  { id: 'cryTremble',     names: names('颤泣', '顫泣', 'Trembling Tears'),      eyes: 'wideCry', mouth: 'wavy',     brows: 'sadOne',  blush: 0.50, extras: ['tears', 'sweat'] , cat: 'sad' },
+  { id: 'cryPlea',        names: names('含泪恳求', '含淚懇求', 'Tearful Plea'),  eyes: 'wideCry', mouth: 'tinyO',    brows: 'sad',     blush: 0.65, extras: ['tears', 'sparkles'] , cat: 'sad' },
+  { id: 'cryGasp',        names: names('吓哭了', '嚇哭了', 'Scared to Tears'),   eyes: 'wideCry', mouth: 'bigO',     brows: 'raised',  blush: 0.35, extras: ['tears', 'exclaim', 'sweat'] , cat: 'shock' },
+  { id: 'cryWronged',     names: names('泪眼委屈', '淚眼委屈', 'Tearful Wronged'), eyes: 'wideCry', mouth: 'caret',  brows: 'sadOne',  blush: 0.70, extras: ['tears', 'gloomPink'] , cat: 'sad' },
+  { id: 'cryOverwhelmed', names: names('泪崩', '淚崩', 'Overwhelmed'),           eyes: 'wideCry', mouth: 'wavyOpen', brows: 'sad',     blush: 0.40, extras: ['tears', 'gloom', 'dots3'] , cat: 'sad' },
+  { id: 'cryLaugh',       names: names('哭笑不得', '哭笑不得', 'Crying Laugh'),   eyes: 'wideCry', mouth: 'w',        brows: 'oneSide', blush: 0.60, extras: ['tears', 'sweat'] , cat: 'fun' },
+  { id: 'cryFrozen',      names: names('吓呆流泪', '嚇呆流淚', 'Frozen Tears'),   eyes: 'wideCry', mouth: 'flat',     brows: 'raised',  blush: 0.20, extras: ['tears', 'sweat'] , cat: 'shock' },
+  { id: 'cryQuiver',      names: names('抽噎', '抽噎', 'Quivering'),             eyes: 'wideCry', mouth: 'tinyO',    brows: 'sad',     blush: 0.55, extras: ['tears', 'gloom'] , cat: 'sad' },
+  { id: 'cryJoy',         names: names('喜极而泣', '喜極而泣', 'Tears of Joy'),   eyes: 'wideCry', mouth: 'smile',    brows: 'soft',    blush: 0.85, extras: ['tears', 'sparkles', 'hearts'] , cat: 'love' },
+  { id: 'cryAngry',       names: names('哭着生气', '哭著生氣', 'Crying Angry'),   eyes: 'wideCry', mouth: 'caret',    brows: 'angry',   blush: 0.65, extras: ['tears', 'anger'] , cat: 'angry' },
+  { id: 'cryHide',        names: names('躲起来哭', '躲起來哭', 'Hiding Tears'),   eyes: 'wideCry', mouth: 'wavy',     brows: 'sad',     blush: 0.30, extras: ['tears', 'gloomPink', 'sweat'] , cat: 'sad' },
 ];
 
 export function getPreset(id) {
@@ -2951,11 +3606,12 @@ function presetFxLayoutLocal(extras) {
     // ---- 左 / 右 ----
     hearts:   [-24, -15],    // 左
     notes:    [24, -15],     // 右
+    snot:     [0, -2.7],     // 鼻尖正中
   };
   const FX_EXTRA = { zzz: { scale: 0.72, rot: -16 } };
   const placed = [];
   return extras.map((sid, k) => {
-    const band = sid === 'flush' || sid === 'blushy';
+    const band = isBandFx(sid);
     const ex = FX_EXTRA[sid];
     let x = 0, y = 0;
     if (!band) {
@@ -2985,15 +3641,169 @@ function presetFxLayoutLocal(extras) {
   });
 }
 
+/* =========================================================
+ * 语义浮雕画布（PBR 高度图专用）
+ *   renderFace 画颜色稿的同时，通过代理 ctx 并行画一张「哪里凹 / 哪里凸」的编码图：
+ *     R 通道 = 高度（0 凹到底，128 平，255 凸到顶）
+ *     G 通道 = 旧算法标记（>=128 表示该处沿用旧的「按颜色 alpha + 反亮度」高度）
+ *   惊讶眼（wide / wideAngry / wideSad）整片走旧标记，保证外观和以前一模一样。
+ * ========================================================= */
+const RELIEF_TAG_FLAT = 0.5;
+const reliefState = { tag: RELIEF_TAG_FLAT, legacy: false };
+const iconReliefLayers = new WeakMap();
+
+function withReliefTag(tag, legacy, fn) {
+  const pTag = reliefState.tag, pLegacy = reliefState.legacy;
+  reliefState.tag = tag == null ? RELIEF_TAG_FLAT : tag;
+  reliefState.legacy = Boolean(legacy);
+  try { return fn(); } finally { reliefState.tag = pTag; reliefState.legacy = pLegacy; }
+}
+
+function reliefPaintColor() {
+  if (reliefState.legacy) return 'rgb(128,255,0)';
+  const v = Math.max(0, Math.min(1, reliefState.tag));
+  return `rgb(${Math.round(v * 255)},0,0)`;
+}
+
+function makeReliefContextProxy(real, rel) {
+  const pathMethods = new Set([
+    'beginPath', 'closePath', 'moveTo', 'lineTo', 'quadraticCurveTo', 'bezierCurveTo',
+    'arc', 'arcTo', 'ellipse', 'rect', 'roundRect', 'clip', 'setLineDash',
+  ]);
+  const xformMethods = new Set([
+    'save', 'restore', 'scale', 'translate', 'rotate', 'transform',
+    'setTransform', 'resetTransform',
+  ]);
+  const mirrorProps = new Set([
+    'globalAlpha', 'globalCompositeOperation', 'lineWidth', 'lineCap', 'lineJoin',
+    'miterLimit', 'font', 'textAlign', 'textBaseline', 'imageSmoothingEnabled',
+  ]);
+  const copyStroke = () => {
+    rel.lineWidth = real.lineWidth;
+    rel.lineCap = real.lineCap;
+    rel.lineJoin = real.lineJoin;
+    rel.miterLimit = real.miterLimit;
+  };
+  return new Proxy(real, {
+    get(target, prop) {
+      if (prop === '__reliefMeta') return { rel, state: reliefState };
+      const val = target[prop];
+      if (typeof val !== 'function') return val;
+      if (pathMethods.has(prop) || xformMethods.has(prop)) {
+        return (...args) => {
+          const r = val.apply(target, args);
+          try {
+            if (typeof rel[prop] === 'function') rel[prop](...args);
+          } catch (e) {}
+          return r;
+        };
+      }
+      if (prop === 'fill') {
+        return (...args) => {
+          const r = val.apply(target, args);
+          try { rel.fillStyle = reliefPaintColor(); rel.fill(...args); } catch (e) {}
+          return r;
+        };
+      }
+      if (prop === 'stroke') {
+        return (...args) => {
+          const r = val.apply(target, args);
+          try { rel.strokeStyle = reliefPaintColor(); copyStroke(); rel.stroke(...args); } catch (e) {}
+          return r;
+        };
+      }
+      if (prop === 'fillRect') {
+        return (...args) => {
+          const r = val.apply(target, args);
+          try { rel.fillStyle = reliefPaintColor(); rel.fillRect(...args); } catch (e) {}
+          return r;
+        };
+      }
+      if (prop === 'strokeRect') {
+        return (...args) => {
+          const r = val.apply(target, args);
+          try { rel.strokeStyle = reliefPaintColor(); copyStroke(); rel.strokeRect(...args); } catch (e) {}
+          return r;
+        };
+      }
+      if (prop === 'fillText') {
+        return (...args) => {
+          const r = val.apply(target, args);
+          try {
+            rel.font = target.font; rel.textAlign = target.textAlign; rel.textBaseline = target.textBaseline;
+            rel.fillStyle = reliefPaintColor(); rel.fillText(...args);
+          } catch (e) {}
+          return r;
+        };
+      }
+      if (prop === 'strokeText') {
+        return (...args) => {
+          const r = val.apply(target, args);
+          try {
+            rel.font = target.font; rel.textAlign = target.textAlign; rel.textBaseline = target.textBaseline;
+            rel.strokeStyle = reliefPaintColor(); copyStroke(); rel.strokeText(...args);
+          } catch (e) {}
+          return r;
+        };
+      }
+      if (prop === 'drawImage') {
+        return (...args) => {
+          const r = val.apply(target, args);
+          try {
+            const img = args[0];
+            const relImg = iconReliefLayers.get(img);
+            if (relImg) rel.drawImage(relImg, ...args.slice(1));
+            else if (args.length >= 5) {
+              rel.fillStyle = reliefPaintColor();
+              rel.fillRect(args[1], args[2], args[3], args[4]);
+            }
+          } catch (e) {}
+          return r;
+        };
+      }
+      if (prop === 'clearRect') {
+        // 主画布的清空由 renderFace 自己做；浮雕画布底色是中性灰，不能被清成透明
+        return (...args) => val.apply(target, args);
+      }
+      if (typeof prop === 'string' && prop.startsWith('create')) {
+        return val.bind(target);
+      }
+      return val.bind(target);
+    },
+    set(target, prop, value) {
+      target[prop] = value;
+      if (mirrorProps.has(prop)) {
+        try { rel[prop] = value; } catch (e) {}
+      }
+      return true;
+    },
+  });
+}
+
 /**
  * 把表情绘制到画布上（正方形画布，内容自动清空）。
  * @param {HTMLCanvasElement} canvas
  * @param {object} state 表情参数
- * @param {object} opts { blink: 0~1 }
+ * @param {object} opts { blink: 0~1, reliefCanvas?: HTMLCanvasElement }
  */
 export function renderFace(canvas, state = {}, opts = {}) {
   const size = Math.min(canvas.width, canvas.height);
-  const ctx = canvas.getContext('2d');
+  const rawCtx = canvas.getContext('2d');
+  let ctx = rawCtx;
+  const reliefCanvas = opts.reliefCanvas;
+  if (reliefCanvas) {
+    if (reliefCanvas.width !== canvas.width) reliefCanvas.width = canvas.width;
+    if (reliefCanvas.height !== canvas.height) reliefCanvas.height = canvas.height;
+    const rel = reliefCanvas.getContext('2d');
+    rel.setTransform(1, 0, 0, 1, 0, 0);
+    rel.globalAlpha = 1;
+    rel.globalCompositeOperation = 'source-over';
+    rel.fillStyle = 'rgb(128,0,0)';
+    rel.fillRect(0, 0, reliefCanvas.width, reliefCanvas.height);
+    reliefState.tag = RELIEF_TAG_FLAT;
+    reliefState.legacy = false;
+    ctx = makeReliefContextProxy(rawCtx, rel);
+  }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (size <= 0) return canvas;
@@ -3057,6 +3867,7 @@ export function renderFace(canvas, state = {}, opts = {}) {
     rndL: rngL,
     rndR: rngR,
     rndMouth: rngMouth,
+    wideRing: state.wideRing == null ? DEFAULT_FACE_STATE.wideRing : Boolean(state.wideRing),
   };
 
   // opts.layer：

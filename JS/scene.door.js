@@ -23,6 +23,18 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROOM, DOOR, DOOR_FRAME, doorLocalToWorld } from './scene.room.config.js';
 
+// 门牌字体（全字库）文件较大：模块一加载就开始下载并复用同一个 Promise，
+// 不等建门时才请求，这样开场遮罩消失前门牌就能画好，第一次进门不会空白。
+const PLAQUE_FONT_SPEC = '700 150px "SpeechFallback", "Microsoft YaHei", sans-serif';
+const PLAQUE_FONT_SPEC_EN = '600 54px "SpeechFallback", "Microsoft YaHei", sans-serif';
+const plaqueFontsReady = (() => {
+  if (typeof document === 'undefined' || !document.fonts?.load) return Promise.resolve();
+  return Promise.all([
+    document.fonts.load(PLAQUE_FONT_SPEC, '果冻工坊'),
+    document.fonts.load(PLAQUE_FONT_SPEC_EN, "RIN'S PUDDING LAB"),
+  ]).catch(() => {});
+})();
+
 /** 门的配色：奶油色门框 + 草莓奶油门板，和窗外甜点世界、房间里的小家具同一套粉白 */
 const C = {
   frame: 0xfff0e5,
@@ -419,8 +431,8 @@ export function buildDoorUnit() {
   plaqueCanvas.width = 768;
   plaqueCanvas.height = 480;
   const plaqueCtx = plaqueCanvas.getContext('2d');
-  const plaqueFontSpec = '700 150px "SpeechFallback", "Microsoft YaHei", sans-serif';
-  const plaqueFontSpecEn = '600 54px "SpeechFallback", "Microsoft YaHei", sans-serif';
+  const plaqueFontSpec = PLAQUE_FONT_SPEC;
+  const plaqueFontSpecEn = PLAQUE_FONT_SPEC_EN;
   let plaqueDrawn = false;
   const drawPlaqueLabel = () => {
     plaqueCtx.clearRect(0, 0, plaqueCanvas.width, plaqueCanvas.height);
@@ -454,26 +466,12 @@ export function buildDoorUnit() {
   plaqueText.visible = false;
   pivot.add(plaqueText);
   const paintPlaqueWhenReady = async () => {
-    try {
-      if (document.fonts?.load) {
-        await Promise.all([
-          document.fonts.load(plaqueFontSpec, '果冻工坊'),
-          document.fonts.load(plaqueFontSpecEn, "RIN'S PUDDING LAB"),
-        ]);
-      }
-      if (!plaqueDrawn) {
-        drawPlaqueLabel();
-        plaqueTexture.needsUpdate = true;
-      }
-      plaqueText.visible = true;
-    } catch {
-      // 字体不可用时仍用浏览器兜底字体画一次，至少门牌有字。
-      if (!plaqueDrawn) {
-        drawPlaqueLabel();
-        plaqueTexture.needsUpdate = true;
-      }
-      plaqueText.visible = true;
+    try { await plaqueFontsReady; } catch {}
+    if (!plaqueDrawn) {
+      drawPlaqueLabel();
+      plaqueTexture.needsUpdate = true;
     }
+    plaqueText.visible = true;
   };
   paintPlaqueWhenReady();
   // 兜底：若字体 5 秒内一直没拿到，也用兜底字体画出来，避免门牌空白。
@@ -528,6 +526,8 @@ export function buildDoorUnit() {
     get open() { return state.open; },
     get target() { return state.target; },
     get isOpen() { return state.open > 0.5; },
+    /** 门牌文字是否已经画上（main.js 用它把关加载遮罩，保证首次进门就有字） */
+    get plaqueDrawn() { return plaqueDrawn; },
     /** 开关门（true = 打开）。立刻改目标，动画在 update 里解 */
     setOpen(on, { immediate = false } = {}) {
       const t = on ? 1 : 0;

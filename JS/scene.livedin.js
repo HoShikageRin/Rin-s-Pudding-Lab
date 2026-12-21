@@ -14,7 +14,7 @@ const DRAWING_FILE = 'kids-drawing-bear.webp';
 // print is laid on it without stretching (UVs still span the whole image).
 const SHEET_W = 0.60, SHEET_D = 0.45;
 
-export async function buildLivedInRoom({ basePath = './Texture/', anisotropy = 8 } = {}) {
+export async function buildLivedInRoom({ basePath = './assets/textures/', anisotropy = 8 } = {}) {
   const group = new THREE.Group();
   group.name = 'roomEverydayBelongings';
   const parts = [], items = [];
@@ -52,10 +52,10 @@ export async function buildLivedInRoom({ basePath = './Texture/', anisotropy = 8
   item('readingTableWithDrawing', tablePosition, tableYaw, () => {
     part(box(1.30, 0.10, 0.90, 0.045), mint, [0, 0.65, 0]);
     for (const x of [-0.48, 0.48]) for (const z of [-0.29, 0.29]) part(box(0.11, 0.60, 0.11), cream, [x, 0.30, z]);
-    // The drawing paper: a 4:3 sheet lying flat, its underside on the table top.
-    const sheet = frame(sheetLocal[0], 0.70, sheetLocal[2], sheetYaw);
-    part(box(SHEET_W, 0.007, SHEET_D, 0.003), paper, [0, 0.0035, 0], [1, 1, 1], [0, 0, 0], sheet);
+    // The drawing paper itself is a separate mesh below (paper material), so its
+    // thickness stays matte instead of inheriting the batch's glossier finish.
     // A soft tape strip holds the top-left corner down, so the sheet reads as fixed.
+    const sheet = frame(sheetLocal[0], 0.70, sheetLocal[2], sheetYaw);
     part(box(0.115, 0.004, 0.052, 0.002), 0xf7e3c8, [-SHEET_W / 2 + 0.05, 0.0076, SHEET_D / 2 - 0.035], [1, 1, 1], [0, 0.32, 0], sheet);
     // Five crayons lie where a small hand left them; none of them crosses the paper.
     const crayons = [
@@ -205,16 +205,48 @@ export async function buildLivedInRoom({ basePath = './Texture/', anisotropy = 8
     part(box(0.326, 0.038, 0.030, 0.012), rose, [-0.010, -0.428, 0.046], [1, 1, 1], [0, 0, 0], drape);
   }, { support: 'wall' });
 
+  // Paper grain: a small deterministic noise tile used as micro-bump and roughness
+  // variation so the sheet catches light like fibrous paper instead of a smooth
+  // plastic panel. The drawing texture itself already carries the crayon strokes.
+  function makePaperGrain(size = 256) {
+    const data = new Uint8Array(size * size * 4);
+    let seed = 0x9e3779b9;
+    const rand = () => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) / 4294967296; };
+    for (let y = 0; y < size; y++) {
+      const fiber = 0.92 + 0.08 * Math.sin(y * 0.9);
+      for (let x = 0; x < size; x++) {
+        const v = (0.74 + 0.26 * rand()) * fiber;
+        const b = Math.round(Math.min(1, v) * 255), i = (y * size + x) * 4;
+        data[i] = b; data[i + 1] = b; data[i + 2] = b; data[i + 3] = 255;
+      }
+    }
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(5, 4);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.needsUpdate = true;
+    return tex;
+  }
   // The crayon artwork is one extra mesh: a 4:3 sheet with the picture mapped 1:1
   // (the artwork is 4:3 as well, so nothing is squeezed).
   const texture = linearMipmap(await new THREE.TextureLoader().loadAsync(basePath + DRAWING_FILE));
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
   texture.anisotropy = anisotropy;
+  const paperGrain = makePaperGrain();
+  // Paper is nearly all diffuse: keep reflectance in step with the room's
+  // calibrated matte scale, but drop specular to a fraction of the default so
+  // the flat sheet no longer flashes a plastic sheen under the room lights.
+  const paperOpts = {
+    roughness: 1, metalness: 0, specularIntensity: 0.16, envMapIntensity: 1,
+    bumpMap: paperGrain, bumpScale: 0.03, roughnessMap: paperGrain, emissive: 0x000000,
+  };
   const printGeometry = new THREE.PlaneGeometry(SHEET_W, SHEET_D);
   printGeometry.rotateX(-Math.PI / 2);
-  const printMaterial = new THREE.MeshStandardNodeMaterial({
-    map: texture, color: new THREE.Color(0.44, 0.44, 0.44), roughness: 0.95, metalness: 0, emissive: 0x000000,
+  const printMaterial = new THREE.MeshPhysicalNodeMaterial({
+    ...paperOpts, map: texture, color: new THREE.Color(0.44, 0.44, 0.44),
   });
   const print = new THREE.Mesh(printGeometry, printMaterial);
   print.name = 'kidsDrawingPrint';
@@ -226,6 +258,22 @@ export async function buildLivedInRoom({ basePath = './Texture/', anisotropy = 8
     .add(new THREE.Vector3(...tablePosition));
   print.position.y = ROOM.floorY + sheetLocal[1] + 0.0006;
   group.add(print);
+  // The paper sheet under the print shares the same matte paper material.
+  const sheetGeometry = new RoundedBoxGeometry(SHEET_W, 0.007, SHEET_D, 3, 0.003);
+  const sheetMaterial = new THREE.MeshPhysicalNodeMaterial({
+    ...paperOpts, color: new THREE.Color(0.46, 0.44, 0.40),
+  });
+  const sheetMesh = new THREE.Mesh(sheetGeometry, sheetMaterial);
+  sheetMesh.name = 'kidsDrawingSheet';
+  sheetMesh.castShadow = true;
+  sheetMesh.receiveShadow = true;
+  sheetMesh.rotation.y = tableYaw + sheetYaw;
+  sheetMesh.position
+    .set(...sheetLocal)
+    .applyAxisAngle(new THREE.Vector3(0, 1, 0), tableYaw)
+    .add(new THREE.Vector3(...tablePosition));
+  sheetMesh.position.y = ROOM.floorY + 0.7035;
+  group.add(sheetMesh);
 
   const geometry = mergeGeometries(parts, false);
   for (const geo of parts) geo.dispose();
@@ -250,6 +298,9 @@ export async function buildLivedInRoom({ basePath = './Texture/', anisotropy = 8
       material.dispose();
       printGeometry.dispose();
       printMaterial.dispose();
+      sheetGeometry.dispose();
+      sheetMaterial.dispose();
+      paperGrain.dispose();
       texture.dispose();
     },
   };

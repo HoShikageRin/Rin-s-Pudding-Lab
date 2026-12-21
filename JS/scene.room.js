@@ -1,7 +1,7 @@
 /**
  * 场景房间：地面 + 墙面 + 后墙的甜点窗※
  *
- * 贴图（Texture/ 目录）：
+ * 贴图（assets/textures/ 目录）：
  *   地板：floor.webp（颜色） / floor_normal.webp（法线） / floor_roughness.webp（粗糙度?
  *   墙面：wall.webp（颜色）  / wall_normal.webp（法线）  / wall_roughness.webp（粗糙度?
  *
@@ -26,7 +26,7 @@ import { bindHeightBump } from './scene.bump.js';
 
 export { ROOM };
 
-const TEX_BASE = './Texture/';
+const TEX_BASE = './assets/textures/';
 
 /** 加载一张贴图（等图片真正解码完再交给渲染器：WebGPU 在贴图未就绪的帧会报错） */
 function loadTexture(loader, url, { color = false, repeatX = 1, repeatY = 1, aniso = 8 } = {}) {
@@ -931,7 +931,7 @@ function buildWindowUnit({ anisotropy }) {
  * @param {object} o
  * @param {THREE.Scene} o.scene
  * @param {THREE.WebGPURenderer} o.renderer
- * @param {string} [o.basePath] 贴图目录（默?'./Texture/'?
+ * @param {string} [o.basePath] 贴图目录（默?'./assets/textures/'?
  * @param {number} [o.lightScale] 贴图压暗系数（灯光很亮，默认 0.62?
  */
 export async function buildRoom(o) {

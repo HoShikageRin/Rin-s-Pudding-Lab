@@ -6,14 +6,14 @@
 
 @font-face {
   font-family: 'MyMainFont';
-  src: url('./fonts/jyhphy-2.woff2') format('woff2');
+  src: url('./assets/fonts/jyhphy-2.woff2') format('woff2');
   font-weight: normal;
   font-style: normal;
 }
 
 @font-face {
   font-family: 'MyTitleFont';
-  src: url('./fonts/BaoTuXiaoBaiTi-2.subset.woff2') format('woff2');
+  src: url('./assets/fonts/BaoTuXiaoBaiTi-2.subset.woff2') format('woff2');
   font-weight: normal;
   font-style: normal;
 }
@@ -29,7 +29,7 @@
    allseto 有 15.6 MB，覆盖远超 SetoFont-1（5.7 MB），冷门汉字 / 繁简混排靠它兜底。 */
 @font-face {
   font-family: 'SpeechMain';
-  src: url('./fonts/SetoFont-1.woff2') format('woff2');
+  src: url('./assets/fonts/SetoFont-1.woff2') format('woff2');
   font-weight: normal;
   font-style: normal;
   font-display: swap;
@@ -37,7 +37,7 @@
 
 @font-face {
   font-family: 'SpeechFallback';
-  src: url('./fonts/cjkFonts-allseto-v1.11-2.woff2') format('woff2');
+  src: url('./assets/fonts/cjkFonts-allseto-v1.11-2.woff2') format('woff2');
   font-weight: normal;
   font-style: normal;
   font-display: swap;
@@ -369,6 +369,63 @@ details.ui-group[open] > summary::after {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* ================== 二级子菜单 ================== */
+details.ui-subgroup {
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 10px;
+  margin-bottom: 8px;
+  overflow: hidden;
+  transition: background 0.25s ease, border-color 0.25s ease;
+}
+details.ui-subgroup:last-child { margin-bottom: 0; }
+
+details.ui-subgroup[open] {
+  background: rgba(255, 255, 255, 0.68);
+  border-color: rgba(255, 255, 255, 0.85);
+}
+
+details.ui-subgroup > summary {
+  font-family: 'MyMainFont', system-ui, -apple-system, sans-serif !important;
+  font-size: 13px;
+  color: var(--text-main);
+  padding: 10px 12px;
+  background: linear-gradient(135deg, rgba(255,255,255,0.35), rgba(255,255,255,0.08));
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  user-select: none;
+  transition: background 0.25s ease, color 0.25s ease;
+}
+details.ui-subgroup > summary::-webkit-details-marker { display: none; }
+
+details.ui-subgroup > summary:hover {
+  background: linear-gradient(90deg, rgba(253, 243, 246, 0.85) 0%, rgba(243, 245, 252, 0.85) 100%);
+}
+
+details.ui-subgroup[open] > summary {
+  background: linear-gradient(90deg, rgba(252, 242, 246, 0.88) 0%, rgba(242, 244, 251, 0.88) 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.75);
+  color: var(--primary-dark);
+}
+
+details.ui-subgroup > summary::after {
+  content: "\f078";
+  font-family: "Font Awesome 6 Free";
+  font-weight: 900;
+  font-size: 11px;
+  color: var(--primary);
+  transition: transform 0.3s ease;
+  margin-left: auto;
+}
+details.ui-subgroup[open] > summary::after { transform: rotate(180deg); }
+
+details.ui-subgroup > .ui-group-content {
+  padding: 12px;
 }
 
 /* ================== 按钮与控件 ================== */

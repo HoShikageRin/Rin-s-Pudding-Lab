@@ -61,7 +61,7 @@
 - **装饰包裹**（`JS/decowrap.js`）：表情画布按经纬度重采样为 2048×512 包裹贴图，装饰与特效铺满全身并随皮肤一起形变，接缝藏到后脑勺
 - **场景**：`JS/scene.worldbox.js` 世界盒（天穹 + 大地圆环 + 远景丘陵环），任何机位都不露白底；盘面有跟随灯光移动的地面光斑（焦散）；道具按表面高度场托在果冻顶面，不会穿透
 - **程序化音效**（`audio.js`）：纯 WebAudio 合成，无音频文件；果冻拍击声、53 套表情各自的角色声线、音符旋律、待机音，独立开关与音量，可调音调与角色声延后
-- **工程结构**：`index.html` 只留一行 module 入口，逻辑全部在 `JS/`，根目录只剩 `index.html` / `style.css` / `README.md` 与资源目录
+- **工程结构**：`index.html` 只留一行 module 入口，逻辑全部在 `JS/`，根目录只剩 `index.html` / `style.css` / `README.md`，运行资源在 `assets/`（`audio`、`fonts`、`icons`、`textures`、`twemoji`），表情参考图与贴图原图在 `old_assets/`
 
 ## 📄 第三方许可
 
