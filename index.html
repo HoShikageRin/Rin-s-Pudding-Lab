@@ -164,10 +164,25 @@
           </div>
 
           <div class="ctrl">
+            <label for="bodyShapeSelect" data-i18n="body_shape">主体形状</label>
+            <select id="bodyShapeSelect">
+              <option value="dome" data-i18n="shape_dome">经典圆顶</option>
+              <option value="pudding" data-i18n="shape_pudding">圆角布丁杯</option>
+              <option value="capsule" data-i18n="shape_capsule">圆润圆柱</option>
+              <option value="egg" data-i18n="shape_egg">圆蛋形</option>
+              <option value="bun" data-i18n="shape_bun">饱满团子</option>
+              <option value="fluted" data-i18n="shape_fluted">经典模具果冻 · 12槽</option>
+              <option value="flower" data-i18n="shape_flower">花瓣模具果冻 · 8瓣</option>
+              <option value="flutedFine" data-i18n="shape_flutedFine">细槽模具果冻 · 20槽</option>
+            </select>
+          </div>
+
+          <div class="ctrl">
             <label data-i18n="render_style">渲染风格</label>
             <select id="presetStyle">
               <option value="realistic" data-i18n="style_realistic">写实果冻 (透光高光)</option>
               <option value="toon" data-i18n="style_toon">三渲二 (卡通描边)</option>
+              <option value="toonFlat" data-i18n="style_toon_flat">三渲二·平光 (关光影+描边)</option>
               <option value="glass" data-i18n="style_glass">水晶玻璃 (高透亮)</option>
               <option value="matte" data-i18n="style_matte">布丁哑光 (软糯雾面)</option>
               <option value="candy" data-i18n="style_candy">硬糖亮面 (糖果釉)</option>
@@ -372,6 +387,26 @@
           </div>
           <div class="props-hint" data-i18n="jelly_fx_hint">环绕果冻的动态特效，独立于表情；截图和录像也会保留。</div>
 
+          <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
+            <label for="toggleWetFootprints" data-i18n="wet_footprints_on">行走湿痕与水珠</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggleWetFootprints" checked>
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="ctrl">
+            <label for="wetColorMode" data-i18n="wet_color_mode">水渍配色</label>
+            <select id="wetColorMode">
+              <option value="auto" data-i18n="wet_color_auto">参考果冻配色</option>
+              <option value="custom" data-i18n="wet_color_custom">自选颜色</option>
+            </select>
+          </div>
+          <div class="ctrl">
+            <label for="wetColorPicker" data-i18n="wet_color">自选水色</label>
+            <input type="color" id="wetColorPicker" value="#a9c9d1" disabled>
+          </div>
+
           <div class="expr-block">
             <label class="expr-subtitle" data-i18n="expr_effects">表情特效</label>
             <div id="effectGrid" class="expr-grid expr-grid-effect"></div>
@@ -467,15 +502,16 @@
               <option value="waterBalloon" data-i18n="phy_water">水球</option>
               <option value="jellyfish" data-i18n="phy_jellyfish">水母（极软）</option>
               <option value="balloon" data-i18n="phy_balloon">气球</option>
-              <option value="rigidStone" data-i18n="phy_stone">石头 / 硬块</option>
-              <option value="hardCandy" data-i18n="phy_hardcandy">硬糖（极硬）</option>
               <option value="marshmallow" data-i18n="phy_marsh">棉花糖</option>
-              <option value="konpeito" data-i18n="phy_konpeito">金平糖</option>
               <option value="konjac" data-i18n="phy_konjac">魔芋</option>
               <option value="jellyBean" data-i18n="phy_bean">软糖豆</option>
               <option value="mochi" data-i18n="phy_mochi">麻薯</option>
               <option value="soyPudding" data-i18n="phy_soy">豆乳布丁</option>
               <option value="agarJelly" data-i18n="phy_agar">寒天</option>
+              <option value="plushCotton" data-i18n="phy_plushCotton">毛绒 · 蓬松棉花</option>
+              <option value="plushFirm" data-i18n="phy_plushFirm">毛绒 · 饱满公仔</option>
+              <option value="plushMemory" data-i18n="phy_plushMemory">毛绒 · 慢回弹抱枕</option>
+              <option value="plushBeanbag" data-i18n="phy_plushBeanbag">毛绒 · 松软豆袋</option>
             </select>
           </div>
 
@@ -513,7 +549,7 @@
           <div class="ctrl">
             <label data-i18n="damping_ratio">阻尼比 (回弹次数)</label>
             <span id="valDampingRatio">32</span>
-            <input type="range" id="sliderDampingRatio" min="10" max="90" value="32">
+            <input type="range" id="sliderDampingRatio" min="0" max="100" value="32">
           </div>
 
           <div class="ctrl">
@@ -577,6 +613,10 @@
           <details class="ui-subgroup">
         <summary><i class="fa-solid fa-hand-pointer"></i> <span data-i18n="group_grab">抓取与拍打</span></summary>
         <div class="ui-group-content">
+          <div class="ctrl" style="display:flex;flex-direction:row;align-items:center;justify-content:space-between;">
+            <label for="togglePlateGlue" data-i18n="plate_glue">粘住盘子</label>
+            <label class="toggle-switch"><input type="checkbox" id="togglePlateGlue"><span class="toggle-slider"></span></label>
+          </div>
           <div class="ctrl" id="stretchRow">
             <label data-i18n="phys_stretch">拉扯形变程度</label>
             <span id="valStretch">75</span>
@@ -1536,6 +1576,29 @@
               <span class="toggle-slider"></span>
             </label>
           </div>
+
+          <div class="ctrl">
+            <label data-i18n="phys_bg_color">纯色背景色</label>
+            <input type="color" id="bgColorPicker" value="#F8F3F5">
+          </div>
+
+          <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
+            <label data-i18n="phys_flat_light">关闭光影（绿幕模式）</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggleFlatLight">
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="ctrl" id="flatKeyLightRow" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
+            <label data-i18n="phys_flat_key">绿幕保留弱点光</label>
+            <label class="toggle-switch">
+              <input type="checkbox" id="toggleFlatKeyLight" checked>
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+
+          <div class="props-hint" data-i18n="phys_bg_hint">隐藏房间后使用这个底色；截图和录制也会带上。关闭光影会去掉方向光和阴影，方便拍绿幕素材</div>
 
           <div class="ctrl" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
             <label data-i18n="phys_plate">显示盘子</label>

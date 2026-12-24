@@ -1,12 +1,17 @@
 // Shared help for static settings and controls created inside floating drawers.
 const tips = {
+  plate_glue: '只粘住已接触盘面的底部，上半部仍可按压拉伸；悬空时不会吸回盘子。关闭或隐藏盘子解除粘连。',
+  body_shape: '只改变果冻主体；耳朵和角保持造型并调整连接高度。切换会重新生成果冻和物理网格，清空当前形变与湿痕。',
+  wet_color_mode: '自动综合主体与顶部配色，降低饱和度成为淡水色；也可自选。只影响新留下的湿痕。',
+  wet_color: '选择新湿痕和水珠的颜色；先把水渍配色切到自选颜色。',
+  wet_footprints_on: '果冻接触并移动过的盘面或地板会留下淡淡湿痕和少量小水珠，随后慢慢干掉；关闭即清空。',
   model_select: '更换果冻的外形和耳朵造型。切换后会重新建立物理网格。',
-  render_style: '写实风格显示透光与高光；卡通风格使用色块和描边。',
+  render_style: '写实风格显示透光与高光；卡通风格使用色块和描边；“三渲二·平光”会自动关闭光影并打开描边。',
   outline_toggle: '显示或隐藏果冻轮廓线。', outline_color: '设置轮廓线的颜色。', outline_thickness: '越大，轮廓线越粗。',
   physics_state: '固定模式适合原地戳动；自由模式可以提起、抛落和移动果冻。',
   physics_preset: '一次载入一组软度、回弹和摩擦设置，再按喜好微调。',
   softness: '越高，整体越容易被压弯和拉动；越低，形状越硬挺。',
-  jelly_water: '越高越稀软，受重力时更容易下沉和铺开；越低越紧实。',
+  jelly_water: '越高越稀软，受重力时更容易下沉和铺开；同时新湿痕更多、更明显、干得更慢。零含水量不产生新湿痕。',
   bounce: '调节运动后的弹性表现；越高，回弹越明显。',
   stiffness_balance: '越高越撑得住原形，越低越容易变形。可配合软度一起调。',
   compression_resistance: '越高越难压扁，受压后由软体约束回弹。抗压强不等于不能弯曲。',
@@ -57,7 +62,7 @@ const tips = {
   speech_on: '开启后，待机、抓取和戳击时会显示台词气泡。', speech_rate: '越高，触发台词的机会越多。', speech_hold: '设置每句台词在画面上停留多久。',
   phys_grid_detail: '越高，物理网格越细、局部形变更精细，但计算量也越大。调整后会重建网格。',
   phys_mesh_wire: '显示参与物理计算的网格线，便于观察局部形变。', phys_delaunay_mesh: '切换到另一种三角网格布局，并重新建立软体。',
-  phys_room: '显示或隐藏背景房间。', phys_plate: '显示或隐藏盘子。', cap_duration: '设置录制一次动画的持续时间。',
+  phys_room: '显示或隐藏背景房间。', phys_bg_color: '设置隐藏房间后的纯色背景，截图和录制也会使用。', phys_flat_light: '关闭方向光与阴影，用均匀光线拍摄绿幕素材。', phys_flat_key: '关闭光影时保留一盏不带阴影的弱方向光，让果冻仍有光泽；关掉后只剩均匀环境光。', phys_plate: '显示或隐藏盘子。', cap_duration: '设置录制一次动画的持续时间。',
   expr_slot_size: '调整当前装饰的大小。', expr_slot_x: '左右移动当前装饰。', expr_slot_y: '上下移动当前装饰。', expr_slot_rot: '旋转当前装饰。', expr_slot_color: '设置当前装饰的颜色。'
 };
 

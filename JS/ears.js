@@ -258,10 +258,11 @@ function solid(map,part,steps=9,segments=8,rootLimit=.24) {
  * rootNodes: number[], bodyContact: boolean}. Coordinates include every authored rotation and
  * translation, before the body's center subtraction. Tets are positive.
  */
-export function buildEars(type,h) {
+export function buildEars(type,h,surfaceOffset=()=>0) {
   const result={outer:[],inner:[],solids:[]},cfg=PRESETS[type];
   if(!cfg)return result;
   let nextPart=1;
+  const offsets = new Map();
   const append=(map,{patch=null,steps=9,segments=8,rootLimit=.24,bodyContact=false,parentPart=null,complianceScale=1}={})=> {
     const part=nextPart++,outer=surface(map);
     outer.userData.softPart=part;
@@ -270,7 +271,18 @@ export function buildEars(type,h) {
       const inner=frontPatch(map,...patch);inner.userData.softPart=part;
       result.inner.push(inner);
     }
-    result.solids.push({...solid(map,part,steps,segments,rootLimit),bodyContact,parentPart,complianceScale});
+    const volume = solid(map,part,steps,segments,rootLimit);
+    const roots = volume.rootNodes;
+    let x = 0;
+    for (const i of roots) x += volume.nodes[i*3];
+    x /= Math.max(1, roots.length);
+    const dy = parentPart != null ? (offsets.get(parentPart) || 0) : surfaceOffset(x);
+    offsets.set(part,dy);
+    // Translation only: authored ear/horn size, curvature and rigidity remain intact.
+    outer.translate(0,dy,0);
+    if (patch) result.inner[result.inner.length-1].translate(0,dy,0);
+    for (let i=1;i<volume.nodes.length;i+=3) volume.nodes[i] += dy;
+    result.solids.push({...volume,bodyContact,parentPart,complianceScale});
     return part;
   };
   for(const side of [-1,1]) {
