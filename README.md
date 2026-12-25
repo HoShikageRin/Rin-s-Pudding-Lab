@@ -65,12 +65,20 @@
 
 ## 📄 第三方许可
 
-渲染库 three.js（r187）通过 CDN 引入，按 MIT 许可使用；许可原文见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
-表情图标库 Twemoji 通过 CDN 引入，按 MIT 许可使用；许可原文见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+项目目前将第三方运行依赖随仓库保存，从本站本地路径加载，不再在运行时从 CDN 获取 three.js、Twemoji 或 Font Awesome。下表中的上游网站仅用于来源与许可查询，不是页面运行时的资源地址。
+
+| 组件 | 当前用途与加载位置 | 许可说明 |
+| --- | --- | --- |
+| **three.js r187** | WebGPU / WebGL2 渲染；由 [页面 import map](<index.html>) 从 [本地 three.js 资源](<assets/three/>) 加载 | MIT |
+| **Twemoji 14.0.2** | 界面 Emoji 的统一显示；[本地加载模块](<JS/twemoji.js>) 使用随仓库保存的 [解析脚本](<JS/vendor/twemoji.min.js>) 与 [SVG 图片](<assets/twemoji/svg/>)。果冻的手绘五官由 Canvas 绘制，并非 Twemoji 图片 | **JavaScript 代码为 MIT；图片为 CC BY 4.0**，图片署名归 Twitter, Inc. 和其他贡献者 |
+| **Font Awesome Free 6.4.0** | 设置面板与按钮图标；[本地样式](<assets/fontawesome/css/all.min.css>) 与 [图标字体](<assets/fontawesome/webfonts/>) | CSS 代码为 MIT；图标素材为 CC BY 4.0；字体为 SIL OFL 1.1 |
+| **界面与台词字体** | 包图小白体、极影毁片圆、濑户字体及中文回退字体；文件保存在 [本地字体目录](<assets/fonts/>)，由 [页面样式](<style.css>) 引用 | 分别遵循各自授权，不属于项目原创代码许可；来源与现有授权说明见第三方声明 |
+
+详细来源、署名及已收录的许可原文见 [第三方组件声明](<THIRD-PARTY-NOTICES.md>)。项目原创代码的限制**不会取代第三方组件各自的许可**；第三方组件允许的用途，也不代表本项目原创代码可以同样使用。
 
 ## License
 This project is **source-available, NON-COMMERCIAL ONLY**.
-You are allowed to view, run, modify and fork for personal learning.
-Commercial use, monetization, selling or integration into commercial products is prohibited.
-See [LICENSE](./LICENSE) and [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md) for details.
+You may view, locally run and modify the original code solely for personal, non-commercial study.
+Commercial use, monetization, selling and integration into commercial products are prohibited. Redistribution, repackaging, publishing, public hosting or sharing copies with third parties — including modified copies and public forks — are also prohibited under the current license.
+See [LICENSE](<LICENSE>) for the binding terms and [THIRD-PARTY-NOTICES.md](<THIRD-PARTY-NOTICES.md>) for independent third-party licenses.
 > Note: Third-party dependencies (three.js, Twemoji, fonts) retain their original licenses independently.
