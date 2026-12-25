@@ -118,9 +118,9 @@ export class XpbdBody {
     // 用户要的「在中心加一个高密度质量质点」：整块的惯性 / 重力 / 力矩都由它主导，
     // 外层网格只负责果冻自己的拉伸挤压。它**不渲染、不可见**。
     //
-    // 实现方式：它不进 XPBD 网格（改节点质量会把整套 alpha 标定全部打乱，
-    // 那是几百个预设手感的基准），而是作为「刚体层」的重心——抓取点当支点、
-    // 重心当摆锤，重力在两者偏离时产生倾覆力矩，整块因此自然往下垂。
+    // 实现方式：它是「刚体层」的重心——抓取点当支点、重心当摆锤。
+    // XPBD 网格另外管理真实节点质量；相对重量改变节点惯性与自重形变，
+    // 材料柔度始终按 1x 网格标定，避免校准抵消质量变化。
     this._comLocal = new THREE.Vector3(0, 0, 0);   // 重心（身体局部坐标）
     this.tiltQuat = new THREE.Quaternion();        // 整块相对竖直的倾角
     this.tiltOmega = new THREE.Vector3();          // 角速度（世界轴）
@@ -380,13 +380,9 @@ export class XpbdBody {
     const useDelaunay = BodyEnv.Config && BodyEnv.Config.meshTopology === 'delaunay';
     let phys;
     if (useDelaunay) {
-      // 【密度修复】buildJellyDelaunay 的采样密度由 nodeTarget 决定，之前这里只传了
-      //   rows/cols（那是极坐标网格的参数，Delaunay 建造器根本不读），所以不管网格
-      //   精细度滑块拖到哪里，Delaunay 都固定 ~780 个节点。现在把 0.5~2.0 映射到
-      //   600~1000 个节点：节点越多 → 采样间距越密 → 局部形变越细。
-      //   （Delaunay 是 Bowyer-Watson 插入，单次重建有几十万次圆测试，1000 节点约
-      //    两百多万次判断，重建耗时约 1~2 秒，所以上限保持 1000。）
-      const nodeTarget = Math.round(600 + 266.7 * (d - 0.5));
+      // Give the 0.5..2 control a visible density range (240..3200 body
+      // nodes), rather than a 600..1000 change diluted by the cube root.
+      const nodeTarget = Math.round(Math.max(240, Math.min(3200, 800 * d * d)));
       phys = buildJellyDelaunay({
         height: prof.height,
         bottom: prof.bottom,
@@ -429,6 +425,7 @@ export class XpbdBody {
       anchoredFree: phys.anchoredFree || null,
       surfIds: new Int32Array(0), surfWeights: new Float32Array(0), surfaceCount: 0,
     });
+    this.solver.setMassScale(BodyEnv.Config.massScale ?? 1);
     this._softPartContact = createSoftPartContact(this.phys, this.solver);
     if (!this._contactPulses) this._contactPulses = []; else this._contactPulses.length = 0;
     this.solver.setLayering(
@@ -1072,6 +1069,7 @@ export class XpbdBody {
       strength: opts.strength ?? (spoon ? 180 : 240) * (BodyEnv.Config.pokeForce ?? 1),
     });
     if (!pulse) return;
+    if ((BodyEnv.Config.plasticity || 0) > 0) this.solver.beginPlasticContact(pulse.ids);
     this.wake();
     this.settleDelay = 0;
     this.quietFrames = 0;
@@ -1702,6 +1700,13 @@ export class XpbdBody {
     // 第一帧 clock.getDelta() 可能返回 0：直接跳过，避免 1/dt² 爆掉
     if (!(dt > 1e-4) || !Number.isFinite(dt)) return;
     dt = Math.min(dt, 1 / 30);
+    // Update live masses before grabs, contacts and sleep checks. Do not rebuild
+    // or recalibrate the mesh: more mass must load the same material springs.
+    if (this.solver.setMassScale(BodyEnv.Config.massScale ?? 1)) {
+      this.wake();
+      this.quietFrames = 0;
+      this.settleDelay = 0;
+    }
     this.time += dt;
 
     // The group is a coordinate frame only; every movement comes from solver nodes.
@@ -1738,7 +1743,8 @@ export class XpbdBody {
     // 休眠期间完全跳过求解与写回，静止画面 0 物理开销（防卡顿）
     // 注意：有外部碰撞（道具）时不能睡，否则道具会「悬空」压在果冻上不动
     if (this.contactWake > 0) this.contactWake -= dt;
-    const externalForce = this.contactWake > 0 || BodyEnv.externalForce === true;
+    const plasticRecovering = (BodyEnv.Config.plasticRecovery ?? 0) > 0 && (this.solver.plasticState?.amount ?? 0) > 1e-5;
+    const externalForce = this.contactWake > 0 || BodyEnv.externalForce === true || plasticRecovering || this.solver.plasticState?.capturing;
     if (this.isDragging) {
       this.idleTime = 0;
       this.quietFrames = 0;
@@ -2005,6 +2011,8 @@ export class XpbdBody {
       // 墙壁：始终生效的四面墙（把世界坐标的房间边界换算到身体局部坐标）
       walls: this._localWalls(),
       plasticity: BodyEnv.Config.plasticity || 0,
+      plasticRecovery: BodyEnv.Config.plasticRecovery || 0,
+      plasticActive: this.isDragging,
       damping: BodyEnv.Config.dampingRatio,
       // 水含量在这里再压一道：稀的果冻恢复得慢，余震尾巴拖得长。
       // 水含量在这里再压一道：稀的果冻恢复得慢，余震尾巴拖得长。

@@ -85,14 +85,14 @@ function hangingEar(side,rabbit) {
     // Reverse the section coordinate with the mirrored centerline so both
     // sides retain outward surface winding, including their colour patches.
     u*=-side;
-    // A plump oval paddle slopes outward and down beside the cheek. A nearly
-    // straight centerline keeps both edges rounded instead of curling to a hook.
-    const dx=side<0?1.40:1.36,dy=side<0?-1.96:-1.90;
-    const length=Math.hypot(dx,dy),r=sectionRadius(t);
-    const q=Math.max(0,Math.min(1,t/.34)),shoulder=q*q*(3-2*q);
-    const width=r*(.65+.04*t);
-    return [side*(dx*t+.90*shoulder-dy/length*width*u),dy*t+dx/length*width*u,
-      r*v*.36+.50*shoulder+.07*Math.sin(Math.PI*t)];
+    // Reference silhouette: a short, broad oval lobe beside the lower head.
+    // A straight diagonal axis and symmetric section give a rounded lower end,
+    // not a long hooked/tapered tail resembling a ponytail.
+    const r=sectionRadius(t),dx=1.08,dy=-1.65;
+    const length=Math.hypot(dx,dy);
+    const width=r*.62,thickness=r*.28;
+    return [side*(dx*t-dy/length*width*u),dy*t+dx/length*width*u,
+      thickness*v+.06*Math.sin(Math.PI*t)];
   };
   // Broad upper-side puppy lobes have a full rounded base and short soft crown.
   // Both animals retain the same closed swept-disk surface and coarse solid.
@@ -291,7 +291,7 @@ export function buildEars(type,h,surfaceOffset=()=>0) {
     if(hanging) {
       const lop=type==='codeLopRabbit';
       map=placed(hangingEar(side,lop),0,
-        side*(lop?2.02:1.65),h*(lop?.76:.80),lop?.78:.40);
+        side*(lop?2.48:1.65),h*(lop?.65:.80),lop?.72:.40);
       patch=lop?[.14,.88,.69,.25]:[.18,.82,.58,.25];
     } else {
       if(type==='codeRabbit') {

@@ -251,8 +251,9 @@ const Config = {
   // A softer surface around a supporting core, shared by all material presets.
   softLayerAmount: 0.55, softLayerFraction: 0.70,
   gravity: -35, isFixed: true,
+  massScale: 1,
   dampingRatio: 0.48,
-  plasticity: 0.0,
+  plasticity: 0.0, plasticRecovery: 0,
   pokeForce: 1.35,
   restitution: 0.28, friction: 0.38,
   gridDetail: 1.0,   // 网格精细度
@@ -336,6 +337,7 @@ const Config = {
   fillingInertiaOn: true, // 内馅惯性晃动开关
   fillingInertia: 100,    // 0~250（%）惯性幅度
 
+  colorMode: 'gradient', solidColor: new THREE.Color('#FFAAC4'),
   colorBody: new THREE.Color('#FFF8F0'),
   colorTop: new THREE.Color('#D32F2F'),
   colorEars: new THREE.Color('#FFB6C1'),
@@ -360,21 +362,21 @@ const PhysicsPresets = {
   bouncySlime: { softness: 46, compressionResistance: 80, stiffnessBalance: 73, dampingRatio: 0.27, jellyWater: 28, stretchScale: 0.51, globalDeform: 0.82, restitution: 0.48, friction: 0.32, waveSpeed: 58, softLayerAmount: 0.48, softLayerFraction: 0.76, plasticity: 0, bounce: 72, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
   firmGummy: { softness: 24, compressionResistance: 91, stiffnessBalance: 89, dampingRatio: 0.44, jellyWater: 12, stretchScale: 0.18, globalDeform: 0.52, restitution: 0.22, friction: 0.42, waveSpeed: 67, softLayerAmount: 0.42, softLayerFraction: 0.58, plasticity: 0, bounce: 58, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
   pudding: { softness: 49, compressionResistance: 76, stiffnessBalance: 72, dampingRatio: 0.64, jellyWater: 32, stretchScale: 0.35, globalDeform: 0.82, restitution: 0.1, friction: 0.44, waveSpeed: 39, softLayerAmount: 0.65, softLayerFraction: 0.78, plasticity: 0, bounce: 32, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
-  dough: { softness: 60, compressionResistance: 70, stiffnessBalance: 66, dampingRatio: 0.84, jellyWater: 18, stretchScale: 0.54, globalDeform: 0.9, restitution: 0.03, friction: 0.72, waveSpeed: 28, softLayerAmount: 0.3, softLayerFraction: 0.82, plasticity: 0.13, bounce: 18, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
+  dough: { softness: 60, compressionResistance: 70, stiffnessBalance: 66, dampingRatio: 0.84, jellyWater: 18, stretchScale: 0.54, globalDeform: 0.9, restitution: 0.03, friction: 0.72, waveSpeed: 28, softLayerAmount: 0.3, softLayerFraction: 0.82, plasticity: 0.7, plasticRecovery: 0, bounce: 18, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
   rubberBall: { softness: 42, compressionResistance: 91, stiffnessBalance: 84, dampingRatio: 0.22, jellyWater: 0, stretchScale: 0.3, globalDeform: 0.68, restitution: 0.66, friction: 0.48, waveSpeed: 78, softLayerAmount: 0.25, softLayerFraction: 0.45, plasticity: 0, bounce: 85, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
   waterBalloon: { softness: 53, compressionResistance: 86, stiffnessBalance: 70, dampingRatio: 0.42, jellyWater: 40, stretchScale: 0.5, globalDeform: 0.9, restitution: 0.16, friction: 0.3, waveSpeed: 43, softLayerAmount: 0.4, softLayerFraction: 0.82, plasticity: 0, bounce: 46, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
   jellyfish: { softness: 60, compressionResistance: 75, stiffnessBalance: 65, dampingRatio: 0.62, jellyWater: 43, stretchScale: 0.6, globalDeform: 0.98, restitution: 0.06, friction: 0.3, waveSpeed: 30, softLayerAmount: 0.58, softLayerFraction: 0.85, plasticity: 0, bounce: 25, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
   balloon: { softness: 57, compressionResistance: 88, stiffnessBalance: 72, dampingRatio: 0.32, jellyWater: 0, stretchScale: 0.44, globalDeform: 0.83, restitution: 0.43, friction: 0.28, waveSpeed: 63, softLayerAmount: 0.2, softLayerFraction: 0.86, plasticity: 0, bounce: 65, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
-  marshmallow: { softness: 68, compressionResistance: 65, stiffnessBalance: 65, dampingRatio: 0.8, jellyWater: 8, stretchScale: 0.38, globalDeform: 0.92, restitution: 0.06, friction: 0.55, waveSpeed: 30, softLayerAmount: 0.7, softLayerFraction: 0.82, plasticity: 0.02, bounce: 24, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
+  marshmallow: { softness: 68, compressionResistance: 65, stiffnessBalance: 65, dampingRatio: 0.8, jellyWater: 8, stretchScale: 0.38, globalDeform: 0.92, restitution: 0.06, friction: 0.55, waveSpeed: 30, softLayerAmount: 0.7, softLayerFraction: 0.82, plasticity: 0.25, plasticRecovery: 0.35, bounce: 24, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
   konjac: { softness: 40, compressionResistance: 85, stiffnessBalance: 79, dampingRatio: 0.36, jellyWater: 25, stretchScale: 0.42, globalDeform: 0.72, restitution: 0.34, friction: 0.4, waveSpeed: 58, softLayerAmount: 0.48, softLayerFraction: 0.66, plasticity: 0, bounce: 62, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
   jellyBean: { softness: 33, compressionResistance: 88, stiffnessBalance: 84, dampingRatio: 0.38, jellyWater: 16, stretchScale: 0.27, globalDeform: 0.6, restitution: 0.38, friction: 0.4, waveSpeed: 68, softLayerAmount: 0.55, softLayerFraction: 0.52, plasticity: 0, bounce: 66, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
-  mochi: { softness: 63, compressionResistance: 69, stiffnessBalance: 64, dampingRatio: 0.78, jellyWater: 24, stretchScale: 0.64, globalDeform: 0.96, restitution: 0.04, friction: 0.72, waveSpeed: 25, softLayerAmount: 0.42, softLayerFraction: 0.82, plasticity: 0.08, bounce: 20, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
+  mochi: { softness: 63, compressionResistance: 69, stiffnessBalance: 64, dampingRatio: 0.78, jellyWater: 24, stretchScale: 0.64, globalDeform: 0.96, restitution: 0.04, friction: 0.72, waveSpeed: 25, softLayerAmount: 0.42, softLayerFraction: 0.82, plasticity: 0.45, plasticRecovery: 0.12, bounce: 20, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
   soyPudding: { softness: 55, compressionResistance: 72, stiffnessBalance: 68, dampingRatio: 0.72, jellyWater: 35, stretchScale: 0.4, globalDeform: 0.9, restitution: 0.06, friction: 0.46, waveSpeed: 32, softLayerAmount: 0.7, softLayerFraction: 0.82, plasticity: 0, bounce: 25, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
   agarJelly: { softness: 34, compressionResistance: 87, stiffnessBalance: 83, dampingRatio: 0.48, jellyWater: 24, stretchScale: 0.23, globalDeform: 0.6, restitution: 0.18, friction: 0.4, waveSpeed: 62, softLayerAmount: 0.38, softLayerFraction: 0.58, plasticity: 0, bounce: 44, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
-  plushCotton: { softness: 84, compressionResistance: 62, stiffnessBalance: 60, dampingRatio: 0.8, jellyWater: 0, stretchScale: 0.34, globalDeform: 1.0, restitution: 0.06, friction: 0.67, waveSpeed: 30, softLayerAmount: 0.72, softLayerFraction: 0.8, plasticity: 0, bounce: 22, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
+  plushCotton: { softness: 84, compressionResistance: 62, stiffnessBalance: 60, dampingRatio: 0.8, jellyWater: 0, stretchScale: 0.34, globalDeform: 1.0, restitution: 0.06, friction: 0.67, waveSpeed: 30, softLayerAmount: 0.72, softLayerFraction: 0.8, plasticity: 0.12, plasticRecovery: 0.6, bounce: 22, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
   plushFirm: { softness: 66, compressionResistance: 78, stiffnessBalance: 74, dampingRatio: 0.68, jellyWater: 0, stretchScale: 0.22, globalDeform: 0.84, restitution: 0.12, friction: 0.62, waveSpeed: 45, softLayerAmount: 0.5, softLayerFraction: 0.63, plasticity: 0, bounce: 38, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
-  plushMemory: { softness: 92, compressionResistance: 55, stiffnessBalance: 55, dampingRatio: 0.96, jellyWater: 0, stretchScale: 0.28, globalDeform: 1.08, restitution: 0.02, friction: 0.74, waveSpeed: 18, softLayerAmount: 0.62, softLayerFraction: 0.82, plasticity: 0, bounce: 10, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
-  plushBeanbag: { softness: 96, compressionResistance: 48, stiffnessBalance: 50, dampingRatio: 0.9, jellyWater: 0, stretchScale: 0.44, globalDeform: 1.12, restitution: 0.02, friction: 0.8, waveSpeed: 24, softLayerAmount: 0.25, softLayerFraction: 0.88, plasticity: 0, bounce: 14, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
+  plushMemory: { softness: 92, compressionResistance: 55, stiffnessBalance: 55, dampingRatio: 0.96, jellyWater: 0, stretchScale: 0.28, globalDeform: 1.08, restitution: 0.02, friction: 0.74, waveSpeed: 18, softLayerAmount: 0.62, softLayerFraction: 0.82, plasticity: 0.55, plasticRecovery: 0.3, bounce: 10, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
+  plushBeanbag: { softness: 96, compressionResistance: 48, stiffnessBalance: 50, dampingRatio: 0.9, jellyWater: 0, stretchScale: 0.44, globalDeform: 1.12, restitution: 0.02, friction: 0.8, waveSpeed: 24, softLayerAmount: 0.25, softLayerFraction: 0.88, plasticity: 0.35, plasticRecovery: 0.08, bounce: 14, gravity: -35, effectRadius: 60, pokeForce: 1.25 },
 };
 
 const MaterialPresets = {
@@ -2224,7 +2226,7 @@ function getMaterial(colorHex = null, isToon = false) {
       // 参考站（jelly.scottsun.io）的果冻材质里有 dispersion，这里补上。
       dispersion: styleOverride.dispersion ?? (Config.dispersion == null ? 0.03 : Config.dispersion),
       attenuationDistance: styleOverride.attenuationDistance ?? Config.attenuationDistance,
-      attenuationColor: Config.attenuationColor.clone(),
+      attenuationColor: (Config.colorMode === 'solid' ? Config.solidColor : Config.attenuationColor).clone(),
       iridescence: styleOverride.iridescence ?? Config.iridescence,
       iridescenceIOR: styleOverride.iridescenceIOR ?? Config.iridescenceIOR,
       sheen: styleOverride.sheen ?? Config.sheen,
@@ -2279,7 +2281,8 @@ function buildAnimal(type) {
     let smoothMixT = mixT * mixT * (3 - 2 * mixT);
 
     let c = new THREE.Color();
-    c.lerpColors(Config.colorBody, Config.colorTop, smoothMixT);
+    if (Config.colorMode === 'solid') c.copy(Config.solidColor);
+    else c.lerpColors(Config.colorBody, Config.colorTop, smoothMixT);
     bodyCols.push(c.r, c.g, c.b);
   }
   bodyGeo.setAttribute('color', new THREE.Float32BufferAttribute(bodyCols, 3));
@@ -2665,9 +2668,13 @@ function syncAllPhysicsUI() {
   syncSlider('sliderPokeForce', 'valPokeForce', Math.round(Config.pokeForce * 100));
   syncSlider('sliderWaveSpeed', 'valWaveSpeed', Config.waveSpeed);
   syncSlider('sliderGlobalDeform', 'valGlobalDeform', Math.round(Config.globalDeform * 100));
+  syncSlider('sliderMassScale', 'valMassScale', Math.round((Config.massScale ?? 1) * 100));
+  document.getElementById('valMassScale').innerText = (Config.massScale ?? 1).toFixed(2) + '×';
   syncSlider('sliderGravity', 'valGravity', Math.round(-Config.gravity));
   syncSlider('sliderDampingRatio', 'valDampingRatio', Math.round(Config.dampingRatio * 100));
   syncSlider('sliderPlasticity', 'valPlasticity', Math.round(Config.plasticity * 100));
+  syncSlider('sliderPlasticRecovery', 'valPlasticRecovery', Math.round(Config.plasticRecovery * 100));
+  document.getElementById('valPlasticRecovery').innerText = Config.plasticRecovery.toFixed(2);
   syncSlider('sliderStretch', 'valStretch', Math.round(Config.stretchScale * 100));
   syncSlider('sliderSoftLayerAmount', 'valSoftLayerAmount', Math.round((Config.softLayerAmount == null ? 0.55 : Config.softLayerAmount) * 100));
   syncSlider('sliderSoftLayerFraction', 'valSoftLayerFraction', Math.round((Config.softLayerFraction == null ? 0.70 : Config.softLayerFraction) * 100));
@@ -2713,6 +2720,7 @@ function applyPhysicsPreset(key) {
   Config.compressionResistance = p.compressionResistance ?? 65;
   Config.dampingRatio = p.dampingRatio;
   Config.plasticity = Math.max(0, Math.min(1, p.plasticity ?? 0));
+  Config.plasticRecovery = p.plasticRecovery ?? 0;
   Config.effectRadius = p.effectRadius;
   Config.pokeForce = p.pokeForce !== undefined ? p.pokeForce : 1.6;
   Config.waveSpeed = p.waveSpeed;
@@ -2746,7 +2754,7 @@ function applyMaterialToCurrent() {
       m.ior = Config.ior;
       m.thickness = Config.thickness;
       m.attenuationDistance = Config.attenuationDistance;
-      m.attenuationColor.copy(Config.attenuationColor);
+      m.attenuationColor.copy(Config.colorMode === 'solid' ? Config.solidColor : Config.attenuationColor);
       m.iridescence = Config.iridescence;
       m.iridescenceIOR = Config.iridescenceIOR;
       m.sheen = Config.sheen;
@@ -2801,7 +2809,7 @@ function bindSlider(id, valId, configKey, isRebuild = false, transform = (v) => 
     if (valLabel) valLabel.innerText = val;
     Config[configKey] = transform(val);
     const livePhysicsKeys = ['softness', 'jellyWater', 'stiffnessBalance', 'compressionResistance',
-      'dampingRatio', 'plasticity', 'globalDeform', 'waveSpeed', 'gravity', 'softLayerAmount', 'softLayerFraction'];
+      'dampingRatio', 'plasticity', 'plasticRecovery', 'globalDeform', 'waveSpeed', 'gravity', 'softLayerAmount', 'softLayerFraction'];
     if (currentBody && livePhysicsKeys.includes(configKey)) currentBody.wakeByContact();
 
     if (configKey === 'puddingScale' || configKey === 'plateScale') {
@@ -2945,8 +2953,14 @@ bindSlider('sliderBounce', 'valBounce', 'bounce');
 bindSlider('sliderDampingRatio', 'valDampingRatio', 'dampingRatio', false, v => v / 100);
 bindSlider('sliderWaveSpeed', 'valWaveSpeed', 'waveSpeed');
 bindSlider('sliderGlobalDeform', 'valGlobalDeform', 'globalDeform', false, v => v / 100);
+bindSlider('sliderMassScale', 'valMassScale', 'massScale', false, v => v / 100);
+document.getElementById('sliderMassScale').addEventListener('input', () => {
+  document.getElementById('valMassScale').innerText = Config.massScale.toFixed(2) + '×';
+});
 bindSlider('sliderGravity', 'valGravity', 'gravity', false, v => -v);
 bindSlider('sliderPlasticity', 'valPlasticity', 'plasticity', false, v => v / 100);
+bindSlider('sliderPlasticRecovery', 'valPlasticRecovery', 'plasticRecovery', false, v => v / 100);
+document.getElementById('sliderPlasticRecovery').addEventListener('input', () => { document.getElementById('valPlasticRecovery').innerText = Config.plasticRecovery.toFixed(2); });
 // 软硬层次感（第 28 轮新增）：拖动时实时同步进求解器，
 // 不需要重建网格 —— 求解器内部会按 nodeDepth 重算每个节点的柔度倍率。
 bindSlider('sliderSoftLayerAmount', 'valSoftLayerAmount', 'softLayerAmount', false, v => v / 100);
@@ -3557,6 +3571,45 @@ if (fillingInertiaSlider) {
     }
   });
 }
+
+// Keep gradient and solid palettes separate when switching modes.
+function syncColorModeUI() {
+  const solid = Config.colorMode === 'solid';
+  document.getElementById('bodyColorMode').value = Config.colorMode;
+  document.getElementById('solidColorControls').hidden = !solid;
+  for (const id of ['colorPreset', 'colorAnimalBody', 'colorAnimalTop', 'sliderGradientPos', 'sliderGradientRange', 'randomColorBtn']) {
+    document.getElementById(id).closest('.ctrl').hidden = solid;
+  }
+  document.getElementById('solidBodyColor').value = '#' + Config.solidColor.getHexString();
+}
+function refreshBodyColorMode() {
+  syncColorModeUI();
+  loadAnimal(document.getElementById('modelSelect').value);
+  applyMaterialToCurrent();
+}
+document.getElementById('bodyColorMode').addEventListener('change', e => {
+  Config.colorMode = e.target.value;
+  refreshBodyColorMode();
+});
+document.getElementById('solidColorPreset').addEventListener('change', e => {
+  if (!e.target.value) return;
+  Config.solidColor.set(e.target.value);
+  refreshBodyColorMode();
+});
+document.getElementById('solidBodyColor').addEventListener('input', e => {
+  Config.solidColor.set(e.target.value);
+  document.getElementById('solidColorPreset').value = '';
+  refreshBodyColorMode();
+});
+document.getElementById('randomSolidColorBtn').addEventListener('click', () => {
+  // Sample a broad pastel palette rather than only shuffling the eight presets.
+  const previousHue = Config.solidColor.getHSL({}).h;
+  const hue = (previousHue + .12 + Math.random() * .76) % 1;
+  Config.solidColor.setHSL(hue, .45 + Math.random() * .3, .62 + Math.random() * .18, THREE.SRGBColorSpace);
+  document.getElementById('solidColorPreset').value = '';
+  refreshBodyColorMode();
+});
+syncColorModeUI();
 
 document.getElementById('colorAnimalBody').addEventListener('input', (e) => {
   Config.colorBody.set(e.target.value);
@@ -4203,6 +4256,8 @@ const ITEM_TINT_KEYS = {
   notes: ['mouth'], dizzy: ['highlight'], exclaim: ['anger'], dots3: ['ink'],
   blushy: ['blush'], steam: ['blush'], shine: ['highlight'],
   gloom: [], gloomPink: ['blush'], snot: ['tear'],
+  moonPin: ['highlight'], candyPin: ['blush'], leafClip: ['tear'],
+  bubbles: ['tear'], petals: ['blush'], confetti: ['mouth', 'highlight', 'tear'],
 };
 
 function styleName(kind, sid) {
@@ -4289,6 +4344,9 @@ function presetFxLayout(extras, prefix) {
     hearts:   [-24, -15],    // 左
     notes:    [24, -15],     // 右
     snot:     [0, -2.7],     // 鼻尖正中
+    bubbles:  [-26, -18],
+    petals:   [24, -15],
+    confetti: [-24, -15],
   };
   // Zzz 缩小到 0.72 并逆时针转 0.28 弧度后整串落在右太阳穴内侧，耳朵盖不住。
   const FX_EXTRA = {

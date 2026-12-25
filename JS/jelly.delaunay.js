@@ -15,7 +15,7 @@ export function buildJellyDelaunay(o) {
     profile.push([y,r]);if(i)integral+=(r*r+profile[i-1][1]**2)*Math.PI*H/512;
   }
   if(!(R>0&&H>0))throw new Error('Delaunay requires a finite positive body profile');
-  const target=Math.max(600,Math.min(1000,o.nodeTarget??780));
+  const target=Math.max(240,Math.min(3200,o.nodeTarget??800));
   // Boundary consumes a larger fraction than a periodic volume packing.
   const spacing=Math.cbrt(integral/target)*1.27;
   const points=[],surfaceFlags=[];
@@ -37,14 +37,16 @@ export function buildJellyDelaunay(o) {
   for(let i=1;i<profile.length;i++){arc+=Math.hypot(profile[i][0]-profile[i-1][0],profile[i][1]-profile[i-1][1]);arcs.push(arc);}
   const rings=Math.max(3,Math.round(arc/(spacing*.88)));
   for(let ring=1;ring<=rings;ring++){
-    const wanted=arc*ring/rings;let j=1;while(arcs[j]<wanted)j++;
+    const wanted=arc*ring/rings;let j=1;while(j<arcs.length-1 && arcs[j]<wanted)j++;
     const t=(wanted-arcs[j-1])/(arcs[j]-arcs[j-1]);
     const y=profile[j-1][0]+(profile[j][0]-profile[j-1][0])*t,r=radiusAt(y);
     if(r<spacing*.25){if(ring===rings)add(0,top,0,true);continue;}
     const count=Math.max(6,Math.round(2*Math.PI*r/spacing));
     for(let i=0;i<count;i++){
-      const a=2*Math.PI*(i/count+ring*.38196601125);
-      add(r*Math.cos(a),y,r*Math.sin(a),true);
+      const a=2*Math.PI*((i + (ring % 2) * .5 + .035*Math.sin(i*2.399+ring*1.618))/count);
+      const yy = ring === rings ? y : Math.max(bottom,Math.min(top,y + spacing*.025*Math.sin(i*1.71+ring*2.13)));
+      const rr = radiusAt(yy);
+      add(rr*Math.cos(a),yy,rr*Math.sin(a),true);
     }
     if(ring===rings){
       // Closed flat cap profiles need an actual filled disc, too.

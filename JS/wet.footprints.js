@@ -151,8 +151,8 @@ export class WetFootprints {
     const cfg = this.config;
     if (cfg.wetColorMode === 'custom') return this.tint.set(cfg.wetColor || '#a9c9d1');
     // Pale tinted moisture, not opaque juice: body 80%, topping 20%.
-    this.tint.copy(cfg.colorBody?.isColor ? cfg.colorBody : new THREE.Color('#fff8f0'));
-    if (cfg.colorTop?.isColor) this.tint.lerp(cfg.colorTop, .2);
+    this.tint.copy(cfg.colorMode === 'solid' && cfg.solidColor?.isColor ? cfg.solidColor : (cfg.colorBody?.isColor ? cfg.colorBody : new THREE.Color('#fff8f0')));
+    if (cfg.colorMode !== 'solid' && cfg.colorTop?.isColor) this.tint.lerp(cfg.colorTop, .2);
     this.tint.getHSL(this.hsl);
     this.tint.setHSL(this.hsl.h, Math.min(.28, this.hsl.s * .4), .72);
     return this.tint;

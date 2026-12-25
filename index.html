@@ -216,6 +216,11 @@
               <option value="free" data-i18n="state_free">自由 (可拖拽/掉落)</option>
             </select>
           </div>
+
+          <div class="ctrl" style="display:flex;flex-direction:row;align-items:center;justify-content:space-between;">
+            <label for="togglePlateGlue" data-i18n="plate_glue">粘住盘子</label>
+            <label class="toggle-switch"><input type="checkbox" id="togglePlateGlue"><span class="toggle-slider"></span></label>
+          </div>
         </div>
       </details>
 
@@ -586,6 +591,13 @@
           </div>
 
           <div class="ctrl">
+            <label for="sliderMassScale" data-i18n="phys_mass">重量（相对质量）</label>
+            <span id="valMassScale">1.00×</span>
+            <input type="range" id="sliderMassScale" min="25" max="400" step="5" value="100">
+            <small data-i18n="phys_mass_hint">1× 为标准重量。越重，揪起时越下垂，同样的力更难带动；不改变自由落体加速度。</small>
+          </div>
+
+          <div class="ctrl">
             <label data-i18n="gravity">重力</label>
             <span id="valGravity">35</span>
             <input type="range" id="sliderGravity" min="0" max="100" value="35">
@@ -595,6 +607,13 @@
             <label data-i18n="plasticity">塑性 (永久形变)</label>
             <span id="valPlasticity">0</span>
             <input type="range" id="sliderPlasticity" min="0" max="100" value="0">
+          </div>
+
+          <div class="ctrl">
+            <label for="sliderPlasticRecovery" data-i18n="plastic_recovery">塑性恢复速度</label>
+            <span id="valPlasticRecovery">0.00</span>
+            <input type="range" id="sliderPlasticRecovery" min="0" max="300" value="0">
+            <small data-i18n="plastic_recovery_hint">0 保留塑性变形；越高，越快恢复原形。</small>
           </div>
 
           <div class="ctrl">
@@ -613,10 +632,6 @@
           <details class="ui-subgroup">
         <summary><i class="fa-solid fa-hand-pointer"></i> <span data-i18n="group_grab">抓取与拍打</span></summary>
         <div class="ui-group-content">
-          <div class="ctrl" style="display:flex;flex-direction:row;align-items:center;justify-content:space-between;">
-            <label for="togglePlateGlue" data-i18n="plate_glue">粘住盘子</label>
-            <label class="toggle-switch"><input type="checkbox" id="togglePlateGlue"><span class="toggle-slider"></span></label>
-          </div>
           <div class="ctrl" id="stretchRow">
             <label data-i18n="phys_stretch">拉扯形变程度</label>
             <span id="valStretch">75</span>
@@ -892,6 +907,28 @@
           <details class="ui-subgroup">
         <summary><i class="fa-solid fa-palette"></i> <span data-i18n="group_color">颜色与渐变</span></summary>
         <div class="ui-group-content">
+          <div class="ctrl">
+            <label for="bodyColorMode" data-i18n="body_color_mode">主体配色模式</label>
+            <select id="bodyColorMode"><option value="gradient" data-i18n="body_color_gradient">渐变色</option><option value="solid" data-i18n="body_color_solid">纯色</option></select>
+          </div>
+          <div id="solidColorControls" hidden>
+            <div class="ctrl">
+              <label for="solidColorPreset" data-i18n="solid_color_preset">纯色预设</label>
+              <select id="solidColorPreset">
+                <option value="" data-i18n="preset_custom">-- 自定义 --</option>
+                <option value="#FFAAC4" data-i18n="solid_pink">草莓粉</option>
+                <option value="#FFF1D6" data-i18n="solid_cream">奶油白</option>
+                <option value="#FFE066" data-i18n="solid_yellow">柠檬黄</option>
+                <option value="#FFB36B" data-i18n="solid_orange">蜜桃橙</option>
+                <option value="#8DDDC3" data-i18n="solid_mint">薄荷绿</option>
+                <option value="#91CFFF" data-i18n="solid_blue">晴空蓝</option>
+                <option value="#BBA0E8" data-i18n="solid_purple">香芋紫</option>
+                <option value="#C39773" data-i18n="solid_brown">奶茶棕</option>
+              </select>
+            </div>
+            <div class="ctrl"><label for="solidBodyColor" data-i18n="solid_color_custom">自定义纯色</label><input type="color" id="solidBodyColor" value="#FFAAC4"></div>
+            <div class="ctrl"><button type="button" class="mini-btn" id="randomSolidColorBtn" style="width:100%;padding:8px;font-size:12px;"><i class="fa-solid fa-shuffle"></i> <span data-i18n="solid_color_random">随机纯色</span></button></div>
+          </div>
           <div class="ctrl">
             <label data-i18n="color_preset">颜色预设</label>
             <select id="colorPreset">

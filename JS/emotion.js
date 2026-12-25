@@ -337,6 +337,10 @@ export const EYE_STYLES = [
   { id: 'flat',     names: names('一字眼', '一字眼', 'Flat Line') },
   { id: 'slash',    names: names('斜线眼', '斜線眼', 'Slash') },
   { id: 'blank',    names: names('呆滞眼', '呆滯眼', 'Blank Stare') },
+  { id: 'peachRound', names: names('圆圆大眼', '圓圓大眼', 'Round Wide Eyes') },
+  { id: 'diamond', names: names('圆角方瞳', '圓角方瞳', 'Rounded Square Eyes') },
+  { id: 'jelly', names: names('糯糯眼', '糯糯眼', 'Mochi Eyes') },
+  { id: 'comet', names: names('弯弯豆眼', '彎彎豆眼', 'Curved Bean Eyes') },
 ];
 
 /** 自身就是闭合造型的眼型，不参与眨眼动画 */
@@ -646,6 +650,254 @@ function inkEye(ctx, o, rnd, opts = {}) {
   ctx.restore();
 
   drawHighlight(ctx, cx, cy, rx, ry, o);
+}
+
+/* ---------------- 原创萌系追加绘制（共用既有眨眼 / 配色 / 图层） ---------------- */
+function crescentPath(ctx, x, y, r) {
+  ctx.moveTo(x + r * 0.5, y - r * 0.88);
+  ctx.bezierCurveTo(x - r * 1.4, y - r, x - r * 1.4, y + r, x + r * 0.5, y + r * 0.88);
+  ctx.bezierCurveTo(x - r * 0.38, y + r * 0.4, x - r * 0.38, y - r * 0.4, x + r * 0.5, y - r * 0.88);
+  ctx.closePath();
+}
+
+function eyeKawaii(ctx, o, style) {
+  const rx = o.rx, ry = o.ry;
+  ctx.save();
+  ctx.fillStyle = o.eye;
+  ctx.beginPath();
+  if (style === 'peachRound') {
+    // A full, soft oval instead of a hollow crescent silhouette.
+    ctx.moveTo(0, -ry * .94);
+    ctx.bezierCurveTo(rx * 1.28, -ry * .94, rx * 1.22, ry * .85, 0, ry);
+    ctx.bezierCurveTo(-rx * 1.22, ry * .85, -rx * 1.28, -ry * .94, 0, -ry * .94);
+  } else if (style === 'diamond') {
+    // A visibly squat rounded square, distinct from the tall round eyes.
+    roundRectPath(ctx,-rx*1.1,-ry*.68,rx*2.2,ry*1.36,Math.min(rx,ry)*.47);
+  } else if (style === 'jelly') {
+    // Retain the original squat mochi silhouette: a broad dome and full,
+    // shallow lower edge make the face look plump rather than wide-eyed.
+    ctx.moveTo(-rx, ry * 0.5);
+    ctx.bezierCurveTo(-rx * 1.05, -ry * 1.15, rx * 1.05, -ry * 1.15, rx, ry * 0.5);
+    ctx.bezierCurveTo(rx * 0.5, ry * 0.95, -rx * 0.5, ry * 0.95, -rx, ry * 0.5);
+  } else {
+    // Broad slanted bean with a soft upper indentation and a plump lower lid.
+    ctx.moveTo(-rx*1.08,-ry*.12);
+    ctx.bezierCurveTo(-rx*1.08,-ry*.76,-rx*.35,-ry*.78,rx*.12,-ry*.40);
+    ctx.bezierCurveTo(rx*.65,-ry*.10,rx*.80,-ry*.85,rx*1.03,-ry*.45);
+    ctx.bezierCurveTo(rx*1.46,ry*.42,rx*.48,ry*.86,-rx*.23,ry*.75);
+    ctx.bezierCurveTo(-rx*.84,ry*.66,-rx*1.08,ry*.28,-rx*1.08,-ry*.12);
+  }
+  ctx.closePath();
+  ctx.fill();
+  // 高光统一走现有开关、大小和图案，并裁在眼睛轮廓内。
+  ctx.clip();
+  withReliefTag(.5, false, () => drawHighlight(ctx, 0, 0, rx * 0.8, ry * 0.8, o));
+  ctx.restore();
+}
+
+function browKawaii(ctx, o, style, rnd) {
+  const c = withAlpha(o.ink, 0.85);
+  if (style === 'beanBrow') {
+    ctx.beginPath();
+    ctx.moveTo(-3.4, 0.5);
+    ctx.bezierCurveTo(-4.6, -2.4, 2.7, -3.3, 3.5, -0.8);
+    ctx.bezierCurveTo(3.7, 0.9, -2.4, 1.5, -3.4, 0.5);
+    ctx.fillStyle = c; ctx.fill();
+  } else if (style === 'splitBrow') {
+    chalkArc(ctx, quadPts({ x: -4.8, y: 0.8 }, { x: -2.8, y: -1.8 }, { x: -0.7, y: -1.1 }), 1.6, c, rnd);
+    chalkArc(ctx, [{ x: 1.5, y: -0.7 }, { x: 4.1, y: 0.4 }], 1.2, c, rnd);
+  } else {
+    chalkArc(ctx, quadPts({ x: -4.4, y: 0.8 }, { x: -1.2, y: -2.4 }, { x: 3.9, y: -0.2 }), 1.25, c, rnd);
+    chalkArc(ctx, quadPts({ x: 0.4, y: -0.7 }, { x: 1.1, y: -3.2 }, { x: 3.2, y: -3.0 }), 1.1, c, rnd);
+  }
+}
+
+// Small stylized mouths only: no imposed animal nose or realistic muzzle.
+function mouthAnimal(ctx, o, style) {
+  ctx.save();
+  const stroke = (points, width=1.05) => chalk(ctx, points, width, o.mouth, o.rnd, {jitter:.06});
+  const arc = (ax,ay,bx,by,cx,cy) => quadPts({x:ax,y:ay},{x:bx,y:by},{x:cx,y:cy},14);
+  if (style === 'kittenMew' || style === 'puppyPant') {
+    if (style === 'puppyPant') {
+      ctx.beginPath();ctx.moveTo(-1.55,.9);ctx.lineTo(1.55,.9);
+      ctx.bezierCurveTo(1.6,5.4,-1.6,5.4,-1.55,.9);ctx.closePath();
+      ctx.fillStyle=o.tongue;withReliefTag(.85,false,()=>ctx.fill());
+      // Separate the soft tongue rim from its finer, shallow center groove.
+      ctx.strokeStyle=withAlpha(shade(o.tongue,-.28),.9);ctx.lineWidth=.48;
+      withReliefTag(.65,false,()=>ctx.stroke());
+      ctx.beginPath();ctx.moveTo(0,1.75);
+      ctx.quadraticCurveTo(.05,2.25,0,2.75);
+      ctx.strokeStyle=withAlpha(shade(o.tongue,-.20),.65);
+      ctx.lineWidth=.20;ctx.lineCap='round';
+      withReliefTag(.36,false,()=>ctx.stroke());
+    } else {
+      ctx.beginPath();ctx.moveTo(-2,.9);ctx.quadraticCurveTo(0,5,2,.9);
+      ctx.closePath();ctx.fillStyle=shade(o.mouth,-.35);ctx.fill();
+    }
+    stroke(arc(-3.4,.1,-1.9,2.6,0,.2));
+    stroke(arc(0,.2,1.9,2.6,3.4,.1));
+  } else if (style === 'lopBunnyMouth') {
+    ctx.fillStyle='#fffaf6';roundRectPath(ctx,-1.35,.8,2.7,2.4,.85);withReliefTag(.92,false,()=>ctx.fill());
+    ctx.strokeStyle=withAlpha(o.mouth,.6);ctx.lineWidth=.45;
+    ctx.beginPath();ctx.moveTo(0,1.5);ctx.lineTo(0,2.7);ctx.stroke();
+    stroke(arc(-3,.1,-1.6,2.1,0,.35));stroke(arc(0,.35,1.6,2.1,3,.1));
+  } else if (style === 'bearMuzzle') {
+    stroke([{x:0,y:-.65},{x:0,y:1.05}],.9);
+    stroke(arc(-3,1.1,-1.3,3.0,0,1.05));stroke(arc(0,1.05,1.3,3.0,3,1.1));
+  } else if (style === 'hamsterNibble') {
+    // Two incisors share a hidden upper root, with a short recessed seam.
+    roundRectPath(ctx,-1.30,.62,2.60,2.05,.65);
+    ctx.fillStyle='#fffaf6';withReliefTag(.92,false,()=>ctx.fill());
+    ctx.strokeStyle=withAlpha(o.mouth,.65);ctx.lineWidth=.36;
+    withReliefTag(.2,false,()=>ctx.stroke());
+    ctx.beginPath();ctx.moveTo(0,1.22);ctx.lineTo(0,2.22);
+    withReliefTag(.2,false,()=>ctx.stroke());
+    // Paint the lip last so the teeth emerge from it, not float between lobes.
+    stroke(arc(-3.5,.1,-2.2,2.05,0,.70),.95);
+    stroke(arc(0,.70,2.2,2.05,3.5,.1),.95);
+  } else {
+    // A rounded canine tucked behind the right lip; only its lower tip shows.
+    roundRectPath(ctx,1.35,.78,1.25,1.55,.60);
+    ctx.fillStyle='#fffaf6';withReliefTag(.92,false,()=>ctx.fill());
+    ctx.strokeStyle=withAlpha(o.mouth,.65);ctx.lineWidth=.35;
+    withReliefTag(.2,false,()=>ctx.stroke());
+    stroke(arc(-3.7,-.2,-2.1,2.6,0,.4));
+    stroke(arc(0,.4,2.1,2.6,3.7,-.2));
+  }
+  ctx.restore();
+}
+
+function mouthKawaii(ctx, o, style) {
+  ctx.save();
+  if (style === 'whistle') {
+    // Tiny pursed lips: one continuous rounded outline, with the opening
+    // centered inside it. No detached side dot or angular zigzag lip line.
+    ctx.beginPath();
+    ctx.moveTo(-1.9, 0.9);
+    ctx.bezierCurveTo(-2.6, -0.4, -0.9, -1.2, 0, -0.65);
+    ctx.bezierCurveTo(1.2, -1.0, 2.3, -0.1, 1.9, 1.05);
+    ctx.bezierCurveTo(1.6, 2.6, -1.35, 2.7, -1.9, 0.9);
+    ctx.closePath();
+    ctx.fillStyle = shade(o.mouth, 0.32); withReliefTag(.72,false,()=>ctx.fill());
+    ctx.strokeStyle = o.mouth; ctx.lineWidth = 0.65;
+    ctx.lineJoin = 'round'; withReliefTag(.72, false, () => ctx.stroke());
+    ctx.beginPath(); ctx.ellipse(0.15, 0.8, 0.68, 0.85, 0, 0, TAU);
+    ctx.fillStyle = shade(o.mouth, -0.35); withReliefTag(.06,false,()=>ctx.fill());
+  } else {
+    ctx.beginPath();
+    if (style === 'bean') {
+      ctx.moveTo(-3.0, 1.2);
+      ctx.bezierCurveTo(-3.0,-.6,-.8,-.5,.2,.15);
+      ctx.bezierCurveTo(1.4,-.45,3.1,.1,3.0,1.6);
+      ctx.bezierCurveTo(2.8,4.4,-3.0,4.4,-3.0,1.2);
+    } else {
+      ctx.moveTo(-3.0, .25);
+      ctx.bezierCurveTo(-1.5,.65,1.5,.65,3.0,.25);
+      ctx.bezierCurveTo(4.8,-.05,4.35,2.8,2.5,3.8);
+      ctx.bezierCurveTo(.9,4.8,-.9,4.8,-2.5,3.8);
+      ctx.bezierCurveTo(-4.35,2.8,-4.8,-.05,-3.0,.25);
+    }
+    ctx.closePath(); ctx.fillStyle = shade(o.mouth, -0.48); withReliefTag(.06,false,()=>ctx.fill());
+    ctx.save(); ctx.clip();
+    ctx.beginPath(); ctx.ellipse(0, 4.2, 2.7, 1.4, 0, 0, TAU);
+    ctx.fillStyle = o.tongue; withReliefTag(.85,false,()=>ctx.fill());
+    if (style !== 'bean') {
+      ctx.beginPath();
+      if (style === 'fangSmile') {
+        roundRectPath(ctx, 1.0, -.3, 1.7, 2.3, .8);
+      } else {
+        roundRectPath(ctx, -1.8, -0.5, 3.6, 2.6, 0.9);
+      }
+      ctx.closePath(); ctx.fillStyle = '#FFFFFF'; withReliefTag(.92,false,()=>ctx.fill());
+      if (style === 'bunnyTooth') {
+        ctx.beginPath(); ctx.moveTo(0, 0.4); ctx.lineTo(0, 1.7);
+        ctx.strokeStyle = withAlpha(o.mouth, 0.7); ctx.lineWidth = 0.38; ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function blushKawaii(ctx, o, style, x, y, bs, a) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(bs, bs);
+  const c = withAlpha(o.blush, clamp(0.45 + 0.3 * a, 0, 0.92));
+  ctx.fillStyle = c; ctx.strokeStyle = c; ctx.lineCap = 'round';
+  if (style === 'freckles') {
+    for (const [dx, dy, r] of [[-4, 0, 0.8], [-1.5, -1.5, 0.65], [1.2, 1, 0.85], [3.9, -1, 0.65]]) {
+      ctx.beginPath(); ctx.arc(dx, dy, r, 0, TAU); ctx.fill();
+    }
+    ctx.beginPath(); starPath(ctx, 0.1, -2.5, 1.2); ctx.fill();
+  } else if (style === 'sakura') {
+    for (let i = 0; i < 5; i++) {
+      ctx.save(); ctx.rotate(i * TAU / 5);
+      ctx.beginPath(); ctx.moveTo(0, 0.3);
+      ctx.bezierCurveTo(-3.3, -1.2, -2.3, -5, 0, -3.5);
+      ctx.bezierCurveTo(2.3, -5, 3.3, -1.2, 0, 0.3); ctx.fill(); ctx.restore();
+    }
+    ctx.beginPath(); ctx.arc(0, 0, 0.8, 0, TAU); ctx.fillStyle = withAlpha('#FFFFFF', 0.75); ctx.fill();
+  } else {
+    ctx.lineWidth = 1.1;
+    for (const dx of [-3.3, 0, 3.3]) {
+      ctx.beginPath(); ctx.moveTo(dx - 0.95, -1.5); ctx.lineTo(dx + 0.95, 1.5);
+      ctx.moveTo(dx + 0.95, -1.5); ctx.lineTo(dx - 0.95, 1.5); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function accessoryKawaii(ctx, o, style, cx, scale) {
+  ctx.save(); ctx.translate(cx, L.eyeY); ctx.scale(scale * 1.35, scale * 1.35);
+  if (style === 'moonPin') {
+    iconShape(ctx, () => crescentPath(ctx, -0.5, 0, 3.9), o.highlight, 0.48);
+    iconShape(ctx, () => starPath(ctx, 3.2, 1.5, 1.5), mixHex(o.highlight, o.blush, 0.25), 0.38);
+  } else if (style === 'candyPin') {
+    for (const side of [-1, 1]) iconShape(ctx, () => {
+      ctx.moveTo(side * 1.8, 0); ctx.lineTo(side * 4.8, -2.3);
+      ctx.quadraticCurveTo(side * 4.0, 0, side * 4.8, 2.3); ctx.closePath();
+    }, shade(o.blush, 0.25), 0.48);
+    iconShape(ctx, () => roundRectPath(ctx, -2.5, -2, 5, 4, 1.1), o.blush, 0.5);
+    ctx.beginPath(); ctx.moveTo(-0.9, -1.5); ctx.lineTo(0.9, 1.5);
+    ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 0.8; ctx.stroke();
+  } else {
+    for (const side of [-1, 1]) {
+      iconShape(ctx, () => {
+        ctx.moveTo(0, 1.8); ctx.quadraticCurveTo(side * 6, 0.5, side * 3.7, -3.8);
+        ctx.quadraticCurveTo(side * 0.4, -3.5, 0, 1.8);
+      }, o.tear, 0.48);
+      ctx.beginPath(); ctx.moveTo(0, 1.6); ctx.lineTo(side * 2.9, -2.4);
+      ctx.strokeStyle = shade(o.tear, -0.32); ctx.lineWidth = 0.45; ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
+function decoKawaii(ctx, o, style) {
+  ctx.save(); ctx.translate(80, 25);
+  if (style === 'bubbles') {
+    for (const [x, y, r] of [[-2, 1, 2.7], [2.7, -3, 1.7], [3.3, 3.3, 0.9]]) {
+      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU);
+      ctx.fillStyle = withAlpha(o.tear, 0.23); ctx.fill();
+      ctx.strokeStyle = o.tear; ctx.lineWidth = 0.65; ctx.stroke();
+      ctx.beginPath(); ctx.arc(x - r * 0.2, y - r * 0.15, r * 0.55, Math.PI * 1.05, Math.PI * 1.55);
+      ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 0.55; ctx.stroke();
+    }
+  } else if (style === 'petals') {
+    for (const [x, y, r] of [[-3, -2, -0.4], [2.7, 0.2, 0.7], [-0.7, 4.0, 1.7]]) {
+      ctx.save(); ctx.translate(x, y); ctx.rotate(r);
+      iconShape(ctx, () => {
+        ctx.moveTo(0, 2.2); ctx.bezierCurveTo(-4, -0.4, -1.8, -3.7, 0, -1.8);
+        ctx.bezierCurveTo(1.8, -3.7, 3.7, -0.1, 0, 2.2);
+      }, o.blush, 0.38); ctx.restore();
+    }
+  } else {
+    for (const [x, y, r, c] of [[-3.7, -2, -0.5, o.mouth], [2.8, -3, 0.6, o.tear], [3.7, 2.5, -0.3, o.highlight], [-2.3, 3, 0.7, o.tear]]) {
+      ctx.save(); ctx.translate(x, y); ctx.rotate(r);
+      iconShape(ctx, () => { ctx.rect(-0.7, -1.4, 1.4, 2.8); }, c, 0.32); ctx.restore();
+    }
+    iconShape(ctx, () => starPath(ctx, 0, 0, 1.5), o.highlight, 0.3);
+  }
+  ctx.restore();
 }
 
 /* ---------- 各眼型 ---------- */
@@ -1244,6 +1496,8 @@ function drawOneEye(ctx, o, style, blink) {
 
 function drawOneEyeImpl(ctx, o, style, blink) {
   switch (style) {
+    case 'peachRound': case 'diamond': case 'jelly': case 'comet':
+      eyeKawaii(ctx, o, style); break;
     case 'soft':     eyeSoft(ctx, o, o.rnd); break;
     case 'sparkle':  eyeSparkle(ctx, o, o.rnd); break;
     case 'bubble':   eyeBubble(ctx, o, o.rnd); break;
@@ -1395,6 +1649,9 @@ export const BROW_STYLES = [
   { id: 'outerUp', names: names('外挑眉', '外挑眉', 'Outer up') },
   { id: 'innerUp', names: names('内挑眉', '內挑眉', 'Inner up') },
   { id: 'oneAngry', names: names('单边怒眉', '單邊怒眉', 'Angry (one)') },
+  { id: 'beanBrow', names: names('糯米眉', '糯米眉', 'Rice Brows') },
+  { id: 'splitBrow', names: names('双节眉', '雙節眉', 'Split Brows') },
+  { id: 'sproutBrow', names: names('嫩芽眉', '嫩芽眉', 'Sprout Brows') },
 ];
 
 function drawBrows(ctx, o, style, rnd) {
@@ -1411,6 +1668,11 @@ function drawBrows(ctx, o, style, rnd) {
 
     let pts;
     let bw = 1.3;
+    if (['beanBrow', 'splitBrow', 'sproutBrow'].includes(style)) {
+      withReliefTag(0.2, false, () => browKawaii(ctx, o, style, rnd));
+      ctx.restore();
+      continue;
+    }
     if (style === 'soft') {
       pts = quadPts({ x: -5.2, y: 1.0 }, { x: 0, y: -1.4 }, { x: 5.2, y: 0.6 }, 12);
     } else if (style === 'sad' || style === 'sadOne') {
@@ -1500,6 +1762,16 @@ export const MOUTH_STYLES = [
   { id: 'dot',    names: names('小点嘴', '小點嘴', 'Tiny Dot') },
   { id: 'wavyOpen', names: names('波浪张嘴', '波浪張嘴', 'Wavy Open'), cat: 'fun' },
   { id: 'pout',   names: names('撅嘴', '撅嘴', 'Pout'), cat: 'fun' },
+  { id: 'fangSmile', names: names('小虎牙笑', '小虎牙笑', 'Tiny Fang') },
+  { id: 'bunnyTooth', names: names('兔牙笑', '兔牙笑', 'Bunny Tooth') },
+  { id: 'bean', names: names('豆豆张嘴', '豆豆張嘴', 'Bean Mouth') },
+  { id: 'whistle', names: names('吹口哨', '吹口哨', 'Whistle') },
+  { id: 'kittenMew', names: names('猫咪小口', '貓咪小口', 'Kitten Mew'), cat: 'fun' },
+  { id: 'lopBunnyMouth', names: names('垂耳兔嘴', '垂耳兔嘴', 'Lop Bunny'), cat: 'fun' },
+  { id: 'puppyPant', names: names('狗狗吐舌', '狗狗吐舌', 'Puppy Pant'), cat: 'fun' },
+  { id: 'bearMuzzle', names: names('小熊嘴', '小熊嘴', 'Bear Smile'), cat: 'fun' },
+  { id: 'hamsterNibble', names: names('仓鼠啃啃', '倉鼠啃啃', 'Hamster Nibble'), cat: 'fun' },
+  { id: 'foxSmile', names: names('小狐狸嘴', '小狐狸嘴', 'Fox Smile'), cat: 'fun' },
 ];
 
 function openMouthFill(ctx, w, h, color) {
@@ -1568,6 +1840,11 @@ function drawMouthByStyle(ctx, o, style) {
   ctx.save();
   ctx.scale(K, K);
   switch (style) {
+    case 'kittenMew': case 'lopBunnyMouth': case 'puppyPant':
+    case 'bearMuzzle': case 'hamsterNibble': case 'foxSmile':
+      mouthAnimal(ctx, o, style); break;
+    case 'fangSmile': case 'bunnyTooth': case 'bean': case 'whistle':
+      mouthKawaii(ctx, o, style); break;
     case 'w': {
       // 猫嘴：两段圆弧更短更圆，中央的翘点小而软（lineCap round + 细 taper）
       const w = 3.0, h = 1.7;
@@ -1926,6 +2203,11 @@ function drawBlush(ctx, o, amount, rnd) {
     const x = L.cx + side * L.blushDX;
     const y = L.blushY;
 
+    if (['freckles', 'sakura', 'stitch'].includes(style)) {
+      blushKawaii(ctx, o, style, x, y, bs, a);
+      continue;
+    }
+
     // 横向晕开：一片扁长的柔和粉色
     if (style === 'spread') {
       ctx.save();
@@ -1977,14 +2259,14 @@ function drawBlush(ctx, o, amount, rnd) {
       ctx.save();
       ctx.strokeStyle = withAlpha(shade(o.blush, -0.18), clamp(0.55 + 0.25 * a, 0, 0.9));
       ctx.lineCap = 'round';
-      ctx.lineWidth = 0.90;
+      ctx.lineWidth = 1.45 * bs;
       ctx.beginPath();
       for (let i = 0; i <= 60; i++) {
         const t = i / 60;
         const ang = t * Math.PI * 4.2;
-        const r = t * L.blushRX * 0.86 * bs;
+        const r = t * L.blushRY * 1.45 * bs;
         const px = x + Math.cos(ang) * r;
-        const py = y + Math.sin(ang) * r * 0.78;
+        const py = y + Math.sin(ang) * r;
         if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       }
       ctx.stroke();
@@ -2135,6 +2417,9 @@ export const BLUSH_STYLES = [
   { id: 'grid',   names: names('井字格', '井字格', 'Grid') },
   { id: 'redwhite', names: names('红晕白斜线', '紅暈白斜線', 'Blush + white lines') },
   { id: 'none',   names: names('不要腮红', '不要腮紅', 'None') },
+  { id: 'freckles', names: names('星屑雀斑', '星屑雀斑', 'Stardust Freckles') },
+  { id: 'sakura', names: names('樱花腮红', '櫻花腮紅', 'Blossom Blush') },
+  { id: 'stitch', names: names('交叉绣腮红', '交叉繡腮紅', 'Cross Stitch') },
 ];
 
 /* =========================================================
@@ -2223,6 +2508,8 @@ function drawGlasses(ctx, o, rnd) {
 /* ---------------- 配饰 / 特效：每个实例独立 ID ---------------- */
 
 const ITEM_TINT = {
+  moonPin: ['highlight'], candyPin: ['blush'], leafClip: ['tear'],
+  bubbles: ['tear'], petals: ['blush'], confetti: ['mouth', 'highlight', 'tear'],
   bow: ['blush'], flower: ['blush', 'mouth'], star: ['eye', 'highlight'],
   drop: ['tear'], sprout: ['blush'], cherry: ['blush'], ribbon: ['blush'],
   cloud: [],
@@ -2859,6 +3146,8 @@ function drawAccessories(ctx, o, items, rnd) {
 
   for (const it of list) {
     switch (it.sid) {
+      case 'moonPin': case 'candyPin': case 'leafClip':
+        withItem(it, ctx => accessoryKawaii(ctx, o, it.sid, cx, accScale)); break;
       case 'bow': withItem(it, ctx => {
         // 蝴蝶结：两个圆润的环 + 中间方结 + 下摆（参考图蝴蝶结那格）
         const c = mixHex(o.blush, '#F2A0B4', 0.55);
@@ -3158,6 +3447,7 @@ const FX_BOOST = 1.08;
  * 不会因为绕着脸中心转而被甩到别的地方。
  */
 const ACC_ANCHOR = {
+  moonPin: [50, 49.3], candyPin: [50, 49.3], leafClip: [50, 49.3],
   bow:      [50.0, 49.3],
   flower:   [50.0, 49.3],
   star:     [50.0, 49.3],
@@ -3175,6 +3465,7 @@ const ACC_ANCHOR = {
 
 /** 每个特效在 100 单位画布里的「自然重心」；新建实例以表情中心为原点 */
 const FX_ANCHOR = {
+  bubbles: [80, 25], petals: [80, 25], confetti: [80, 25],
   anger:    [78.6, 23.2],
   sweat:    [79.0, 24.2],
   tears:    [81.0, 25.0],
@@ -3251,6 +3542,8 @@ function drawExtras(ctx, o, items, rnd, bandMode = 'all') {
   };
   for (const it of list) {
     switch (it.sid) {
+      case 'bubbles': case 'petals': case 'confetti':
+        withItem(it, () => decoKawaii(ctx, o, it.sid)); break;
       case 'anger':    withItem(it, () => decoAnger(ctx, o, rnd)); break;
       case 'sweat':    withItem(it, () => decoSweat(ctx, o, rnd)); break;
       case 'tears':    withItem(it, () => decoTears(ctx, o, rnd)); break;
@@ -3353,6 +3646,9 @@ export const ACCESSORY_STYLES = [
   { id: 'eyepatch', names: names('眼罩', '眼罩', 'Eyepatch') },
   { id: 'gauze',    names: names('敷料垫', '敷料墊', 'Gauze Pad') },
   { id: 'medpatch', names: names('医用眼罩', '醫用眼罩', 'Medical Patch') },
+  { id: 'moonPin', names: names('月牙发夹', '月牙髮夾', 'Moon Pin') },
+  { id: 'candyPin', names: names('糖果发夹', '糖果髮夾', 'Candy Pin') },
+  { id: 'leafClip', names: names('双叶发夹', '雙葉髮夾', 'Leaf Clip') },
 ];
 
 export const PATTERN_STYLES = [
@@ -3387,6 +3683,9 @@ export const EXTRA_STYLES = [
   { id: 'gloom',    names: names('紫色阴影', '紫色陰影', 'Gloom') },
   { id: 'gloomPink',names: names('粉色阴影', '粉色陰影', 'Pink Gloom') },
   { id: 'snot',     names: names('流鼻涕', '流鼻涕', 'Runny Nose') },
+  { id: 'bubbles', names: names('泡泡漂浮', '泡泡漂浮', 'Floating Bubbles') },
+  { id: 'petals', names: names('落花瓣', '落花瓣', 'Drifting Petals') },
+  { id: 'confetti', names: names('彩纸庆祝', '彩紙慶祝', 'Confetti') },
 ];
 
 /* =========================================================
@@ -3518,6 +3817,24 @@ export const EXPRESSION_PRESETS = [
   { id: 'mocking',     names: names('嘲讽', '嘲諷', 'Mocking'),           eyes: 'half',      mouth: 'teeth',      brows: 'oneSide', blush: 0.45, extras: ['notes'] , cat: 'fun' },
   { id: 'sheepish',    names: names('讪笑', '訕笑', 'Sheepish'),          eyes: 'half',      mouth: 'w',          brows: 'sadOne',  blush: 0.80, extras: ['sweat', 'blushy'] , cat: 'fun' },
 
+  // 原创通用萌系：月光 / 晶糖 / 糯团 / 彗星四组，不依赖角色素材。
+  { id: 'moonMochiFace', names: names('月光糯糯', '月光糯糯', 'Moonlit Mochi'), eyes: 'peachRound', mouth: 'bean', brows: 'beanBrow', blush: 0.70, extras: ["bubbles"], cat: 'basic' },
+  { id: 'crystalWish', names: names('晶晶许愿', '晶晶許願', 'Crystal Wish'), eyes: 'diamond', mouth: 'bunnyTooth', brows: 'sproutBrow', blush: 0.70, extras: ["confetti"], cat: 'happy' },
+  { id: 'jellyCheer', names: names('糯团加油', '糯糰加油', 'Mochi Cheer'), eyes: 'jelly', mouth: 'fangSmile', brows: 'splitBrow', blush: 0.70, extras: ["confetti"], cat: 'happy' },
+  { id: 'cometHello', names: names('彗星招呼', '彗星招呼', 'Comet Hello'), eyes: 'comet', mouth: 'whistle', brows: 'sproutBrow', blush: 0.70, extras: ["petals"], cat: 'fun' },
+  { id: 'moonWhistle', names: names('月下口哨', '月下口哨', 'Moon Whistle'), eyes: 'peachRound', mouth: 'whistle', brows: 'splitBrow', blush: 0.70, extras: ["bubbles"], cat: 'fun' },
+  { id: 'crystalBlep', names: names('晶糖吐舌', '晶糖吐舌', 'Crystal Blep'), eyes: 'diamond', mouth: 'blep', brows: 'beanBrow', blush: 0.70, extras: ["bubbles"], cat: 'fun' },
+  { id: 'mochiNibble', names: names('糯糯兔牙', '糯糯兔牙', 'Mochi Nibble'), eyes: 'jelly', mouth: 'bunnyTooth', brows: 'beanBrow', blush: 0.70, extras: ["petals"], cat: 'happy' },
+  { id: 'cometGrin', names: names('星尾虎牙', '星尾虎牙', 'Comet Grin'), eyes: 'comet', mouth: 'fangSmile', brows: 'splitBrow', blush: 0.70, extras: ["confetti"], cat: 'fun' },
+  { id: 'petalDaydream', names: names('花间发呆', '花間發呆', 'Petal Daydream'), eyes: 'jelly', mouth: 'bean', brows: 'sproutBrow', blush: 0.70, extras: ["petals"], cat: 'basic' },
+  { id: 'moonBlush', names: names('桃桃心动', '桃桃心動', 'Peach Crush'), eyes: 'peachRound', mouth: 'w', brows: 'beanBrow', blush: 0.70, extras: ["hearts","petals"], cat: 'love' },
+  { id: 'crystalWow', names: names('晶光惊喜', '晶光驚喜', 'Crystal Wow'), eyes: 'diamond', mouth: 'bean', brows: 'sproutBrow', blush: 0.70, extras: ["confetti"], cat: 'shock' },
+  { id: 'cometWish', names: names('星尾许愿', '星尾許願', 'Comet Wish'), eyes: 'comet', mouth: 'bunnyTooth', brows: 'beanBrow', blush: 0.70, extras: ["bubbles"], cat: 'love' },
+  { id: 'mochiSulky', names: names('糯团小气包', '糯糰小氣包', 'Mochi Sulk'), eyes: 'jelly', mouth: 'pout', brows: 'splitBrow', blush: 0.70, extras: ["steam"], cat: 'angry' },
+  { id: 'moonComfort', names: names('月光安慰', '月光安慰', 'Moon Comfort'), eyes: 'peachRound', mouth: 'smile', brows: 'sproutBrow', blush: 0.70, extras: ["petals"], cat: 'love' },
+  { id: 'crystalParty', names: names('晶糖派对', '晶糖派對', 'Crystal Party'), eyes: 'diamond', mouth: 'fangSmile', brows: 'splitBrow', blush: 0.70, extras: ["confetti","bubbles"], cat: 'happy' },
+  { id: 'cometOops', names: names('彗星迷糊', '彗星迷糊', 'Comet Oops'), eyes: 'comet', mouth: 'bean', brows: 'beanBrow', blush: 0.70, extras: ["sweat","bubbles"], cat: 'fun' },
+
   // 惊讶哭泣眼（wideCry）配套预设
   { id: 'cryShock',       names: names('惊哭', '驚哭', 'Crying Shock'),          eyes: 'wideCry', mouth: 'wavyOpen', brows: 'sad',     blush: 0.45, extras: ['tears', 'gloom'] , cat: 'sad' },
   { id: 'cryTremble',     names: names('颤泣', '顫泣', 'Trembling Tears'),      eyes: 'wideCry', mouth: 'wavy',     brows: 'sadOne',  blush: 0.50, extras: ['tears', 'sweat'] , cat: 'sad' },
@@ -3585,6 +3902,7 @@ function presetFxLayoutLocal(extras) {
   //   ★ 这份表与 main.js 的 presetFxLayout 必须逐项一致。
   // 【第 70 轮 · 自动避让】同侧两个图标挤一起会糊住，见下面 placed 循环。
   const FX_POS = {
+    bubbles: [-26, -18], petals: [24, -15], confetti: [-24, -15],
     // ---- 右上偏内（Zzz 另有缩放/旋转，见 FX_EXTRA）----
     exclaim:  [21, -21],     // 右
     zzz:      [12, -13],     // 右

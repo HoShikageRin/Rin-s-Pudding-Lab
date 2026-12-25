@@ -20,10 +20,12 @@ const tips = {
   poke_range_on: '显示戳击覆盖范围，方便对准；关闭后仍可正常戳动。',
   poke_force: '越高，每次戳动施加的力越大。', wave_speed: '越高，受力后的形变传递和恢复越急促。',
   global_deform: '整体调整变形的容易程度。越高越容易变形，不会直接缩放模型。',
+  phys_mass: '1× 为标准重量，可调 0.25×～4×。越重，揪起时越下垂，同样的力更难带动；不改变自由落体加速度。',
   gravity: '越高，向下的重力越强，落下越快、承重形变也更明显。',
-  plasticity: '越高，受力后越容易留下形变；设为零时更倾向恢复原形。',
+  plasticity: '越高，抓取或按压时越容易留下塑性变形；设为零不学习新变形。恢复已有塑性变形由塑性恢复速度控制。',
+  plastic_recovery: '塑性变形的恢复速率：0 为永久保留，越高恢复越快。不同于弹性回弹，不会给果冻额外弹跳力。',
   phys_layer_amount: '增加外软内硬的差异。越低，各层的手感越接近。',
-  phys_layer_fraction: '越高，柔软的外层占得越多；越低，内部较硬部分占得越多。',
+  phys_layer_fraction: '控制柔度从表面向内部衰减的距离。越高，柔软感向内延伸越深；始终连续过渡，不是软壳与硬芯的分界。',
   phys_stretch: '调整抓取时允许的局部拉扯程度。越高，抓点附近越容易被拉开。',
   phys_grab_mode: '区域抓取拉住一小片表面；单顶点抓取更集中，适合揪小尖角。',
   phys_grab_radius: '区域抓取时的作用范围。越大，被一起抓住的表面越多。',
@@ -81,6 +83,9 @@ export function initSettingsTips(getLanguage) {
     if (!label) return '';
     const key = label.dataset.i18n;
     const hint = row.querySelector('small[data-i18n], .props-hint:not([id])');
+    // This setting explains a physical distinction, so use its translated
+    // help text for every language rather than falling back to generic help.
+    if (key === 'phys_mass' && hint) return hint.textContent.trim();
     if (getLanguage() === 'en') {
       if (hint) return hint.textContent.trim();
       const control = row.querySelector('input, select, button');

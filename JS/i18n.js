@@ -1,6 +1,10 @@
 // i18n.js
 export const i18nData = {
   'zh-CN': {
+    plastic_recovery: '塑性恢复速度', plastic_recovery_hint: '0 保留塑性变形；越高，越快恢复原形。',
+    solid_color_random: '随机纯色',
+    body_color_mode: '主体配色模式', body_color_gradient: '渐变色', body_color_solid: '纯色', solid_color_preset: '纯色预设', solid_color_custom: '自定义纯色', solid_pink: '草莓粉', solid_cream: '奶油白', solid_yellow: '柠檬黄', solid_orange: '蜜桃橙', solid_mint: '薄荷绿', solid_blue: '晴空蓝', solid_purple: '香芋紫', solid_brown: '奶茶棕',
+    phys_mass: '重量（相对质量）', phys_mass_hint: '1× 为标准重量。越重，揪起时越下垂，同样的力更难带动；不改变自由落体加速度。',
     plate_glue: '粘住盘子',
     shape_fluted: '经典模具果冻 · 12槽', shape_flower: '花瓣模具果冻 · 8瓣', shape_flutedFine: '细槽模具果冻 · 20槽',
     body_shape: '主体形状', shape_dome: '经典圆顶', shape_pudding: '圆角布丁杯', shape_capsule: '圆润圆柱', shape_egg: '圆蛋形', shape_bun: '饱满团子',
@@ -175,6 +179,10 @@ export const i18nData = {
     cap_hint: '录 MP4 用浏览器自带的录像器（Edge / Chrome 直接出 mp4，其它浏览器会退回 webm）；GIF 是本地逐帧抓取再压缩，画幅更小、能贴到哪儿都能放'
   },
   'zh-TW': {
+    plastic_recovery: '塑性恢復速度', plastic_recovery_hint: '0 保留塑性變形；越高，越快恢復原形。',
+    solid_color_random: '隨機純色',
+    body_color_mode: '主體配色模式', body_color_gradient: '漸變色', body_color_solid: '純色', solid_color_preset: '純色預設', solid_color_custom: '自訂純色', solid_pink: '草莓粉', solid_cream: '奶油白', solid_yellow: '檸檬黃', solid_orange: '蜜桃橙', solid_mint: '薄荷綠', solid_blue: '晴空藍', solid_purple: '香芋紫', solid_brown: '奶茶棕',
+    phys_mass: '重量（相對質量）', phys_mass_hint: '1× 為標準重量。越重，揪起時越下垂，同樣的力更難帶動；不改變自由落體加速度。',
     plate_glue: '黏住盤子',
     shape_fluted: '經典模具果凍 · 12槽', shape_flower: '花瓣模具果凍 · 8瓣', shape_flutedFine: '細槽模具果凍 · 20槽',
     body_shape: '主體形狀', shape_dome: '經典圓頂', shape_pudding: '圓角布丁杯', shape_capsule: '圓潤圓柱', shape_egg: '圓蛋形', shape_bun: '飽滿糰子',
@@ -349,6 +357,10 @@ export const i18nData = {
     cap_hint: '錄 MP4 用瀏覽器自帶的錄影器（Edge / Chrome 直接出 mp4，其它瀏覽器會退回 webm）；GIF 是本地逐格抓取再壓縮，畫幅更小、貼到哪裡都能放'
   },
   'en': {
+    plastic_recovery: 'Plastic recovery speed', plastic_recovery_hint: '0 keeps plastic deformation; higher values restore the original shape faster.',
+    solid_color_random: 'Random solid color',
+    body_color_mode: 'Body color mode', body_color_gradient: 'Gradient', body_color_solid: 'Solid', solid_color_preset: 'Solid color presets', solid_color_custom: 'Custom solid color', solid_pink: 'Strawberry pink', solid_cream: 'Cream', solid_yellow: 'Lemon yellow', solid_orange: 'Peach orange', solid_mint: 'Mint green', solid_blue: 'Sky blue', solid_purple: 'Taro purple', solid_brown: 'Milk tea brown',
+    phys_mass: 'Weight (relative mass)', phys_mass_hint: '1× is the standard mass. Heavier jelly sags more when lifted and responds less to the same force. Free-fall acceleration stays the same.',
     plate_glue: 'Glue to plate',
     shape_fluted: 'Classic jelly mold · 12 flutes', shape_flower: 'Flower jelly mold · 8 petals', shape_flutedFine: 'Fine jelly mold · 20 flutes',
     body_shape: 'Body shape', shape_dome: 'Classic dome', shape_pudding: 'Rounded pudding', shape_capsule: 'Rounded cylinder', shape_egg: 'Egg', shape_bun: 'Plump bun',

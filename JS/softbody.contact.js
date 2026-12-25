@@ -51,7 +51,7 @@ export function createContactPulse(solver, surface, point, normal, options = {})
   }
   // Pressure integrated over time, calibrated by the patch's supported mass.
   // Equal pressure acts on nodal dual areas; acceleration uses inverse mass.
-  const pressure=(options.strength ?? 6.5)*weightedMass/weightedArea;
+  const pressure=(options.strength ?? 6.5)*(weightedMass/(solver.massScale ?? 1))/weightedArea;
   const sign=options.dirSign ?? 1;
   const dv=weights.map((weight,j)=>pressure*weight*invMass[ids[j]]*sign);
   return { ids, dv, normal:[nx,ny,nz], elapsed:0,

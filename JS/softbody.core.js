@@ -29,9 +29,19 @@ export function createSolver(raw) {
   const x0 = Float64Array.from(raw.nodes);        // 建模原始位置（重置回这个）
   const prev = new Float64Array(raw.nodes);
   const v = new Float64Array(n * 3);
-  const invMass = new Float64Array(raw.invMass);
+  // Keep the authored 1x mass distribution separate from runtime relative mass.
+  // Material calibration below deliberately uses this 1x state; recalibrating
+  // after changing mass would cancel its physical effect on compliant constraints.
+  const baseInvMass = new Float64Array(raw.invMass);
+  const invMass = new Float64Array(baseInvMass);
+  const baseMass = new Float64Array(n);
   const mass = new Float64Array(n);
-  for (let i = 0; i < n; i++) mass[i] = invMass[i] > 0 ? 1 / invMass[i] : 0;
+  const pinned = new Uint8Array(n); // Runtime pins are independent of authored fixed nodes.
+  let baseTotalMass = 0, massScale = 1;
+  for (let i = 0; i < n; i++) {
+    baseMass[i] = mass[i] = invMass[i] > 0 ? 1 / invMass[i] : 0;
+    baseTotalMass += mass[i];
+  }
 
   const restPos = new Float64Array(raw.nodes);     // 静止（目标）位置，形状记忆用
   const tets = new Int32Array(raw.tets);           // 4 个索引 / tet
@@ -100,9 +110,11 @@ export function createSolver(raw) {
   const edgeStiffness = new Float64Array(edgeCount);
   let cachedEdgeAlphaE = NaN, cachedEdgeAlphaB = NaN;
   let globalVolumeParity = 0;
+  const massEdges = Array.from({ length: n }, () => []);
   for (let e = 0; e < edgeCount; e++) {
     const a = edges[e * 2], b = edges[e * 2 + 1];
     edgeWeight[e] = invMass[a] + invMass[b];
+    massEdges[a].push(e); massEdges[b].push(e);
   }
   // Grab corrections touch only one vertex. Its incident tet volume is affine
   // along that move, so clip locally before a thin cell stalls the whole mesh.
@@ -187,11 +199,13 @@ export function createSolver(raw) {
 
   const recomputeLayer = () => {
     for (let i = 0; i < n; i++) {
-      // 深度 0 → 表面（软），深度 ≥ layerFrac → 内芯（硬）。
-      // 中间用 smoothstep 过渡，免得「软壳 / 硬芯」之间出现一条能看出来的硬边。
-      const t = Math.min(1, Math.max(0, nodeDepth[i] / Math.max(1e-6, layerFrac)));
-      const s = t * t * (3 - 2 * t);
-      stiffScale[i] = 1 + layerSoft * (1 - 2 * s);
+      // Continuous outside-soft / inside-firm decay across the whole depth.
+      // softFraction controls the decay distance, not a shell/core boundary.
+      const depth = Math.min(1, Math.max(0, nodeDepth[i]));
+      const rate = 2 / Math.max(.12, layerFrac);
+      const tail = Math.exp(-rate);
+      const decay = (Math.exp(-rate * depth) - tail) / (1 - tail);
+      stiffScale[i] = 1 - layerSoft + 2 * layerSoft * decay;
     }
     for (let e = 0; e < edgeCount; e++) {
       const a = edges[e * 2], b = edges[e * 2 + 1];
@@ -215,7 +229,7 @@ export function createSolver(raw) {
   /** 供外部（body）更新层次感配置（滑块拖动时调用） */
   function setLayering(softAmount, softFraction) {
     if (!nodeDepth) return;
-    const sa = Math.min(0.85, Math.max(0, softAmount == null ? 0.55 : softAmount));
+    const sa = Math.min(0.90, Math.max(0, softAmount == null ? 0.55 : softAmount));
     const sf = Math.min(0.98, Math.max(0.12, softFraction == null ? 0.70 : softFraction));
     if (Math.abs(sa - layerSoft) < 1e-6 && Math.abs(sf - layerFrac) < 1e-6) return;
     layerSoft = sa; layerFrac = sf;
@@ -266,7 +280,185 @@ export function createSolver(raw) {
   // 用连续权重而不是 0/1 标记，避免抓取区边缘出现台阶（台阶就是尖刺的来源）
   const grabWeight = new Float32Array(n);
 
-  const totalMass = raw.totalMass || 1;
+  // Plastic memory lives in material coordinates, never in world-space x.
+  // Learning is explicitly driven (grab or plasticActive), so gravity/contact
+  // cannot repeatedly bake the body's own sag into a progressively flatter rest.
+  const plasticCandidate = new Float64Array(restPos);
+  const plasticLengths = new Float64Array(restLen);
+  const plasticMovable = new Uint8Array(n);
+  const plasticProtected = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (baseInvMass[i] <= 0 || nodeFactor[i] < 0.999 ||
+        (raw.bodyNodeCount != null && i >= raw.bodyNodeCount)) plasticProtected[i] = 1;
+  }
+  // Root links are glue, not jelly fibers. Keep both ends and their incident
+  // material targets unchanged, including ordinary jelly nodes in a root ring.
+  if (raw.attachmentEdges) for (const e of raw.attachmentEdges) {
+    if (e >= 0 && e < edgeCount) {
+      plasticProtected[edges[e * 2]] = 1;
+      plasticProtected[edges[e * 2 + 1]] = 1;
+    }
+  }
+  let plasticAmount = 0, plasticRecovering = false, plasticLearning = false;
+  let plasticContact = null;
+  function beginPlasticContact(ids, weights = null) {
+    const influence = new Float64Array(n);
+    for (let j = 0; j < ids.length; j++) {
+      const i = ids[j];
+      if (Number.isInteger(i) && i >= 0 && i < n && !plasticProtected[i] && invMass[i] > 0) {
+        influence[i] = Math.max(influence[i], weights ? Math.max(0, Math.min(1, weights[j] || 0)) : 1);
+      }
+    }
+    const baseline = new Float64Array(edgeCount), target = new Float64Array(restLen);
+    const peak = new Float64Array(edgeCount), edgeInfluence = new Float64Array(edgeCount);
+    for (let e = 0; e < edgeCount; e++) {
+      const a = edges[e*2], b = edges[e*2+1], a3=a*3, b3=b*3;
+      baseline[e] = Math.hypot(x[a3]-x[b3],x[a3+1]-x[b3+1],x[a3+2]-x[b3+2]);
+      if (!plasticProtected[a] && !plasticProtected[b]) edgeInfluence[e] = Math.max(influence[a], influence[b]);
+    }
+    plasticContact = { age: 0, baseline, target, peak, edgeInfluence };
+  }
+
+  function updatePlasticity(dt, p) {
+    const strength = Number.isFinite(p.plasticity) ? Math.max(0, Math.min(1, p.plasticity)) : 0;
+    const recovery = Number.isFinite(p.plasticRecovery) ? Math.max(0, Math.min(3, p.plasticRecovery)) : 0;
+    const contact = plasticContact;
+    if (contact) contact.age += dt;
+    const driven = !!contact || p.plasticActive === true || grabs.some(gr => gr.active && gr.count > 0);
+    plasticLearning = strength > 1e-6 && driven;
+    plasticRecovering = recovery > 0 && plasticAmount > 1e-5;
+    if (!plasticLearning && !plasticRecovering) {
+      if (contact && contact.age >= 0.3) plasticContact = null;
+      return;
+    }
+    plasticCandidate.set(restPos);
+    for (let i = 0; i < n; i++) plasticMovable[i] = !plasticProtected[i] && invMass[i] > 0 ? 1 : 0;
+    // While held, learn the imposed shape; recovery starts when released. This
+    // avoids recovery fighting a stationary hand and makes the two controls independent.
+    if (plasticLearning) {
+      const creep = -Math.expm1(-3 * strength * dt);
+      let changed = false;
+      for (let e = 0; e < edgeCount; e++) {
+        const a = edges[e * 2], b = edges[e * 2 + 1];
+        plasticLengths[e] = restLen[e];
+        if (!plasticMovable[a] || !plasticMovable[b]) continue;
+        const a3 = a * 3, b3 = b * 3;
+        const len = Math.hypot(x[a3] - x[b3], x[a3+1] - x[b3+1], x[a3+2] - x[b3+2]);
+        if (contact) {
+          const weight = contact.edgeInfluence[e];
+          if (!(weight > 0)) continue;
+          const delta = len - contact.baseline[e], old = contact.peak[e];
+          // Lock the first significant direction; ringing cannot erase the dent
+          // or capture a later opposite peak. Baseline removes pre-existing sag.
+          if (old === 0) {
+            if (Math.abs(delta) > originalRestLen[e] * 0.008) contact.peak[e] = delta;
+          } else if (delta * old > 0 && Math.abs(delta) > Math.abs(old)) contact.peak[e] = delta;
+          const target = contact.target[e] + contact.peak[e] * strength * weight * 0.9;
+          plasticLengths[e] = Math.max(originalRestLen[e] * 0.55, Math.min(originalRestLen[e] * 1.8, target));
+          changed = changed || Math.abs(plasticLengths[e] - restLen[e]) > EPS;
+          continue;
+        }
+        if (Math.abs(len / Math.max(EPS, restLen[e]) - 1) < 0.025) continue;
+        // Bounded material strain, not a progressively moving limit. Repeated
+        // manipulation cannot consume the whole rest shape or make infinite fibers.
+        const target = Math.max(originalRestLen[e] * 0.55, Math.min(originalRestLen[e] * 1.8, len));
+        plasticLengths[e] += (target - restLen[e]) * creep;
+        changed = true;
+      }
+      if (changed) {
+        // Fit one coherent local rest shape instead of independently changing
+        // mutually incompatible springs. Distances discard rigid translation/rotation.
+        for (let pass = 0; pass < 5; pass++) {
+          for (let e = 0; e < edgeCount; e++) {
+            const a = edges[e * 2], b = edges[e * 2 + 1];
+            if (!plasticMovable[a] || !plasticMovable[b]) continue;
+            const a3 = a * 3, b3 = b * 3;
+            const dx = plasticCandidate[b3] - plasticCandidate[a3];
+            const dy = plasticCandidate[b3+1] - plasticCandidate[a3+1];
+            const dz = plasticCandidate[b3+2] - plasticCandidate[a3+2];
+            const len = Math.hypot(dx, dy, dz);
+            if (len < EPS) continue;
+            const s = (len - plasticLengths[e]) / len * 0.4;
+            plasticCandidate[a3] += dx * s; plasticCandidate[a3+1] += dy * s; plasticCandidate[a3+2] += dz * s;
+            plasticCandidate[b3] -= dx * s; plasticCandidate[b3+1] -= dy * s; plasticCandidate[b3+2] -= dz * s;
+          }
+        }
+      }
+    } else {
+      const recover = -Math.expm1(-recovery * dt);
+      for (let i = 0; i < n; i++) if (plasticMovable[i]) {
+        const o = i * 3;
+        for (let k = 0; k < 3; k++) plasticCandidate[o+k] += (x0[o+k] - plasticCandidate[o+k]) * recover;
+      }
+    }
+    // Preserve excluded/root/pinned targets exactly. Reject a candidate that
+    // would invert or collapse an authored cell. Physical bulk volume stays original.
+    for (let t = 0; t < tetCount; t++) {
+      if (sliverTet[t]) continue;
+      const a = tets[t*4]*3, b = tets[t*4+1]*3, c = tets[t*4+2]*3, d = tets[t*4+3]*3;
+      const q = plasticCandidate;
+      const bx=q[b]-q[a], by=q[b+1]-q[a+1], bz=q[b+2]-q[a+2];
+      const cx=q[c]-q[a], cy=q[c+1]-q[a+1], cz=q[c+2]-q[a+2];
+      const dx=q[d]-q[a], dy=q[d+1]-q[a+1], dz=q[d+2]-q[a+2];
+      const vol=(bx*(cy*dz-cz*dy)+by*(cz*dx-cx*dz)+bz*(cx*dy-cy*dx))/6;
+      if (!(vol >= restVol[t] * 0.2)) {
+        if (contact && contact.age >= 0.3) plasticContact = null;
+        return;
+      }
+    }
+    restPos.set(plasticCandidate);
+    let deviation = 0;
+    for (let e = 0; e < edgeCount; e++) {
+      const a = edges[e*2], b = edges[e*2+1], a3=a*3, b3=b*3;
+      // Every distance uses the same material-space shape. Fully protected
+      // attachment/root edges stay exact because neither endpoint ever moves.
+      restLen[e] = Math.hypot(restPos[a3]-restPos[b3], restPos[a3+1]-restPos[b3+1], restPos[a3+2]-restPos[b3+2]);
+      deviation = Math.max(deviation, Math.abs(restLen[e] / Math.max(EPS, originalRestLen[e]) - 1));
+    }
+    plasticAmount = deviation;
+    plasticRecovering = !plasticLearning && recovery > 0 && plasticAmount > 1e-5;
+    if (contact && contact.age >= 0.3) plasticContact = null;
+  }
+
+  /** Change density at fixed geometry without changing gravity or material stiffness.
+   * Velocities stay continuous: the slider changes the material, not an impulse.
+   * Returns true only when the clamped relative mass actually changes.
+   */
+  function setMassScale(value = 1) {
+    const next = Number.isFinite(value) ? Math.max(0.25, Math.min(4, value)) : 1;
+    if (next === massScale) return false;
+    massScale = next;
+    for (let i = 0; i < n; i++) {
+      invMass[i] = pinned[i] ? 0 : baseInvMass[i] / next;
+      mass[i] = baseMass[i] * next;
+    }
+    // Edges cache their inverse-mass sum; all other constraints (including
+    // grabbing and external contact) read the live node inverse masses.
+    for (let e = 0; e < edgeCount; e++) {
+      edgeWeight[e] = invMass[edges[e * 2]] + invMass[edges[e * 2 + 1]];
+    }
+    return true;
+  }
+
+  /** Temporarily fix a node without discarding its current physical mass.
+   * Releasing restores the CURRENT relative mass, never a saved stale value.
+   * Authored fixed nodes (baseInvMass=0) cannot be made dynamic by this API.
+   */
+  function setPinned(id, on) {
+    if (!Number.isInteger(id) || id < 0 || id >= n) return false;
+    const next = on ? 1 : 0;
+    if (pinned[id] === next) return false;
+    pinned[id] = next;
+    invMass[id] = next ? 0 : baseInvMass[id] / massScale;
+    for (const e of massEdges[id]) {
+      edgeWeight[e] = invMass[edges[e * 2]] + invMass[edges[e * 2 + 1]];
+    }
+    if (next) {
+      const o = id * 3;
+      for (let k = 0; k < 3; k++) { v[o + k] = 0; prev[o + k] = x[o + k]; }
+    }
+    return true;
+  }
 
   // ---------- 约束权重尺度（第 30 轮）----------
   //
@@ -1320,31 +1512,8 @@ export function createSolver(raw) {
     if (obstacleHit.length) obstacleHit.fill(0);
     __mark('cap');
 
-    // ---- 4. 塑性形变：静止形状缓慢漂向当前形状（永久形变） ----
-    //
-    // 两个必须同时做对的地方（任一做错都会「一开就塌」）：
-    //
-    // ① 只固化「形状」，不固化「整块位移」。
-    //    旧写法 `restPos += (x - restPos) * k` 会把果冻落到盘子上造成的
-    //    整体下沉（约 0.19 单位）也当成永久形变，形状记忆随后把下沉位置
-    //    当成目标，逐帧累积 → 慢慢塌下去。现在两边都先减去各自质心。
-    //
-    // ② 死区必须大于「静止时本来就有的柔度形变」。
-    //    这是真正让「塑性一开就塌」的另一半原因：果冻压在自己重量下时
-    //    相对形状本来就有偏离 —— 在麻薯预设（softness 84 / balance 26）
-    //    实测 p50 = 0.11、p90 = 0.26、最大 0.49 单位，而原来的死区只有
-    //    0.04，于是「静止的自我下沉」每一帧都被当成塑性形变固化下来，
-    //    静止形状被一层层啃进去，本体高度几秒内从 3.8 涨到 7.9。
-    //    现在基准取自静止采样：第一次静止时记下真实柔度形变作为死区下限，
-    //    再取「当前形变 / 静止形变」的相对超出量来判断，静止状态因此完全不动。
-    if (p.plasticity > 1e-6) {
-      const creep = 1-Math.exp(-p.plasticity*0.08*dt);
-      for (let e=0;e<edgeCount;e++) {
-        const a=edges[e*2]*3,b=edges[e*2+1]*3;
-        const len=Math.hypot(x[a]-x[b],x[a+1]-x[b+1],x[a+2]-x[b+2]);
-        if (Math.abs(len/restLen[e]-1)>0.15) restLen[e]+=(len-restLen[e])*creep;
-      }
-    }
+    // ---- 4. Driven, rigid-motion-invariant plastic memory / recovery ----
+    updatePlasticity(dt, p);
   }
 
   /**
@@ -1565,7 +1734,10 @@ export function createSolver(raw) {
     v.fill(0);
     grabWeight.fill(0);
     for (let g = 0; g < GRAB_MAX; g++) { grabs[g].active = false; grabs[g].count = 0; }
-    this.plasticRestDev = 0;
+    plasticAmount = 0;
+    plasticRecovering = false;
+    plasticLearning = false;
+    plasticContact = null;
   }
 
   function translateFrame(dx,dy,dz) {
@@ -1576,12 +1748,18 @@ export function createSolver(raw) {
 
   return {
     x, v, mass, restPos, prev, translateFrame,
-    substep, updateSurface, addImpulse, addLocalImpulse, setGrab, getMaxSpeed, getMaterialStrain, smoothNodes,
-    preserveVolume, totalVolume, resetToRest, setLayering, pinAnchored,
+    substep, updateSurface, addImpulse, addLocalImpulse, setGrab, beginPlasticContact, getMaxSpeed, getMaterialStrain, smoothNodes,
+    preserveVolume, totalVolume, resetToRest, setLayering, setMassScale, setPinned, pinAnchored,
+    get massScale() { return massScale; },
+    get totalMass() { return baseTotalMass * massScale; },
     get stiffScale() { return stiffScale; },
     get recoverCount() { return recoverCount; },
     get anchoredCount() { return anchored.length; },
     get layerConfig() { return { soft: layerSoft, frac: layerFrac }; },
+    // amount is max relative permanent edge strain; recovery needs substeps
+    // even when velocities are quiet. Changing recovery must wake the body.
+    get plasticState() { return { amount: plasticAmount, learning: plasticLearning, recovering: plasticRecovering, capturing: !!plasticContact }; },
+    get plasticRestDev() { return plasticAmount; },
     get restTotalVolume() { return restTotalVol; },
     get surfacePositions() { return surfPos; },
     get nodeCount() { return n; },

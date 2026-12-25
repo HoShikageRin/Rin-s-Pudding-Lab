@@ -8,7 +8,7 @@ export class PlateGlue {
     this.lastMatrix = new THREE.Matrix4();
   }
   clear() {
-    if (this.solver) for (const a of this.anchors) this.solver.invMass[a.id] = a.mass;
+    if (this.solver) for (const a of this.anchors) this.solver.setPinned(a.id, false);
     this.anchors = []; this.body = null; this.solver = null;
   }
   setEnabled(value) { this.clear(); this.enabled = !!value; }
@@ -29,15 +29,17 @@ export class PlateGlue {
     const candidates = [];
     const count = body.phys.bodyNodeCount || solver.nodeCount;
     for (let i = 0; i < count; i++) {
+      // Do not take ownership of nodes already fixed by another constraint.
+      if (!(solver.invMass[i] > 0)) continue;
       this.point.fromArray(solver.x, i * 3).applyMatrix4(body.group.matrixWorld);
       this.plate.worldToLocal(this.point);
       const gap = this.point.y - top;
       if (gap < -.04 || gap > .15 || Math.hypot(this.point.x, this.point.z) > radius - .04) continue;
-      candidates.push({ id: i, mass: solver.invMass[i], position: this.point.clone() });
+      candidates.push({ id: i, position: this.point.clone() });
     }
     if (candidates.length < 3) return;
     this.body = body; this.solver = solver; this.anchors = candidates;
-    for (const a of this.anchors) solver.invMass[a.id] = 0;
+    for (const a of this.anchors) solver.setPinned(a.id, true);
     this.lastMatrix.copy(this.plate.matrixWorld); body.wake();
   }
   project(body) {
