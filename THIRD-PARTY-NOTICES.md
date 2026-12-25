@@ -118,8 +118,9 @@ THE SOFTWARE.
 - 备注：支持中日文字，允许免费商用、修改分发；禁止单独售卖字体文件，遵循OFL‑1.1全部约束。原项目已于2014年后停止更新维护。
 
 ### 全濑体（cjkFonts AllSeto）
-- 本地文件：[cjkFonts-allseto-v1.11-2.woff2](<assets/fonts/cjkFonts-allseto-v1.11-2.woff2>)。
-- 名称确认：项目维护者确认该文件为全濑体。
-- 用途：台词的中文缺字回退，与濑户字体主字体分开加载。
-- 授权记录：准确来源与完整许可文件仍待补齐；不直接套用原版濑户字体的许可说明。
+
+- 作者：cjkFonts
+- 授权：SIL Open Font License 1.1 (OFL-1.1)
+- 项目主页：https://www.cjkfonts.io/blog/cjkfonts_allseto
+- OFL协议官方：https://openfontlicense.org/
 
