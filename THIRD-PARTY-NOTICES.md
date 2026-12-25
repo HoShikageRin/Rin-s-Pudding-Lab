@@ -95,7 +95,7 @@ THE SOFTWARE.
 | [BaoTuXiaoBaiTi-2.subset.woff2](<assets/fonts/BaoTuXiaoBaiTi-2.subset.woff2>) | 标题字体 | 包图小白体；文件名标明为子集版本 |
 | [jyhphy-2.woff2](<assets/fonts/jyhphy-2.woff2>) | 界面正文字体 | 极影毁片圆 |
 | [SetoFont-1.woff2](<assets/fonts/SetoFont-1.woff2>) | 台词主字体 | 濑户字体 |
-| [cjkFonts-allseto-v1.11-2.woff2](<assets/fonts/cjkFonts-allseto-v1.11-2.woff2>) | 台词缺字回退字体 | 独立的中文回退文件；具体上游来源、是否经过修改及随附许可仍需补齐，不能仅凭文件名认定与原版濑户字体授权完全相同 |
+| [cjkFonts-allseto-v1.11-2.woff2](<assets/fonts/cjkFonts-allseto-v1.11-2.woff2>) | 台词缺字回退字体 | 全濑体（cjkFonts AllSeto），由项目维护者确认字体名称；具体授权仍应以该字体自身的许可文件为准 |
 
 本地字体目录当前未附完整授权文件。下面保留已有来源与授权记录；需要再分发字体前，应核对原始下载包、嵌入／子集化条款，并补齐对应许可。
 
@@ -116,4 +116,10 @@ THE SOFTWARE.
 - 历史来源：原 OSDN 项目（现已下线）
 - OFL协议官方：https://openfontlicense.org/
 - 备注：支持中日文字，允许免费商用、修改分发；禁止单独售卖字体文件，遵循OFL‑1.1全部约束。原项目已于2014年后停止更新维护。
+
+### 全濑体（cjkFonts AllSeto）
+- 本地文件：[cjkFonts-allseto-v1.11-2.woff2](<assets/fonts/cjkFonts-allseto-v1.11-2.woff2>)。
+- 名称确认：项目维护者确认该文件为全濑体。
+- 用途：台词的中文缺字回退，与濑户字体主字体分开加载。
+- 授权记录：准确来源与完整许可文件仍待补齐；不直接套用原版濑户字体的许可说明。
 

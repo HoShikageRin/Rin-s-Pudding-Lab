@@ -72,7 +72,7 @@
 | **three.js r187** | WebGPU / WebGL2 渲染；由 [页面 import map](<index.html>) 从 [本地 three.js 资源](<assets/three/>) 加载 | MIT |
 | **Twemoji 14.0.2** | 界面 Emoji 的统一显示；[本地加载模块](<JS/twemoji.js>) 使用随仓库保存的 [解析脚本](<JS/vendor/twemoji.min.js>) 与 [SVG 图片](<assets/twemoji/svg/>)。果冻的手绘五官由 Canvas 绘制，并非 Twemoji 图片 | **JavaScript 代码为 MIT；图片为 CC BY 4.0**，图片署名归 Twitter, Inc. 和其他贡献者 |
 | **Font Awesome Free 6.4.0** | 设置面板与按钮图标；[本地样式](<assets/fontawesome/css/all.min.css>) 与 [图标字体](<assets/fontawesome/webfonts/>) | CSS 代码为 MIT；图标素材为 CC BY 4.0；字体为 SIL OFL 1.1 |
-| **界面与台词字体** | 包图小白体、极影毁片圆、濑户字体及中文回退字体；文件保存在 [本地字体目录](<assets/fonts/>)，由 [页面样式](<style.css>) 引用 | 分别遵循各自授权，不属于项目原创代码许可；来源与现有授权说明见第三方声明 |
+| **界面与台词字体** | 包图小白体、极影毁片圆、濑户字体及全濑体（台词中文缺字回退）；文件保存在 [本地字体目录](<assets/fonts/>)，由 [页面样式](<style.css>) 引用 | 分别遵循各自授权，不属于项目原创代码许可；来源与现有授权说明见第三方声明 |
 
 详细来源、署名及已收录的许可原文见 [第三方组件声明](<THIRD-PARTY-NOTICES.md>)。项目原创代码的限制**不会取代第三方组件各自的许可**；第三方组件允许的用途，也不代表本项目原创代码可以同样使用。
 
