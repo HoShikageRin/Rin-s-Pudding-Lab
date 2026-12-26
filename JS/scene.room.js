@@ -1209,47 +1209,27 @@ export async function buildRoom(o) {
       moldingPinkParts.push(g);
     }
   }
-  // 四角小蝴蝶结（两个椭圆结耳 + 中心结 + 两条小飘带）
-  // 【为什么要朝向斜角】结耳原本一律朝 z 方向伸出；放在左右两侧墙角时，结耳是
-  // 顺着墙面伸出去的，等于横着扎进墙里、两边还各露出一截，斜着看就是两根横杆。
-  // 现在把每个角结整体转成「朝房间正中间的 45° 斜角」，结耳像贴在墙角的两片翅膀，
-  // 从房间里任意角度看都紧凑地收在角落。
-  const _mCenterX = (_mX0 + _mX1) * 0.5;
-  const _mCenterZ = (_mZ0 + _mZ1) * 0.5;
-  const _bowCorners = [
-    [_mX0 + 0.42, _mZ0 + 0.42], [_mX1 - 0.42, _mZ0 + 0.42],
-    [_mX0 + 0.42, _mZ1 - 0.42], [_mX1 - 0.42, _mZ1 - 0.42],
-  ];
-  for (const [bx, bz] of _bowCorners) {
-    // 结耳所在平面（xz）里，朝向房间中心的方向；整体绕 y 转这么一下就贴着墙角。
-    const bowYaw = Math.atan2(_mCenterX - bx, _mCenterZ - bz);
-    const _bowPart = (g) => {
-      g.rotateY(bowYaw);
-      return g;
+  // 局部 +Z 朝内，+X 跨过墙角。沿两面墙各退 0.74，给宽 0.84 的结耳
+  // 留出中阶（深 0.42）以外的空间；背面的斜托两端嵌进中阶，结不悬空。
+  for (const dx of [1, -1]) for (const dz of [1, -1]) {
+    const bx = (dx > 0 ? _mX0 : _mX1) + dx * 0.74;
+    const bz = (dz > 0 ? _mZ0 : _mZ1) + dz * 0.74;
+    const yaw = Math.atan2(dx, dz);
+    const mount = (g, x, y, z, parts = moldingPinkParts) => {
+      g.translate(x, y, z).rotateY(yaw).translate(bx, ROOM.ceilY - 0.42, bz);
+      parts.push(g);
     };
+    mount(new THREE.BoxGeometry(0.94, 0.11, 0.09), 0, 0, -0.10, moldingIvoryParts);
     for (const sx of [-1, 1]) {
-      const lobe = new THREE.SphereGeometry(0.16, 8, 6);
-      lobe.scale(1.25, 0.85, 0.55);
-      lobe.rotateZ(sx * 0.35);
-      lobe.translate(sx * 0.15, 0, 0);
-      _bowPart(lobe);
-      lobe.translate(bx, ROOM.ceilY - 0.34, bz);
-      moldingPinkParts.push(lobe);
+      const loop = new THREE.SphereGeometry(1, 16, 10);
+      loop.scale(0.23, 0.165, 0.105).rotateZ(sx * 0.35);
+      mount(loop, sx * 0.19, 0.045, 0);
+      const tail = new THREE.BoxGeometry(0.115, 0.32, 0.055);
+      tail.rotateZ(sx * 0.42);
+      mount(tail, sx * 0.12, -0.17, -0.018);
     }
-    const knot = new THREE.SphereGeometry(0.09, 7, 5);
-    knot.scale(1, 1, 0.8);
-    _bowPart(knot);
-    knot.translate(bx, ROOM.ceilY - 0.34, bz);
-    moldingPinkParts.push(knot);
-    // 两条小飘带：同样朝墙角方向，稍微往下垂一?
-    for (const sx of [-1, 1]) {
-      const tail = new THREE.BoxGeometry(0.07, 0.22, 0.05);
-      tail.rotateZ(sx * 0.25);
-      tail.translate(sx * 0.10, -0.16, 0.01);
-      _bowPart(tail);
-      tail.translate(bx, ROOM.ceilY - 0.34, bz);
-      moldingPinkParts.push(tail);
-    }
+    mount(new THREE.SphereGeometry(0.123, 14, 10), 0, 0, 0.084);
+    mount(new THREE.SphereGeometry(0.058, 10, 8), 0, 0, 0.19, moldingIvoryParts);
   }
   const moldingMat = new THREE.MeshStandardNodeMaterial({
     color: new THREE.Color(0.84, 0.77, 0.69),

@@ -110,6 +110,8 @@ export const DEFAULT_FACE_STATE = {
   lineColor: '#454545',      // 描线（眉毛 / 小装饰线）
   eyeColor: '#454545',       // 瞳色：眼珠墨块的颜色
   highlightColor: '#FFFFFF', // 眼神高光（眼珠里两个洞）
+  followEyes: false,
+  pupilScale: 1,
   highlightOn: true,         // 高光开关
   highlightScale: 1.0,       // 高光大小
   heteroRight: '#3B6FD4',    // 异色瞳·右（开关打开时，右眼用这个）
@@ -121,7 +123,7 @@ export const DEFAULT_FACE_STATE = {
   tearColor: '#A8DFE6',
   angerColor: '#E0271D',
   glassesColor: '#B45A5A',
-  glassesStyle: null,        // null | round | square | oval | mono
+  glassesStyle: null,        // null 或 GLASSES_STYLES 中的款式 ID
   blushStyle: 'soft',        // soft | lines | dots | heart | none
   blushScale: 1.0,
   glasses: false,
@@ -296,9 +298,9 @@ function drawDrop(ctx, x, y, r, color, alpha = 1) {
   dropPath(ctx, x, y, r);
   ctx.fillStyle = color;
   ctx.globalAlpha = alpha;
-  ctx.fill();
+  withReliefTag(.94, false, () => ctx.fill());
   ctx.globalAlpha = Math.min(1, alpha * 0.9);
-  dot(ctx, x - r * 0.3, y + r * 0.06, r * 0.26, '#ffffff');
+  withReliefTag(.94, false, () => dot(ctx, x - r * 0.3, y + r * 0.06, r * 0.26, '#ffffff'));
   ctx.globalAlpha = 1;
 }
 
@@ -307,6 +309,16 @@ function drawDrop(ctx, x, y, r, color, alpha = 1) {
  * ========================================================= */
 export const EYE_STYLES = [
   { id: 'soft',     names: names('水润大眼', '水潤大眼', 'Dewy') },
+  { id: 'orbitInk', names: names('星环手帐', '星環手帳', 'Orbit Sketch'), cat: 'fun' },
+  { id: 'moonInk', names: names('月牙流星', '月牙流星', 'Moon & Meteor'), cat: 'fun' },
+  { id: 'loveInk', names: names('心愿星信', '心願星信', 'Starry Letter'), cat: 'love' },
+  { id: 'nightInk', names: names('星座夜航', '星座夜航', 'Constellation'), cat: 'fun' },
+  { id: 'sunInk', names: names('晴云日记', '晴雲日記', 'Sunny Skies'), cat: 'fun' },
+  { id: 'pawInk', names: names('猫爪小鱼', '貓爪小魚', 'Paw & Fish'), cat: 'fun' },
+  { id: 'bloomInk', names: names('花间小蝶', '花間小蝶', 'Flower & Butterfly'), cat: 'love' },
+  { id: 'cherryInk', names: names('樱桃绒结', '櫻桃絨結', 'Cherries & Bow'), cat: 'love' },
+  { id: 'musicInk', names: names('耳机小调', '耳機小調', 'Headphones & Notes'), cat: 'fun' },
+  { id: 'rainInk', names: names('雨伞水滴', '雨傘水滴', 'Umbrella & Drops'), cat: 'fun' },
   { id: 'sparkle',  names: names('闪光眼', '閃光眼', 'Sparkle') },
   { id: 'bubble',   names: names('气泡眼', '氣泡眼', 'Bubbles') , cat: 'happy' },
   { id: 'swirl',    names: names('圈圈眼', '圈圈眼', 'Swirl') },
@@ -341,10 +353,24 @@ export const EYE_STYLES = [
   { id: 'diamond', names: names('圆角方瞳', '圓角方瞳', 'Rounded Square Eyes') },
   { id: 'jelly', names: names('糯糯眼', '糯糯眼', 'Mochi Eyes') },
   { id: 'comet', names: names('弯弯豆眼', '彎彎豆眼', 'Curved Bean Eyes') },
+  { id: 'daisyEye', names: names('小雏菊瞳', '小雛菊瞳', 'Daisy Eyes'), cat: 'happy' },
+  { id: 'kittyEye', names: names('猫耳瞳', '貓耳瞳', 'Kitty Ears'), cat: 'fun' },
+  { id: 'dewEye', names: names('晨露眼', '晨露眼', 'Morning Dew'), cat: 'sad' },
+  { id: 'flutterEye', names: names('蝶翼眼', '蝶翼眼', 'Butterfly Wings'), cat: 'love' },
+  { id: 'shellEye', names: names('扇贝眼', '扇貝眼', 'Scallop Eyes'), cat: 'shock' },
+  { id: 'custardEye', names: names('焦糖布丁眼', '焦糖布丁眼', 'Caramel Custard'), cat: 'happy' },
+  { id: 'mistLid', names: names('泪珠垂眸','淚珠垂眸','Misty Lids'), cat: 'sad' },
+  { id: 'braveArc', names: names('含泪弯弯','含淚彎彎','Brave Smile'), cat: 'sad' },
+  { id: 'scrunch', names: names('用力皱皱','用力皺皺','Scrunched'), cat: 'fun' },
+  { id: 'poolEye', names: names('盈泪圆瞳','盈淚圓瞳','Pooling Tears'), cat: 'sad' },
+  { id: 'bearEye', names: names('熊耳眼', '熊耳眼', 'Bear Ears'), cat: 'fun' },
+  { id: 'leafEye', names: names('新叶眼', '新葉眼', 'Fresh Leaves'), cat: 'basic' },
+  { id: 'gemEye', names: names('切面宝石眼', '切面寶石眼', 'Faceted Gems'), cat: 'shock' },
+  { id: 'tulipEye', names: names('郁金香眼', '鬱金香眼', 'Tulip Eyes'), cat: 'love' },
 ];
 
 /** 自身就是闭合造型的眼型，不参与眨眼动画 */
-export const CLOSED_EYES = new Set(['arc', 'arcStar', 'cryArc', 'sleepArc', 'x', 'chevron', 'squeeze', 'wink', 'blade', 'flat', 'slash']);
+export const CLOSED_EYES = new Set(['scrunch', 'braveArc', 'arc', 'arcStar', 'cryArc', 'sleepArc', 'x', 'chevron', 'squeeze', 'wink', 'blade', 'flat', 'slash']);
 
 const AMBER = '#E8B45E';
 
@@ -410,6 +436,12 @@ export const HIGHLIGHT_STYLES = [
   { id: 'hearts',  names: names('双爱心高光', '雙愛心高光', 'Twin hearts') },
   { id: 'crescent2', names: names('双月牙高光', '雙月牙高光', 'Twin crescents') },
   { id: 'petal',   names: names('花瓣高光', '花瓣高光', 'Petal') },
+  { id: 'paw',     names: names('猫爪高光', '貓爪高光', 'Paw print') },
+  { id: 'crown',   names: names('皇冠高光', '皇冠高光', 'Crown') },
+  { id: 'bolt',    names: names('闪电高光', '閃電高光', 'Lightning') },
+  { id: 'note',    names: names('音符高光', '音符高光', 'Music note') },
+  { id: 'ribbon',  names: names('蝴蝶结高光', '蝴蝶結高光', 'Bow') },
+  { id: 'dewdrop', names: names('露珠高光', '露珠高光', 'Dewdrop') },
   { id: 'none',    names: names('无高光', '無高光', 'None') },
 ];
 
@@ -420,6 +452,52 @@ function drawHighlight(ctx, cx, cy, rx, ry, o) {
   const col = holeColor(o);
   const style = o.hlStyle || 'eight';
 
+  if (['paw', 'crown', 'bolt', 'note', 'ribbon', 'dewdrop'].includes(style)) {
+    // 使用同一局部坐标系，让各部分随大小一起移动，避免小图案散开。
+    const unit = Math.min(rx, ry) * hs;
+    ctx.save();
+    ctx.translate(cx - rx * .07, cy - ry * .10);
+    ctx.scale(unit, unit);
+    ctx.fillStyle = withAlpha(col, .98);
+    ctx.beginPath();
+    if (style === 'paw') {
+      ctx.moveTo(-.34, .23);
+      ctx.bezierCurveTo(-.34, .08, -.15, -.10, 0, -.10);
+      ctx.bezierCurveTo(.15, -.10, .34, .08, .34, .23);
+      ctx.bezierCurveTo(.34, .46, .12, .34, 0, .34);
+      ctx.bezierCurveTo(-.12, .34, -.34, .46, -.34, .23);
+      for (const x of [-.39, -.14, .14, .39]) {
+        const y = Math.abs(x) > .2 ? -.14 : -.35;
+        ctx.moveTo(x, y);
+        ctx.ellipse(x, y, .108, .15, x, 0, TAU);
+      }
+    } else if (style === 'crown') {
+      ctx.moveTo(-.38, .31); ctx.lineTo(-.53, -.32); ctx.lineTo(-.22, -.07);
+      ctx.lineTo(0, -.48); ctx.lineTo(.22, -.07); ctx.lineTo(.53, -.32); ctx.lineTo(.38, .31);
+    } else if (style === 'bolt') {
+      ctx.moveTo(.05, -.58); ctx.lineTo(.38, -.58); ctx.lineTo(.10, -.10);
+      ctx.lineTo(.42, -.10); ctx.lineTo(-.25, .59); ctx.lineTo(-.08, .09); ctx.lineTo(-.40, .09);
+    } else if (style === 'note') {
+      ctx.ellipse(-.15, .26, .26, .19, -.42, 0, TAU);
+      ctx.moveTo(-.06, .26); ctx.lineTo(-.06, -.49); ctx.lineTo(.42, -.34);
+      ctx.lineTo(.42, -.10); ctx.lineTo(.09, -.21); ctx.lineTo(.09, .26);
+    } else if (style === 'ribbon') {
+      for (const side of [-1, 1]) {
+        ctx.moveTo(side * .09, 0);
+        ctx.bezierCurveTo(side * .65, -.67, side * .65, .67, side * .09, 0);
+      }
+      ctx.moveTo(.14, 0); ctx.arc(0, 0, .14, 0, TAU);
+    } else {
+      ctx.moveTo(0, -.56);
+      ctx.bezierCurveTo(-.05, -.33, -.37, -.06, -.37, .14);
+      ctx.bezierCurveTo(-.37, .61, .37, .61, .37, .14);
+      ctx.bezierCurveTo(.37, -.06, .05, -.33, 0, -.56);
+      ctx.moveTo(.19, .17); ctx.arc(.08, .17, .11, 0, TAU);
+    }
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
   if (style === 'dot') {
     pupilHole(ctx, cx - rx * 0.22, cy - ry * 0.30, rx * 0.38 * hs, ry * 0.30 * hs, col, 0.98);
     return;
@@ -469,13 +547,13 @@ function drawHighlight(ctx, cx, cy, rx, ry, o) {
   }
   if (style === 'gradient') {
     // 渐变瞳：上半亮下半暗，没有硬边
-    const g = ctx.createLinearGradient(cx, cy - ry, cx, cy + ry);
+    const g = ctx.createLinearGradient(cx, cy - ry * hs, cx, cy + ry * hs);
     g.addColorStop(0, withAlpha(col, 0.92));
     g.addColorStop(0.55, withAlpha(col, 0.42));
     g.addColorStop(1, withAlpha(col, 0.10));
     ctx.save();
     ctx.beginPath();
-    ctx.ellipse(cx, cy, rx * 0.82, ry * 0.84, 0, 0, TAU);
+    ctx.ellipse(cx, cy, rx * 0.82 * hs, ry * 0.84 * hs, 0, 0, TAU);
     ctx.fillStyle = g;
     ctx.fill();
     ctx.restore();
@@ -632,6 +710,50 @@ function drawHighlight(ctx, cx, cy, rx, ry, o) {
   pupilHole(ctx, cx - rx * 0.02, cy + ry * 0.42, rx * 0.53 * hs, ry * 0.245 * hs, col, 0.98);
 }
 
+/** 选择器里的单眼预览和实际表情共用墨眼与高光路径。 */
+export function renderHighlightPreview(canvas, state) {
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.save();
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  const scale = Math.min(canvas.width, canvas.height) / (2.2 * Math.max(L.eyeRX, L.eyeRY));
+  ctx.scale(scale, scale);
+  inkEye(ctx, {
+    rx: L.eyeRX, ry: L.eyeRY, eye: state.eyeColor, highlight: state.highlightColor,
+    hlOn: state.highlightOn, hlStyle: state.highlightStyle, hlScale: state.highlightScale,
+  }, makeRng(83));
+  ctx.restore();
+}
+
+// The current path is the fixed eye socket. Keep lids and tears stationary;
+// move only the coloured part and its highlights inside the socket.
+export function canFollowEyes(style) {
+  return (!CLOSED_EYES.has(style) || style === 'wink') &&
+    !['heart', 'wide', 'wideAngry', 'wideSad', 'wideCry', 'blank', 'ring', 'swirl'].includes(style);
+}
+function fillPupil(ctx, o, cx, cy, rx, ry) {
+  if (o.followEyes) {
+    ctx.save();
+    ctx.fillStyle = '#fffdf7';
+    ctx.strokeStyle = withAlpha(o.eye, .58);
+    ctx.lineWidth = .46;
+    withReliefTag(.64, false, () => ctx.fill());
+    withReliefTag(.36, false, () => ctx.stroke());
+    ctx.restore();
+    ctx.clip();
+    // Left eye is drawn in mirrored coordinates.
+    const dx = (o.side === 'L' ? -1 : 1) * o.gazeX * rx * .29;
+    const dy = o.gazeY * ry * .24;
+    ctx.translate(cx + dx, cy + dy);
+    ctx.scale(.86 * o.pupilScale, .91 * o.pupilScale);
+    ctx.translate(-cx, -cy);
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx, ry, 0, 0, TAU);
+  }
+  ctx.fill();
+  ctx.clip();
+}
+
 function inkEye(ctx, o, rnd, opts = {}) {
   const rx = o.rx * (opts.rxScale == null ? 1 : opts.rxScale);
   const ry = o.ry * (opts.ryScale == null ? 1 : opts.ryScale);
@@ -646,10 +768,12 @@ function inkEye(ctx, o, rnd, opts = {}) {
   ctx.globalAlpha = 1;
   ctx.shadowColor = withAlpha(body, 0.22);
   ctx.shadowBlur = 1.0;
-  ctx.fill();
+  fillPupil(ctx, o, cx, cy, rx, ry);
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'transparent';
+  if (opts.sketch) drawSketchPupil(ctx, o, rx, ry, opts.sketch);
+  else drawHighlight(ctx, cx, cy + (opts.highlightY || 0), rx, ry * (opts.highlightHeight || 1), o);
   ctx.restore();
-
-  drawHighlight(ctx, cx, cy, rx, ry, o);
 }
 
 /* ---------------- 原创萌系追加绘制（共用既有眨眼 / 配色 / 图层） ---------------- */
@@ -680,24 +804,38 @@ function eyeKawaii(ctx, o, style) {
     ctx.bezierCurveTo(-rx * 1.05, -ry * 1.15, rx * 1.05, -ry * 1.15, rx, ry * 0.5);
     ctx.bezierCurveTo(rx * 0.5, ry * 0.95, -rx * 0.5, ry * 0.95, -rx, ry * 0.5);
   } else {
-    // Broad slanted bean with a soft upper indentation and a plump lower lid.
-    ctx.moveTo(-rx*1.08,-ry*.12);
-    ctx.bezierCurveTo(-rx*1.08,-ry*.76,-rx*.35,-ry*.78,rx*.12,-ry*.40);
-    ctx.bezierCurveTo(rx*.65,-ry*.10,rx*.80,-ry*.85,rx*1.03,-ry*.45);
-    ctx.bezierCurveTo(rx*1.46,ry*.42,rx*.48,ry*.86,-rx*.23,ry*.75);
-    ctx.bezierCurveTo(-rx*.84,ry*.66,-rx*1.08,ry*.28,-rx*1.08,-ry*.12);
+    // A plump kidney bean with tangent joins at both ends of the dip.
+    ctx.moveTo(-rx, 0);
+    ctx.bezierCurveTo(-rx,-ry*.55,-rx*.63,-ry*.82,-rx*.29,-ry*.82);
+    ctx.bezierCurveTo(rx*.09,-ry*.82,rx*.12,-ry*.46,rx*.55,-ry*.46);
+    ctx.bezierCurveTo(rx*.83,-ry*.46,rx*1.03,-ry*.26,rx*1.03,ry*.1);
+    ctx.bezierCurveTo(rx*1.03,ry*.59,rx*.55,ry*.86,0,ry*.86);
+    ctx.bezierCurveTo(-rx*.57,ry*.86,-rx,ry*.58,-rx,0);
   }
   ctx.closePath();
-  ctx.fill();
-  // 高光统一走现有开关、大小和图案，并裁在眼睛轮廓内。
-  ctx.clip();
-  withReliefTag(.5, false, () => drawHighlight(ctx, 0, 0, rx * 0.8, ry * 0.8, o));
+  fillPupil(ctx, o, 0, 0, rx, style === 'diamond' ? ry * .68 : ry);
+  drawHighlight(ctx, 0, 0, rx * 0.8, ry * 0.8, o);
   ctx.restore();
 }
 
 function browKawaii(ctx, o, style, rnd) {
   const c = withAlpha(o.ink, 0.85);
-  if (style === 'beanBrow') {
+  if (style === 'boltBrow') {
+    iconStroke(ctx, () => {
+      ctx.moveTo(-5, 1.7); ctx.lineTo(-0.4, -1.1); ctx.lineTo(0.4, 0.85); ctx.lineTo(5, -2.1);
+    }, o.ink, 1.65, 0.9, 0.2);
+  } else if (style === 'pearlBrow') {
+    for (const [x, y, r] of [[-3.6, 0.6, 1.3], [0, -0.6, 1.05], [3, -0.3, 0.78]]) icingDot(ctx, x, y, r, r, c, 0, 0.2);
+  } else if (style === 'curlBrow') {
+    iconStroke(ctx, () => {
+      ctx.moveTo(-5, 1.75); ctx.bezierCurveTo(-3, -2.5, 5.6, -3.5, 4.4, 0.45);
+      ctx.bezierCurveTo(3.8, 2.45, 1.3, 1.7, 1.8, 0.28);
+    }, o.ink, 1.26, 0.88, 0.2);
+  } else if (style === 'wingBrow') {
+    ctx.beginPath(); ctx.moveTo(-5.6, 1.4); ctx.quadraticCurveTo(-1.8, -2.4, 5.4, -2.8);
+    ctx.lineTo(2.4, -0.5); ctx.lineTo(5.7, -0.7); ctx.quadraticCurveTo(2, 2.4, -5.6, 1.4);
+    ctx.fillStyle = c; ctx.fill();
+  } else if (style === 'beanBrow') {
     ctx.beginPath();
     ctx.moveTo(-3.4, 0.5);
     ctx.bezierCurveTo(-4.6, -2.4, 2.7, -3.3, 3.5, -0.8);
@@ -712,59 +850,74 @@ function browKawaii(ctx, o, style, rnd) {
   }
 }
 
-// Small stylized mouths only: no imposed animal nose or realistic muzzle.
-function mouthAnimal(ctx, o, style) {
+// One continuous lip: short upright corners, broad round lobes and a low,
+// smooth centre. Keep the same path for clipping and the final lip stroke.
+function catLip(ctx, width, top) {
+  ctx.beginPath();
+  ctx.moveTo(-width, top);
+  ctx.bezierCurveTo(-width*1.06, top+1.35, -width*.86, top+1.68, -width*.59, top+1.60);
+  ctx.bezierCurveTo(-width*.34, top+1.57, -width*.15, top+1.02, 0, top+1.02);
+  ctx.bezierCurveTo(width*.15, top+1.02, width*.34, top+1.57, width*.59, top+1.60);
+  ctx.bezierCurveTo(width*.86, top+1.68, width*1.06, top+1.35, width, top);
+}
+
+function drawCatMouth(ctx, o, style) {
+  const bear = style === 'bearMuzzle', fox = style === 'foxSmile';
+  const width = fox ? 3.65 : style === 'hamsterNibble' ? 3.35 : style === 'kittenMew' ? 2.74 : 3.0;
+  const top = bear ? .04 : -.66;
   ctx.save();
-  const stroke = (points, width=1.05) => chalk(ctx, points, width, o.mouth, o.rnd, {jitter:.06});
-  const arc = (ax,ay,bx,by,cx,cy) => quadPts({x:ax,y:ay},{x:bx,y:by},{x:cx,y:cy},14);
-  if (style === 'kittenMew' || style === 'puppyPant') {
-    if (style === 'puppyPant') {
-      ctx.beginPath();ctx.moveTo(-1.55,.9);ctx.lineTo(1.55,.9);
-      ctx.bezierCurveTo(1.6,5.4,-1.6,5.4,-1.55,.9);ctx.closePath();
-      ctx.fillStyle=o.tongue;withReliefTag(.85,false,()=>ctx.fill());
-      // Separate the soft tongue rim from its finer, shallow center groove.
-      ctx.strokeStyle=withAlpha(shade(o.tongue,-.28),.9);ctx.lineWidth=.48;
-      withReliefTag(.65,false,()=>ctx.stroke());
-      ctx.beginPath();ctx.moveTo(0,1.75);
-      ctx.quadraticCurveTo(.05,2.25,0,2.75);
-      ctx.strokeStyle=withAlpha(shade(o.tongue,-.20),.65);
-      ctx.lineWidth=.20;ctx.lineCap='round';
-      withReliefTag(.36,false,()=>ctx.stroke());
+  ctx.lineCap = ctx.lineJoin = 'round';
+  if (bear) {
+    ctx.beginPath(); ctx.moveTo(0, -.82); ctx.lineTo(0, top+1.02);
+    ctx.strokeStyle = o.mouth; ctx.lineWidth = .85; ctx.stroke();
+  } else if (style !== 'w') {
+    ctx.save();
+    catLip(ctx, width, top);
+    ctx.lineTo(width, 6); ctx.lineTo(-width, 6); ctx.closePath(); ctx.clip();
+    if (style === 'wOpen' || style === 'kittenMew') {
+      const small = style === 'kittenMew';
+      const w = small ? 1.48 : 2.43, h = small ? 2.65 : 3.72;
+      ctx.beginPath(); ctx.moveTo(-w, 0);
+      ctx.bezierCurveTo(-w, h*.62, -w*.57, h, 0, h);
+      ctx.bezierCurveTo(w*.57, h, w, h*.62, w, 0);
+      ctx.closePath(); ctx.fillStyle = shade(o.mouth, -.43);
+      withReliefTag(.06, false, () => ctx.fill());
+      ctx.clip();
+      if (!small) icingDot(ctx, 0, h, 1.93, 1.34, o.tongue, -.08, .38);
+    } else if (style === 'puppyPant' || style === 'blep') {
+      const puppy = style === 'puppyPant';
+      if (!puppy) ctx.translate(1.07, 0);
+      const w = puppy ? 1.53 : 1.12, h = puppy ? 4.38 : 3.02;
+      ctx.beginPath(); ctx.moveTo(-w, 0); ctx.lineTo(w, 0);
+      ctx.bezierCurveTo(w, h*.79, w*.88, h, 0, h);
+      ctx.bezierCurveTo(-w*.88, h, -w, h*.79, -w, 0);
+      ctx.fillStyle = o.tongue; withReliefTag(.85, false, () => ctx.fill());
+      // The lip is the boldest stroke; keep the tongue edge and crease lighter.
+      ctx.strokeStyle = shade(o.tongue, -.28); ctx.lineWidth = puppy ? .38 : .26;
+      withReliefTag(.65, false, () => ctx.stroke());
+      if (puppy) {
+        ctx.beginPath(); ctx.moveTo(0, 1.43); ctx.quadraticCurveTo(.14, 2.16, -.03, 2.93);
+        ctx.strokeStyle = withAlpha(shade(o.tongue, -.36), .62);
+        ctx.lineWidth = .16; withReliefTag(.36, false, () => ctx.stroke());
+      }
     } else {
-      ctx.beginPath();ctx.moveTo(-2,.9);ctx.quadraticCurveTo(0,5,2,.9);
-      ctx.closePath();ctx.fillStyle=shade(o.mouth,-.35);ctx.fill();
+      const h = fox ? 2.35 : style === 'lopBunnyMouth' ? 3.23 : 2.55;
+      ctx.beginPath();
+      if (fox) roundRectPath(ctx, 1.28, -.1, 1.32, h+.1, .65);
+      else roundRectPath(ctx, -1.31, -.1, 2.62, h+.1, .64);
+      ctx.fillStyle = '#fffaf6'; withReliefTag(.92, false, () => ctx.fill());
+      ctx.strokeStyle = withAlpha(o.mouth, .65); ctx.lineWidth = .29;
+      withReliefTag(.2, false, () => ctx.stroke());
+      if (!fox) {
+        ctx.beginPath(); ctx.moveTo(0, 1.10); ctx.lineTo(0, h-.25);
+        withReliefTag(.2, false, () => ctx.stroke());
+      }
     }
-    stroke(arc(-3.4,.1,-1.9,2.6,0,.2));
-    stroke(arc(0,.2,1.9,2.6,3.4,.1));
-  } else if (style === 'lopBunnyMouth') {
-    ctx.fillStyle='#fffaf6';roundRectPath(ctx,-1.35,.8,2.7,2.4,.85);withReliefTag(.92,false,()=>ctx.fill());
-    ctx.strokeStyle=withAlpha(o.mouth,.6);ctx.lineWidth=.45;
-    ctx.beginPath();ctx.moveTo(0,1.5);ctx.lineTo(0,2.7);ctx.stroke();
-    stroke(arc(-3,.1,-1.6,2.1,0,.35));stroke(arc(0,.35,1.6,2.1,3,.1));
-  } else if (style === 'bearMuzzle') {
-    stroke([{x:0,y:-.65},{x:0,y:1.05}],.9);
-    stroke(arc(-3,1.1,-1.3,3.0,0,1.05));stroke(arc(0,1.05,1.3,3.0,3,1.1));
-  } else if (style === 'hamsterNibble') {
-    // Two incisors share a hidden upper root, with a short recessed seam.
-    roundRectPath(ctx,-1.30,.62,2.60,2.05,.65);
-    ctx.fillStyle='#fffaf6';withReliefTag(.92,false,()=>ctx.fill());
-    ctx.strokeStyle=withAlpha(o.mouth,.65);ctx.lineWidth=.36;
-    withReliefTag(.2,false,()=>ctx.stroke());
-    ctx.beginPath();ctx.moveTo(0,1.22);ctx.lineTo(0,2.22);
-    withReliefTag(.2,false,()=>ctx.stroke());
-    // Paint the lip last so the teeth emerge from it, not float between lobes.
-    stroke(arc(-3.5,.1,-2.2,2.05,0,.70),.95);
-    stroke(arc(0,.70,2.2,2.05,3.5,.1),.95);
-  } else {
-    // A rounded canine tucked behind the right lip; only its lower tip shows.
-    roundRectPath(ctx,1.35,.78,1.25,1.55,.60);
-    ctx.fillStyle='#fffaf6';withReliefTag(.92,false,()=>ctx.fill());
-    ctx.strokeStyle=withAlpha(o.mouth,.65);ctx.lineWidth=.35;
-    withReliefTag(.2,false,()=>ctx.stroke());
-    stroke(arc(-3.7,-.2,-2.1,2.6,0,.4));
-    stroke(arc(0,.4,2.1,2.6,3.7,-.2));
+    ctx.restore();
   }
-  ctx.restore();
+  catLip(ctx, width, top);
+  ctx.strokeStyle = o.mouth; ctx.lineWidth = .96;
+  ctx.stroke(); ctx.restore();
 }
 
 function mouthKawaii(ctx, o, style) {
@@ -800,7 +953,7 @@ function mouthKawaii(ctx, o, style) {
     ctx.closePath(); ctx.fillStyle = shade(o.mouth, -0.48); withReliefTag(.06,false,()=>ctx.fill());
     ctx.save(); ctx.clip();
     ctx.beginPath(); ctx.ellipse(0, 4.2, 2.7, 1.4, 0, 0, TAU);
-    ctx.fillStyle = o.tongue; withReliefTag(.85,false,()=>ctx.fill());
+    ctx.fillStyle = o.tongue; withReliefTag(.38,false,()=>ctx.fill());
     if (style !== 'bean') {
       ctx.beginPath();
       if (style === 'fangSmile') {
@@ -811,10 +964,22 @@ function mouthKawaii(ctx, o, style) {
       ctx.closePath(); ctx.fillStyle = '#FFFFFF'; withReliefTag(.92,false,()=>ctx.fill());
       if (style === 'bunnyTooth') {
         ctx.beginPath(); ctx.moveTo(0, 0.4); ctx.lineTo(0, 1.7);
-        ctx.strokeStyle = withAlpha(o.mouth, 0.7); ctx.lineWidth = 0.38; ctx.stroke();
+        ctx.strokeStyle = withAlpha(shade(o.mouth, .30), .75); ctx.lineWidth = .30;
+        withReliefTag(.2,false,()=>ctx.stroke());
       }
     }
     ctx.restore();
+    if (style === 'bunnyTooth') {
+      // Draw the lip last: its edge must cover the clipped teeth/tongue roots.
+      ctx.beginPath();
+      ctx.moveTo(-3.0,.25);
+      ctx.bezierCurveTo(-1.5,.65,1.5,.65,3.0,.25);
+      ctx.bezierCurveTo(4.8,-.05,4.35,2.8,2.5,3.8);
+      ctx.bezierCurveTo(.9,4.8,-.9,4.8,-2.5,3.8);
+      ctx.bezierCurveTo(-4.35,2.8,-4.8,-.05,-3.0,.25);
+      ctx.closePath();ctx.strokeStyle=o.mouth;ctx.lineWidth=.65;ctx.lineJoin='round';
+      withReliefTag(.16,false,()=>ctx.stroke());
+    }
   }
   ctx.restore();
 }
@@ -902,6 +1067,130 @@ function decoKawaii(ctx, o, style) {
 
 /* ---------- 各眼型 ---------- */
 
+// Draw inside fillPupil's clip and transform, so the ink follows the pupil.
+function drawSketchPupil(ctx, o, rx, ry, style) {
+  if (!o.hlOn) return;
+  const left = o.side === 'L';
+  ctx.save();
+  ctx.scale(rx / 7, ry / 8);
+  if (left) ctx.scale(-1, 1);
+  ctx.fillStyle = ctx.strokeStyle = holeColor(o);
+  ctx.lineJoin = ctx.lineCap = 'round';
+  const line = (alpha, thickness, path) => {
+    ctx.globalAlpha = alpha; ctx.lineWidth = thickness;
+    ctx.beginPath(); path(); ctx.stroke();
+  };
+  const star = (x,y,r,n=4) => {
+    ctx.globalAlpha = .94;
+    starPathRounded(ctx,x,y,r,n,.5,.68); ctx.fill();
+  };
+  const heart = (x,y,r) => {
+    ctx.globalAlpha = .92; heartPath(ctx,x,y,r); ctx.fill();
+  };
+  // Thin reflection along the rim; pencil hatching across the lower iris.
+  line(.88,.56,()=>ctx.ellipse(0,.1,6.57,7.6,-.07,3.75,5.53));
+  for(let j=0;j<4;j++) {
+    const w=[2.65,4.26,4.01,2.87][j], y=1.34+j*1.03;
+    line(.34,.21,()=>{ctx.moveTo(-w,y+.55);ctx.quadraticCurveTo(0,y-.25,w,y-.61);});
+  }
+  ctx.translate(0,-2.25); ctx.scale(o.hlScale,o.hlScale);
+  const dot = (x,y,w,h=w,angle=0) => {
+    ctx.globalAlpha=.94; ctx.beginPath(); ctx.ellipse(x,y,w,h,angle,0,TAU); ctx.fill();
+  };
+  const trace = path => line(.94,.42,path);
+  if (style==='sunInk' && left) {
+    dot(0,0,1.36);
+    for(let i=0;i<8;i++) {
+      const a=i*TAU/8;
+      dot(2.28*Math.cos(a),2.28*Math.sin(a),.46,.21,a);
+    }
+  } else if (style==='sunInk') {
+    trace(()=>{
+      ctx.moveTo(-2,1.46);ctx.bezierCurveTo(-4,1.46,-3.95,-.96,-2,-.87);
+      ctx.bezierCurveTo(-1.5,-3.36,1.83,-2.85,1.88,-.7);
+      ctx.bezierCurveTo(4,-.94,4,1.46,2,1.46);ctx.closePath();
+    });
+    star(2.9,-2,.77);heart(-1.4,2.8,.87);
+  } else if (style==='pawInk' && left) {
+    dot(0,1,1.64,1.08);dot(0,.44,1.02);
+    for(const s of [-1,1]) { dot(s*.78,-1.68,.58,.85,s*.2);dot(s*2.14,-.66,.55,.78,s*.48); }
+  } else if (style==='pawInk') {
+    trace(()=>{
+      ctx.ellipse(-.86,.2,2.28,1.54,0,0,TAU);
+      ctx.moveTo(1.42,.2);ctx.bezierCurveTo(4,-2.4,3.88,2.8,1.42,.2);
+    });
+    dot(-1.87,0,.29);dot(-3.42,-1.65,.31);dot(-2.67,-2.52,.21);
+  } else if (style==='bloomInk' && left) {
+    for(let i=0;i<5;i++) {
+      const a=i*TAU/5-Math.PI/2;
+      dot(1.58*Math.cos(a),1.58*Math.sin(a),1.07,.85,a);
+    }
+    dot(0,0,.3);star(3.34,1.63,.84);
+  } else if (style==='bloomInk') {
+    for(const s of [-1,1]) {
+      dot(s*1.57,-.64,1.55,.94,-s*.66);dot(s*1.26,1.19,.98,.78,s*.72);
+      trace(()=>{ctx.moveTo(0,-.58);ctx.quadraticCurveTo(0,-1.9,s*.79,-2.23);});
+    }
+    dot(0,.32,.27,1.28);
+  } else if (style==='cherryInk' && left) {
+    dot(-1.64,.88,1.19);dot(1.25,1.44,1.15);
+    trace(()=>{ctx.moveTo(-1.64,.88);ctx.quadraticCurveTo(-1.7,-.95,.52,-2.16);ctx.quadraticCurveTo(.3,-.68,1.25,1.44);});
+    dot(1.66,-1.83,1.13,.47,.35);
+  } else if (style==='cherryInk') {
+    for(const s of [-1,1]) trace(()=>{
+      ctx.moveTo(s*.54,0);ctx.bezierCurveTo(s*4.14,-4.58,s*4.14,3.96,s*.54,0);
+      ctx.quadraticCurveTo(s*.6,1.52,s*1.73,2.21);
+    });
+    dot(0,0,.81);
+  } else if (style==='musicInk' && left) {
+    trace(()=>{ctx.arc(0,.31,2.55,Math.PI,TAU);});
+    for(const s of [-1,1]) dot(s*2.28,.99,.72,1.28,-s*.22);
+    heart(0,.43,1.32);
+  } else if (style==='musicInk') {
+    trace(()=>{ctx.moveTo(-1.26,1.55);ctx.lineTo(-1.26,-1.42);ctx.lineTo(2.23,-2.28);ctx.lineTo(2.23,.75);});
+    dot(-1.99,1.55,1,.72,-.4);dot(1.5,.75,1,.72,-.4);star(-3.15,-1.7,.84);
+  } else if (style==='rainInk' && left) {
+    trace(()=>{
+      ctx.moveTo(-3,.15);ctx.bezierCurveTo(-2.87,-3.23,2.87,-3.23,3,.15);
+      for(const x of [2,0,-2])ctx.quadraticCurveTo(x,-.65,x-1,.15);
+      ctx.moveTo(0,.15);ctx.lineTo(0,1.82);ctx.bezierCurveTo(0,3.1,1.73,3,1.73,1.8);
+    });
+  } else if (style==='rainInk') {
+    for(const [x,y,r] of [[-1.37,.5,1.47],[1.94,-1.3,.83],[2.47,1.62,.66]]) {
+      ctx.beginPath();ctx.moveTo(x,y-1.74*r);
+      ctx.bezierCurveTo(x+2*r,y+1.87*r,x-2*r,y+1.87*r,x,y-1.74*r);
+      ctx.globalAlpha=.94;ctx.fill();
+    }
+  } else if(style==='orbitInk' && !left) {
+    ctx.save(); ctx.translate(-1.21,-.45); ctx.rotate(-.56);
+    line(.93,.34,()=>ctx.arc(0,0,1.66,0,TAU));
+    line(.95,.34,()=>ctx.ellipse(0,0,2.92,.71,0,-.45,Math.PI+.45));
+    star(-.38,-.6,.62); ctx.restore();
+    heart(2.94,1.01,1.35); heart(3.96,3.92,.96);
+  } else if(style==='moonInk' && left) {
+    ctx.globalAlpha=.94; crescentPath(ctx,-1,-.1,2.45); ctx.fill(); star(2.4,1,1.22);
+  } else if(style==='moonInk') {
+    star(-1.75,1.1,1.9,5);
+    for(const y of [-.6,.29]) line(.84,.32,()=>{ctx.moveTo(-.5,y+.7);ctx.quadraticCurveTo(1,y-.91,3.86,y-1.36);});
+  } else if(style==='loveInk' && !left) {
+    line(.95,.36,()=>{roundRectPath(ctx,-3,-1.53,6,3.8,.62);ctx.moveTo(-3,-1.53);ctx.lineTo(0,.63);ctx.lineTo(3,-1.53);});
+    heart(0,.73,1.22);
+  } else if(style==='loveInk') {
+    heart(-1.37,0,2.66);star(2.56,.48,1.35);
+  } else if(style==='nightInk') {
+    const points=left?[[-3,1.2],[-1,-1.67],[1,.37],[3,-.61]]:[[-3,-.76],[-.88,.84],[1.05,-1.48],[3.5,1.66]];
+    line(.67,.24,()=>points.forEach(([x,y])=>ctx.lineTo(x,y)));
+    points.forEach(([x,y],i)=>star(x,y,i===1?1.32:.73));
+  } else {
+    star(-2.08,-.42,2.07,5); star(2.59,1.1,1.32,5);
+  }
+  star(-3.32,3.81,.69);star(-4.23,5.48,.47);
+  for(const [x,y] of [[.74,7.47],[2.36,7.98]]) {
+    ctx.globalAlpha=.78;ctx.beginPath();ctx.ellipse(x,y,.64,.35,-.4,0,TAU);ctx.fill();
+  }
+  ctx.restore();
+}
+
 function eyeSoft(ctx, o, rnd, color) {
   inkEye(ctx, o, rnd, { color });
 }
@@ -941,10 +1230,11 @@ function eyeSadInk(ctx, o, rnd) {
 
 function eyeSparkle(ctx, o, rnd) {
   inkEye(ctx, o, rnd);
-  // 下洞里的小十字星
+  // 仅默认双洞附带小星，避免叠在所选图案上。
+  if (!o.hlOn || o.hlStyle !== 'eight') return;
   ctx.save();
   ctx.fillStyle = withAlpha(holeColor(o), 0.95);
-  starPath(ctx, -o.rx * 0.02, o.ry * 0.42, o.rx * 0.30, 0.32);
+  starPath(ctx, -o.rx * 0.02, o.ry * 0.42, o.rx * 0.30 * o.hlScale, 0.32);
   ctx.fill();
   ctx.restore();
 }
@@ -952,11 +1242,12 @@ function eyeSparkle(ctx, o, rnd) {
 function eyeBubble(ctx, o, rnd) {
   inkEye(ctx, o, rnd);
   // 洞里一串小气泡
+  if (!o.hlOn || o.hlStyle !== 'eight') return;
   const bubbles = [[-0.12, 0.34, 0.22], [0.16, 0.45, 0.15], [-0.20, 0.15, 0.12]];
   for (const [bx, by, br] of bubbles) {
     ctx.beginPath();
-    ctx.ellipse(o.rx * bx, o.ry * by, o.rx * br, o.ry * br * 0.9, 0, 0, TAU);
-    ctx.fillStyle = withAlpha('#ffffff', 0.92);
+    ctx.ellipse(o.rx * bx, o.ry * by, o.rx * br * o.hlScale, o.ry * br * 0.9 * o.hlScale, 0, 0, TAU);
+    ctx.fillStyle = withAlpha(holeColor(o), 0.92);
     ctx.fill();
   }
 }
@@ -984,6 +1275,12 @@ function eyeStarShape(ctx, o, rnd) {
   // 圆角四角星：尖角磨圆，整体仍然一眼能认出是星星
   starPathRounded(ctx, 0, 0.4, o.ry * 1.16, 4, 0.44, 0.72);
   ctx.fillStyle = g;
+  if (o.followEyes) {
+    ctx.save();
+    fillPupil(ctx, o, 0, .4, o.rx * .80, o.ry * .74);
+    drawHighlight(ctx, 0, .4, o.rx * .78, o.ry * .68, o);
+    ctx.restore(); return;
+  }
   ctx.fill();
   ctx.save();
   ctx.globalAlpha = 0.38;
@@ -991,11 +1288,16 @@ function eyeStarShape(ctx, o, rnd) {
   ctx.lineWidth = 0.9;
   ctx.stroke();
   ctx.restore();
-  // 高光也用小圆角星，形状语言统一
+  if (!o.hlOn) return;
   ctx.save();
-  ctx.fillStyle = withAlpha(holeColor(o), 0.92);
-  starPathRounded(ctx, -o.rx * 0.20, -o.ry * 0.22, o.rx * 0.36, 4, 0.42, 0.78);
-  ctx.fill();
+  ctx.clip();
+  if (o.hlStyle === 'eight') {
+    ctx.fillStyle = withAlpha(holeColor(o), 0.92);
+    starPathRounded(ctx, -o.rx * 0.20, -o.ry * 0.22, o.rx * 0.36 * o.hlScale, 4, 0.42, 0.78);
+    ctx.fill();
+  } else {
+    drawHighlight(ctx, 0, .4, o.rx * .78, o.ry * .68, o);
+  }
   ctx.restore();
 }
 
@@ -1013,13 +1315,15 @@ function eyeHeartShape(ctx, o, rnd, tint) {
   ctx.fillStyle = g;
   ctx.fill();
   ctx.restore();
-  if (o.hlOn) {
-    const hs = o.hlScale == null ? 1 : o.hlScale;
-    ctx.save();
-    ctx.globalAlpha = 0.8;
-    dot(ctx, -o.rx * 0.30, -o.ry * 0.26, o.rx * 0.24 * hs, holeColor(o));
-    ctx.restore();
+  if (!o.hlOn) return;
+  ctx.save();
+  ctx.clip();
+  if (o.hlStyle === 'eight') {
+    dot(ctx, -o.rx * 0.30, -o.ry * 0.26, o.rx * 0.24 * o.hlScale, holeColor(o), .8);
+  } else {
+    drawHighlight(ctx, 0, o.ry * .15, o.rx * .65, o.ry * .55, o);
   }
+  ctx.restore();
 }
 
 function eyeHetero(ctx, o, rnd) {
@@ -1386,14 +1690,14 @@ function eyeHalf(ctx, o, rnd) {
   ctx.beginPath();
   ctx.rect(-o.rx * 2, lidY, o.rx * 4, o.ry * 4);
   ctx.clip();
-  inkEye(ctx, o, rnd);
+  inkEye(ctx, o, rnd, o.hlStyle === 'eight' ? {} : { highlightY: o.ry * .40, highlightHeight: .54 });
   ctx.restore();
   // 眼皮上缘：手绘稿里是一条细的横向弧，不是眼线
-  chalkArc(ctx, quadPts(
+  withReliefTag(.27, false, () => chalkArc(ctx, quadPts(
     { x: -o.rx * 1.06, y: lidY - 0.1 },
     { x: 0, y: lidY + 1.1 },
     { x: o.rx * 1.06, y: lidY - 0.1 }, 12
-  ), 1.1, o.eye, rnd, { taper: 0.35, jitter: 0.22, blur: 0.9, alpha: 0.85 });
+  ), 1.1, o.eye, rnd, { taper: 0.35, jitter: 0.22, blur: 0.9, alpha: 0.85 }));
 }
 
 function eyeDroopy(ctx, o, rnd) {
@@ -1407,30 +1711,34 @@ function eyeDroopy(ctx, o, rnd) {
   ctx.lineTo(-o.rx * 2, o.ry * 4);
   ctx.closePath();
   ctx.clip();
-  inkEye(ctx, o, rnd);
+  inkEye(ctx, o, rnd, o.hlStyle === 'eight' ? {} : { highlightY: o.ry * .42, highlightHeight: .50 });
   ctx.restore();
   // 下垂眼皮线
-  chalkArc(ctx, quadPts(
+  withReliefTag(.27, false, () => chalkArc(ctx, quadPts(
     { x: -o.rx * 1.04, y: lidY + 0.1 },
     { x: o.rx * 0.1, y: lidY - o.ry * 0.26 },
     { x: o.rx * 1.04, y: lidY + o.ry * 0.3 }, 14
-  ), 1.6, o.eye, rnd, { taper: 0.45, jitter: 0.25, blur: 1.1, alpha: 0.9 });
+  ), 1.6, o.eye, rnd, { taper: 0.45, jitter: 0.25, blur: 1.1, alpha: 0.9 }));
 }
 
 function eyeTeary(ctx, o, rnd) {
   inkEye(ctx, o, rnd);
   // 眼底一点水光 + 挂下来的泪滴
-  dot(ctx, -o.rx * 0.10, o.ry * 0.62, o.rx * 0.16, '#ffffff', 0.55);
+  if (o.hlOn && o.hlStyle === 'eight') dot(ctx, -o.rx * 0.10, o.ry * 0.62, o.rx * 0.16 * o.hlScale, holeColor(o), 0.55);
   drawDrop(ctx, -o.rx * 0.02, o.ry * 1.18, o.rx * 0.24, o.tear, 0.95);
 }
 
 function eyeDot(ctx, o, rnd) {
   organicPath(ctx, 0, 0.4, o.rx * 0.40, o.ry * 0.44, rnd, 0.1);
   ctx.fillStyle = o.eye;
+  ctx.save();
   ctx.globalAlpha = 0.92;
-  ctx.fill();
+  fillPupil(ctx, o, 0, .4, o.rx * .40, o.ry * .44);
   ctx.globalAlpha = 1;
-  dot(ctx, -o.rx * 0.1, -o.ry * 0.06, o.rx * 0.1, '#ffffff', 0.6);
+  if (!o.hlOn) { ctx.restore(); return; }
+  if (o.hlStyle === 'eight') dot(ctx, -o.rx * 0.1, -o.ry * 0.06, o.rx * 0.1 * o.hlScale, holeColor(o), 0.6);
+  else drawHighlight(ctx, 0, .4, o.rx * .40, o.ry * .44, o);
+  ctx.restore();
 }
 
 function eyeUp(ctx, o, rnd) {
@@ -1460,12 +1768,13 @@ function eyeArcStar(ctx, o, rnd) {
   const pts = arcPts(o, 0.62);
   chalkArc(ctx, pts, 2.4, o.eye, rnd, { taper: 0.55, jitter: 0.3 });
   // 弧上的小星星
+  if (!o.hlOn) return;
   for (const t of [0.28, 0.72]) {
     const i = Math.round(t * (pts.length - 1));
     const p = pts[i];
     ctx.save();
     ctx.fillStyle = withAlpha(holeColor(o), 0.95);
-    starPath(ctx, p.x, p.y + 2.2, 1.5, 0.32);
+    starPath(ctx, p.x, p.y + 2.2, 1.5 * o.hlScale, 0.32);
     ctx.fill();
     ctx.restore();
   }
@@ -1488,16 +1797,169 @@ function drawOneEye(ctx, o, style, blink) {
     const tag = o.side === 'R' ? 0.9 : 0.2;
     return withReliefTag(tag, false, () => drawOneEyeImpl(ctx, o, style, blink));
   }
-  const lineEye = style === 'x' || style === 'chevron' || style === 'squeeze' || style === 'blade'
-    || style === 'sadInk' || style === 'arc' || style === 'arcStar' || style === 'cryArc' || style === 'sleepArc'
-    || style === 'flat' || style === 'slash';
+  // Closed lids are engraved strokes; sadInk is an open, clipped pupil.
+  const lineEye = CLOSED_EYES.has(style);
   return withReliefTag(lineEye ? 0.2 : 0.9, false, () => drawOneEyeImpl(ctx, o, style, blink));
+}
+
+// 整颗眼珠共用同一轮廓裁切高光与内纹，外层仍负责眨眼、睫毛和异色瞳。
+function sweetEye(ctx, o, style) {
+  ctx.save();
+  ctx.scale(o.rx / 7, o.ry / 7.9);
+  ctx.beginPath();
+  let cy = 0;
+  switch (style) {
+    case 'bearEye':
+      ctx.moveTo(-6.1, -3);
+      ctx.bezierCurveTo(-10, -7.5, -4.1, -10.5, -2.4, -6);
+      ctx.quadraticCurveTo(0, -6.6, 2.4, -6);
+      ctx.bezierCurveTo(4.1, -10.5, 10, -7.5, 6.1, -3);
+      ctx.bezierCurveTo(12, 11.2, -12, 11.2, -6.1, -3);
+      break;
+    case 'leafEye':
+      ctx.moveTo(4.5,-7.7);
+      ctx.bezierCurveTo(8.6,-7.7,7.5,7.4,-2.4,7.4);
+      ctx.bezierCurveTo(-10,7.4,-8.4,-7.7,4.5,-7.7);
+      break;
+    case 'gemEye':
+      ctx.moveTo(-3,-6.8); ctx.lineTo(3,-6.8);
+      ctx.bezierCurveTo(6,-6.8,7.7,-3.8,7.7,-1.6);
+      ctx.bezierCurveTo(7.7,1,2.5,8,0,8);
+      ctx.bezierCurveTo(-2.5,8,-7.7,1,-7.7,-1.6);
+      ctx.bezierCurveTo(-7.7,-3.8,-6,-6.8,-3,-6.8);
+      break;
+    case 'tulipEye':
+      ctx.moveTo(-7.4,-4.8);
+      ctx.bezierCurveTo(-7.4,-9.7,-5.3,-5.4,-3.6,-5.4);
+      ctx.bezierCurveTo(-2.4,-5.4,-2.1,-8.1,0,-8.1);
+      ctx.bezierCurveTo(2.1,-8.1,2.4,-5.4,3.6,-5.4);
+      ctx.bezierCurveTo(5.3,-5.4,7.4,-9.7,7.4,-4.8);
+      ctx.bezierCurveTo(7.4,12.3,-7.4,12.3,-7.4,-4.8);
+      break;
+    case 'daisyEye':
+      ctx.moveTo(0, -5.94);
+      for (let i = 0; i < 6; i++) {
+        ctx.bezierCurveTo(1.9, -9.4, 7.45, -6.18, 5.145, -2.97);
+        ctx.rotate(TAU / 6);
+      }
+      break;
+    case 'kittyEye':
+      ctx.moveTo(-6.52, -2.31);
+      ctx.bezierCurveTo(-6.78, -9.54, -5.25, -9.82, -2.11, -5.92);
+      ctx.quadraticCurveTo(0, -6.47, 2.18, -5.88);
+      ctx.bezierCurveTo(5.88, -10.18, 6.92, -9.23, 6.48, -2.2);
+      ctx.bezierCurveTo(10.55, 10.51, -10.24, 10.37, -6.52, -2.31);
+      break;
+    case 'dewEye':
+      cy = 1.52;
+      ctx.moveTo(0.99, -8.45);
+      ctx.bezierCurveTo(2.1, -8.48, 6.86, -1.46, 6.52, 2.09);
+      ctx.bezierCurveTo(5.88, 10.31, -6.57, 9.62, -6.45, 1.69);
+      ctx.bezierCurveTo(-6.39, -2.55, -0.88, -8.39, 0.99, -8.45);
+      break;
+    case 'flutterEye':
+      ctx.moveTo(-5.48, 3.1);
+      ctx.bezierCurveTo(-9.5, -3.76, 5.34, -11.77, 7.53, -6.61);
+      ctx.quadraticCurveTo(9.09, -2.57, 4.72, 0.2);
+      ctx.bezierCurveTo(11.34, 6.48, 1.11, 11.94, -5.48, 3.1);
+      break;
+    case 'shellEye':
+      ctx.moveTo(-7.54, -1.59);
+      ctx.quadraticCurveTo(-8.72, -6.33, -4.36, -5.77);
+      ctx.bezierCurveTo(-4.08, -9.02, 3.65, -9.08, 4.16, -5.77);
+      ctx.quadraticCurveTo(9.09, -6.02, 7.4, -1.32);
+      ctx.lineTo(3.98, 5.61);
+      ctx.quadraticCurveTo(0, 9.53, -4.02, 5.56);
+      break;
+    case 'custardEye':
+      ctx.moveTo(-5.08, -5.35);
+      ctx.bezierCurveTo(-4.38, -8.55, 4.36, -8.4, 5.06, -5.13);
+      ctx.lineTo(7.18, 4.08);
+      ctx.bezierCurveTo(8.19, 8.51, -8.09, 8.86, -7.26, 4.04);
+      break;
+  }
+  ctx.closePath();
+  ctx.fillStyle = o.eye;
+  fillPupil(ctx, o, 0, cy, o.rx, o.ry);
+  const milk = shade(o.eye, 0.35);
+  if (style === 'bearEye') {
+    for (const s of [-1, 1]) icingDot(ctx, s * 5.5, -5.95, 1.35, 1.35, mixHex(o.eye, o.blush, 0.63), 0, 0.58);
+  } else if (style === 'leafEye') {
+    iconStroke(ctx, () => {
+      ctx.moveTo(-5, 7); ctx.quadraticCurveTo(1, 4.8, 5.7, -6.4);
+      ctx.moveTo(0, 3.1); ctx.lineTo(5, 1.3);
+    }, milk, 0.86, 0.78, 0.61);
+  } else if (style === 'gemEye') {
+    ctx.beginPath(); ctx.moveTo(-8, -1.5); ctx.lineTo(-3.6, -1.5); ctx.lineTo(0, 8.7);
+    ctx.lineTo(3.6, -1.5); ctx.lineTo(8, -1.5); ctx.lineTo(0, 8.7);
+    ctx.fillStyle = milk; withReliefTag(0.7, false, () => ctx.fill());
+  } else if (style === 'tulipEye') {
+    iconStroke(ctx, () => {
+      ctx.moveTo(-6, 6); ctx.quadraticCurveTo(0, 6, 3.6, -4.1);
+    }, mixHex(o.blush, o.eye, 0.55), 1.15, 1, 0.6);
+  } else if (style === 'custardEye') {
+    ctx.beginPath(); ctx.moveTo(-6, -8); ctx.lineTo(6, -8); ctx.lineTo(6, -3.8);
+    ctx.bezierCurveTo(3.9, -4.48, 4.72, 0.35, 2.79, -0.85);
+    ctx.bezierCurveTo(1.92, -1.48, 3.19, -4.22, 0, -3.6);
+    ctx.quadraticCurveTo(-3.79, -2.62, -6, -4.11);
+    ctx.fillStyle = mixHex(o.eye, '#E49B68', 0.58);
+    withReliefTag(0.99, false, () => ctx.fill());
+  } else if (style === 'kittyEye') {
+    for (const s of [-1, 1]) icingDot(ctx, s * 4.86, -5.5, 0.74, 1.38, mixHex(o.blush, o.eye, 0.22), s * 0.34, 0.57);
+  } else if (style === 'flutterEye') {
+    icingDot(ctx, 4.36, -4.45, 1.08, 2.09, milk, 0.83, 0.69);
+    icingDot(ctx, 4.09, 3.59, 1.28, 1.1, milk, 0, 0.69);
+  } else if (style === 'shellEye') {
+    for (const s of [-1, 1]) iconStroke(ctx, () => {
+      ctx.moveTo(2.18 * s, 4.49); ctx.quadraticCurveTo(4.38 * s, 0, 4.32 * s, -4.27);
+    }, milk, 0.76, 0.86, 0.57);
+  } else if (style === 'daisyEye') {
+    icingDot(ctx, 0, 0, 4.66, 4.66, shade(o.eye, 0.19), 0, 0.98);
+  } else {
+    iconStroke(ctx, () => {
+      ctx.moveTo(-4.8, 2.05); ctx.quadraticCurveTo(-4.1, 5.98, 0.52, 5.96);
+    }, mixHex(o.eye, o.tear, 0.74), 1.22, 1, 0.98);
+  }
+  // Reflections sit on the pupil, not at the bottom of a carved hole.
+  drawHighlight(ctx, 0, cy, 5.58, 5.64, o);
+  ctx.restore();
 }
 
 function drawOneEyeImpl(ctx, o, style, blink) {
   switch (style) {
+    case 'bearEye': case 'leafEye': case 'gemEye': case 'tulipEye':
+    case 'daisyEye': case 'kittyEye': case 'dewEye':
+    case 'flutterEye': case 'shellEye': case 'custardEye':
+      sweetEye(ctx, o, style); break;
     case 'peachRound': case 'diamond': case 'jelly': case 'comet':
       eyeKawaii(ctx, o, style); break;
+    case 'scrunch':
+      eyeSqueeze(ctx, o, o.rnd);
+      for (const sign of [-1, 1]) {
+        iconStroke(ctx, () => {
+          ctx.moveTo(o.rx * 1.12, sign * 1.3);
+          ctx.quadraticCurveTo(o.rx * 1.37, sign * 1.6, o.rx * 1.5, sign * 3.1);
+        }, o.ink || o.eye, .85, .8, .25);
+      }
+      break;
+    case 'mistLid': case 'braveArc': case 'poolEye': {
+      const arc = style === 'braveArc';
+      if (arc) eyeArc(ctx, o, o.rnd);
+      else if (style === 'mistLid') eyeDroopy(ctx, o, o.rnd);
+      else inkEye(ctx, o, o.rnd);
+      // Mirror with the eye so the stream always clings to the outer corner.
+      const x = o.rx * .61, y = arc ? o.ry * .11 : o.ry * .76;
+      const end = y + o.ry * (o.side === 'L' ? .94 : .73);
+      iconStroke(ctx, () => {
+        ctx.moveTo(x - 1.6, y); ctx.quadraticCurveTo(x + 1, y + .9, x, end);
+      }, o.tear, 1.55, .78, .8);
+      icingDot(ctx, x, end, 1.34, 1.55, o.tear);
+      icingDot(ctx, x - .32, end - .46, .46, .51, '#fff');
+      break;
+    }
+    case 'sunInk': case 'pawInk': case 'bloomInk': case 'cherryInk': case 'musicInk': case 'rainInk':
+    case 'orbitInk': case 'moonInk': case 'loveInk': case 'nightInk':
+      inkEye(ctx, o, o.rnd, { sketch: style, ryScale: 1.08, wobble: .028 }); break;
     case 'soft':     eyeSoft(ctx, o, o.rnd); break;
     case 'sparkle':  eyeSparkle(ctx, o, o.rnd); break;
     case 'bubble':   eyeBubble(ctx, o, o.rnd); break;
@@ -1612,7 +2074,7 @@ function drawEyes(ctx, o, style, blink, rndL, rndR) {
     };
 
     if (orig === 'wink' && side === 'L') {
-      eyeArcStar(ctx, eyeO, rnd);
+      withReliefTag(.2, false, () => eyeArcStar(ctx, eyeO, rnd));
     } else if (CLOSED_EYES.has(orig) && orig !== 'wink') {
       drawOneEye(ctx, eyeO, orig, 0);
     } else if (b <= 0.02) {
@@ -1652,6 +2114,10 @@ export const BROW_STYLES = [
   { id: 'beanBrow', names: names('糯米眉', '糯米眉', 'Rice Brows') },
   { id: 'splitBrow', names: names('双节眉', '雙節眉', 'Split Brows') },
   { id: 'sproutBrow', names: names('嫩芽眉', '嫩芽眉', 'Sprout Brows') },
+  { id: 'boltBrow', names: names('闪电眉', '閃電眉', 'Lightning Brows') },
+  { id: 'pearlBrow', names: names('串珠眉', '串珠眉', 'Pearl Brows') },
+  { id: 'curlBrow', names: names('卷尾眉', '捲尾眉', 'Curled Brows') },
+  { id: 'wingBrow', names: names('燕翼眉', '燕翼眉', 'Swallow Wings') },
 ];
 
 function drawBrows(ctx, o, style, rnd) {
@@ -1668,7 +2134,7 @@ function drawBrows(ctx, o, style, rnd) {
 
     let pts;
     let bw = 1.3;
-    if (['beanBrow', 'splitBrow', 'sproutBrow'].includes(style)) {
+    if (['beanBrow', 'splitBrow', 'sproutBrow', 'boltBrow', 'pearlBrow', 'curlBrow', 'wingBrow'].includes(style)) {
       withReliefTag(0.2, false, () => browKawaii(ctx, o, style, rnd));
       ctx.restore();
       continue;
@@ -1772,6 +2238,20 @@ export const MOUTH_STYLES = [
   { id: 'bearMuzzle', names: names('小熊嘴', '小熊嘴', 'Bear Smile'), cat: 'fun' },
   { id: 'hamsterNibble', names: names('仓鼠啃啃', '倉鼠啃啃', 'Hamster Nibble'), cat: 'fun' },
   { id: 'foxSmile', names: names('小狐狸嘴', '小狐狸嘴', 'Fox Smile'), cat: 'fun' },
+  { id: 'duckBill', names: names('小鸭扁嘴', '小鴨扁嘴', 'Duckling Bill'), cat: 'fun' },
+  { id: 'jamLick', names: names('舔果酱', '舔果醬', 'Jam Lick'), cat: 'happy' },
+  { id: 'heartGasp', names: names('心形惊呼', '心形驚呼', 'Heart Gasp'), cat: 'shock' },
+  { id: 'milkPaci', names: names('含奶嘴', '含奶嘴', 'Pacifier'), cat: 'basic' },
+  { id: 'batFangs', names: names('小蝙蝠牙', '小蝙蝠牙', 'Bat Fangs'), cat: 'fun' },
+  { id: 'gumPop', names: names('吹泡泡糖', '吹泡泡糖', 'Bubblegum Pop'), cat: 'happy' },
+  { id: 'berryBreath', names: names('莓果喘气','莓果喘氣','Berry Breath'), cat: 'shock' },
+  { id: 'riceClench', names: names('糯米咬牙','糯米咬牙','Rice Cake Grit'), cat: 'angry' },
+  { id: 'puddingWail', names: names('布丁嚎啕','布丁嚎啕','Custard Wail'), cat: 'sad' },
+  { id: 'wobbleSmile', names: names('颤颤浅笑','顫顫淺笑','Wavering Smile'), cat: 'sad' },
+  { id: 'sharkGrin', names: names('小鲨鱼笑', '小鯊魚笑', 'Shark Grin'), cat: 'fun' },
+  { id: 'zipLip', names: names('拉链嘴', '拉鍊嘴', 'Zipped Lips'), cat: 'fun' },
+  { id: 'songMouth', names: names('放声唱', '放聲唱', 'Singing'), cat: 'happy' },
+  { id: 'crookedLip', names: names('歪嘴笑', '歪嘴笑', 'Lopsided Smile'), cat: 'fun' },
 ];
 
 function openMouthFill(ctx, w, h, color) {
@@ -1834,71 +2314,162 @@ function tongueShape(ctx, o, x, y, rx, ry, rnd) {
   ctx.restore();
 }
 
+function sweetMouth(ctx, o, style) {
+  const rim = shade(o.mouth, -0.27);
+  const cavity = shade(o.mouth, -0.49);
+  const fill = (color, depth) => {
+    ctx.closePath(); ctx.fillStyle = color;
+    withReliefTag(depth, false, () => ctx.fill());
+  };
+  if (style === 'wobbleSmile') {
+    iconStroke(ctx, () => {
+      ctx.moveTo(-3.9, -.45); ctx.quadraticCurveTo(-3, -1.16, -2.43, .04);
+      ctx.bezierCurveTo(-1, 2.03, .76, 1.42, 2.46, -.02);
+      ctx.quadraticCurveTo(3.15, -.83, 3.8, -.18);
+    }, o.mouth, 1.06, 1, .18);
+    return;
+  }
+  if (style === 'riceClench') {
+    ctx.beginPath(); ctx.moveTo(-4.69, .35);
+    ctx.bezierCurveTo(-4.63, -2.95, 4.63, -2.95, 4.69, .35);
+    ctx.bezierCurveTo(4.69, 3, -4.69, 3, -4.69, .35);
+    fill('#fff7df', .81); ctx.strokeStyle = rim; ctx.lineWidth = .74;
+    withReliefTag(.13, false, () => ctx.stroke());
+    ctx.clip();
+    for (const x of [-2.23, .06, 2.23]) iconStroke(ctx, () => {
+      ctx.moveTo(x, -2); ctx.quadraticCurveTo(x - .37, -.35, x, 1.36);
+    }, rim, .35, .83, .28);
+    return;
+  }
+  if (style === 'berryBreath' || style === 'puddingWail') {
+    const wail = style === 'puddingWail';
+    ctx.beginPath();
+    if (wail) {
+      ctx.moveTo(-5, 2.4); ctx.bezierCurveTo(-4.85, -5.55, 4.85, -5.55, 5, 2.4);
+      ctx.bezierCurveTo(4.25, 5.52, -4.25, 5.52, -5, 2.4);
+    } else {
+      ctx.moveTo(-2.45, .64); ctx.bezierCurveTo(-2.7, -3.6, 1.67, -3.29, 2.35, -.6);
+      ctx.bezierCurveTo(3.57, 3.65, -1.98, 4.34, -2.45, .64);
+    }
+    fill(cavity, .04); ctx.lineWidth = .69; ctx.strokeStyle = rim;
+    withReliefTag(.18, false, () => ctx.stroke()); ctx.clip();
+    if (wail) icingDot(ctx, -.4, -3.03, 3.3, 1.28, '#fff7e7', -.08, .8);
+    icingDot(ctx, .37, wail ? 3.84 : 2.48, wail ? 3.94 : 1.95, wail ? 2.12 : 1.32, o.tongue, -.14, .32);
+    return;
+  }
+  if (style === 'sharkGrin') {
+    ctx.beginPath(); ctx.moveTo(-4.45,-.42);
+    ctx.bezierCurveTo(-4.45,-2.02,-2.7,-1.05,0,-1.05);
+    ctx.bezierCurveTo(2.7,-1.05,4.45,-2.02,4.45,-.42);
+    ctx.bezierCurveTo(4.45,4.12,-4.45,4.12,-4.45,-.42); fill(cavity,.13);
+    ctx.save(); ctx.clip();
+    icingDot(ctx, 0, 3.1, 2.9, 1.62, o.tongue, 0, 0.38);
+    ctx.beginPath(); ctx.moveTo(-4, -1.9);
+    for (let i = -3; i <= 3; i += 2) {
+      const bottom = Math.abs(i) === 3 ? .36 : .95;
+      ctx.bezierCurveTo(i-.88,bottom+.7,i+.88,bottom+.7,i+1,-1.9);
+    }
+    fill('#FFF8E9', 0.83); ctx.restore();
+  } else if (style === 'zipLip') {
+    iconStroke(ctx, () => {
+      ctx.moveTo(-4.6, 0); ctx.lineTo(4.4, 0);
+    }, rim, 0.78, 1, 0.19);
+    iconStroke(ctx, () => {
+      for (let x = -3.6; x < 3; x += 1.65) {
+        ctx.moveTo(x, -0.85); ctx.lineTo(x, 0.85);
+      }
+    }, rim, 0.78, 1, 0.77);
+    iconStroke(ctx, () => ctx.ellipse(4.7, 1.16, 0.78, 1.39, -0.48, 0, TAU), o.mouth, 0.72, 1, 0.89);
+  } else if (style === 'songMouth') {
+    // A lifted smile with a deep rounded opening and a small tongue.
+    ctx.beginPath(); ctx.moveTo(-4.65, -2.06);
+    ctx.bezierCurveTo(-4.9, -3.55, -2.75, -2.44, 0, -2.48);
+    ctx.bezierCurveTo(2.75, -2.44, 4.9, -3.55, 4.65, -2.06);
+    ctx.bezierCurveTo(4.2, 1.88, 2.49, 4.04, 0, 4.04);
+    ctx.bezierCurveTo(-2.49, 4.04, -4.2, 1.88, -4.65, -2.06);
+    fill(cavity, .10);
+    ctx.save(); ctx.clip();
+    icingDot(ctx, 0, -3.18, 4.32, 1.79, '#fff9ed', 0, .76);
+    icingDot(ctx, .16, 3.63, 3.54, 2.53, o.tongue, -.09, .38);
+    ctx.restore();
+  } else if (style === 'crookedLip') {
+    iconStroke(ctx, () => {
+      ctx.moveTo(-4.1, 0.23); ctx.bezierCurveTo(-1.6, 1.8, 2.7, 1.3, 3.7, -1.8);
+      ctx.moveTo(2.45, -2.12); ctx.quadraticCurveTo(3.8, -2.4, 4.58, -0.84);
+    }, rim, 1.06, 1, 0.18);
+  } else if (style === 'duckBill') {
+    ctx.beginPath(); ctx.moveTo(-3.85, 0.28);
+    ctx.bezierCurveTo(-4.5, -0.8, -2.48, -0.67, -1.43, -1.45);
+    ctx.bezierCurveTo(0.57, -2.67, 1.31, -0.84, 3.21, -0.66);
+    ctx.bezierCurveTo(5.44, -0.19, 2.95, 1.03, 2.27, 1.59);
+    ctx.quadraticCurveTo(-0.54, 3.89, -3.85, 0.28);
+    fill(mixHex(o.mouth, '#FFBF6A', 0.46), 0.84);
+    iconStroke(ctx, () => {
+      ctx.moveTo(-3.46, 0.32); ctx.quadraticCurveTo(0.08, 1.12, 3.58, 0.14);
+    }, rim, 0.5, 1, 0.08);
+  } else if (style === 'jamLick') {
+    iconStroke(ctx, () => {
+      ctx.moveTo(-3.69, -0.94); ctx.bezierCurveTo(-2.32, 2.38, 1.49, 2.33, 3.47, -0.45);
+    }, o.mouth, 0.96);
+    ctx.beginPath(); ctx.moveTo(0.43, 1.41);
+    ctx.bezierCurveTo(0.5, -0.6, 3.09, -3.84, 4.32, -2.56);
+    ctx.bezierCurveTo(5.84, -0.85, 3.3, 1.99, 0.43, 1.41);
+    fill(o.tongue, 0.88);
+    iconStroke(ctx, () => {
+      ctx.moveTo(1.22, 1.04); ctx.quadraticCurveTo(1.94, 0.02, 2.98, -0.54);
+    }, shade(o.tongue, -0.25), 0.38, 1, .39);
+  } else if (style === 'heartGasp') {
+    heartPath(ctx, 0, 0.35, 3.71); fill(cavity, 0.04);
+    ctx.clip();
+    icingDot(ctx, 0.39, 2.68, 2.6, 1.63, o.tongue, -0.16, 0.38);
+  } else if (style === 'milkPaci') {
+    ctx.beginPath(); ctx.moveTo(0, -1.34);
+    ctx.bezierCurveTo(-5.82, -4.16, -4.36, 3.64, 0, 2.1);
+    ctx.bezierCurveTo(4.36, 3.64, 5.82, -4.16, 0, -1.34);
+    fill(o.mouth, 0.73);
+    for (const x of [-2.6, 2.6]) icingDot(ctx, x, 0, 0.36, 0.38, rim, 0, 0.16);
+    iconStroke(ctx, () => ctx.ellipse(0, 2, 1.61, 1.69, 0, 0, TAU), rim, 0.77, 1, 0.94);
+    icingDot(ctx, 0, 0, 1.44, 1.26, shade(o.mouth, 0.71));
+  } else if (style === 'batFangs') {
+    ctx.beginPath(); ctx.moveTo(-3.97,-.3);
+    ctx.bezierCurveTo(-3.97,-1.76,-2.3,-.72,0,-.72);
+    ctx.bezierCurveTo(2.3,-.72,3.97,-1.76,3.97,-.3);
+    ctx.bezierCurveTo(3.97,3.58,-3.97,3.58,-3.97,-.3);
+    fill(cavity,.05); ctx.clip();
+    icingDot(ctx, 0, 2.59, 2.32, 1.09, o.tongue, 0, 0.32);
+    for (const s of [-1, 1]) {
+      ctx.beginPath(); ctx.moveTo(s * 3.12, -1.14);
+      ctx.bezierCurveTo(s * 3.04, 1.99, s * 1.46, 1.99, s * 1.38, -1.06);
+      fill('#FFFBEF', 0.91);
+    }
+  } else {
+    iconStroke(ctx, () => {
+      ctx.moveTo(-3.2, -0.64); ctx.quadraticCurveTo(-1.32, 1.2, 0.43, 0.12);
+    }, o.mouth, 0.93);
+    icingDot(ctx, 2.48, 1.62, 3.63, 3.48, withAlpha(shade(o.mouth, 0.33), 0.88), 0, 0.91);
+    iconStroke(ctx, () => ctx.ellipse(2.48, 1.62, 3.63, 3.48, 0, 0, TAU), o.mouth, 0.44, 1, 0.68);
+    iconStroke(ctx, () => ctx.arc(2.48, 1.62, 2.44, 3.62, 4.48), '#FFFFFF', 0.66, 0.95, 1);
+    icingDot(ctx, 4.57, 2.97, 0.43, 0.43, '#FFFFFF');
+  }
+}
+
 function drawMouthByStyle(ctx, o, style) {
   const rnd = o.rnd;
   const K = 1.38;   // 手绘稿的小嘴偏大一点（46px ≈ 9.6 单位宽），这里按此放大
   ctx.save();
   ctx.scale(K, K);
   switch (style) {
+    case 'berryBreath': case 'riceClench': case 'puddingWail': case 'wobbleSmile':
+    case 'sharkGrin': case 'zipLip': case 'songMouth': case 'crookedLip':
+    case 'duckBill': case 'jamLick': case 'heartGasp':
+    case 'milkPaci': case 'batFangs': case 'gumPop':
+      sweetMouth(ctx, o, style); break;
     case 'kittenMew': case 'lopBunnyMouth': case 'puppyPant':
     case 'bearMuzzle': case 'hamsterNibble': case 'foxSmile':
-      mouthAnimal(ctx, o, style); break;
+    case 'w': case 'wOpen': case 'blep':
+      drawCatMouth(ctx, o, style); break;
     case 'fangSmile': case 'bunnyTooth': case 'bean': case 'whistle':
       mouthKawaii(ctx, o, style); break;
-    case 'w': {
-      // 猫嘴：两段圆弧更短更圆，中央的翘点小而软（lineCap round + 细 taper）
-      const w = 3.0, h = 1.7;
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      const stroke = (pts) => {
-        ctx.beginPath();
-        pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
-        ctx.stroke();
-      };
-      ctx.strokeStyle = withAlpha(o.mouth, 0.95);
-      ctx.lineWidth = 1.35;
-      ctx.shadowColor = withAlpha(o.mouth, 0.35);
-      ctx.shadowBlur = 1.0;
-      stroke(quadPts({ x: -w, y: -0.10 }, { x: -w * 0.55, y: h }, { x: -0.12, y: 0.42 }, 12));
-      stroke(quadPts({ x: 0.12, y: 0.42 }, { x: w * 0.55, y: h }, { x: w, y: -0.10 }, 12));
-      ctx.restore();
-      break;
-    }
-    case 'wOpen': {
-      // 猫嘴张嘴：上唇是两瓣 w 圆弧、中间小翘点，下方是张开的嘴腔
-      const w = 3.0, h = 2.6;
-      const inner = shade(o.mouth, -0.34);
-      const topLip = () => {
-        ctx.moveTo(-w, -0.25);
-        ctx.quadraticCurveTo(-w * 0.55, 1.55, -0.12, 0.15);
-        ctx.lineTo(0.12, 0.15);
-        ctx.quadraticCurveTo(w * 0.55, 1.55, w, -0.25);
-      };
-      ctx.beginPath();
-      topLip();
-      ctx.quadraticCurveTo(w * 0.95, h * 1.3, 0, h);
-      ctx.quadraticCurveTo(-w * 0.95, h * 1.3, -w, -0.25);
-      ctx.closePath();
-      ctx.fillStyle = inner;
-      ctx.shadowColor = withAlpha(inner, 0.5);
-      ctx.shadowBlur = 1.4;
-      withReliefTag(0.06, false, () => ctx.fill());
-      ctx.shadowBlur = 0;
-      // 上唇 w 线压在最上面
-      ctx.save();
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.strokeStyle = withAlpha(o.mouth, 0.95);
-      ctx.lineWidth = 1.2;
-      ctx.shadowColor = withAlpha(o.mouth, 0.3);
-      ctx.shadowBlur = 0.8;
-      ctx.beginPath();
-      topLip();
-      ctx.stroke();
-      ctx.restore();
-      break;
-    }
     case 'v': {
       // 小 v 嘴：一个真正的小写 v —— 两侧高中低落，尖端朝下
       chalk(ctx, [{ x: -2.3, y: 0.15 }, { x: 0, y: 1.65 }, { x: 2.3, y: 0.15 }], 1.3, o.mouth, rnd, { jitter: 0.2, blur: 1.1, taper: 0.35 });
@@ -1926,26 +2497,6 @@ function drawMouthByStyle(ctx, o, style) {
       ctx.quadraticCurveTo(0, h * 1.05, w * 0.92, -0.15);
       ctx.stroke();
       ctx.restore();
-      break;
-    }
-    case 'blep': {
-      // 小吐舌：先画舌头（在嘴的下方，被上唇挡住一部分），再画 w 嘴线压在上面
-      const w = 3.1, h = 1.9;
-      tongueShape(ctx, o, 1.15, h * 0.92, 1.30, 1.30, rnd);
-      // 用嘴的形状把舌头上半裁掉，舌头才像从嘴里探出来
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(-w, -h * 2);
-      ctx.lineTo(w, -h * 2);
-      ctx.lineTo(w, 0.35);
-      ctx.quadraticCurveTo(0, h * 1.15, -w, 0.35);
-      ctx.closePath();
-      ctx.clip();
-      // 把舌头在嘴内的部分再补画一次，保证被上唇压住
-      tongueShape(ctx, o, 1.15, h * 0.92, 1.30, 1.30, rnd);
-      ctx.restore();
-      chalk(ctx, quadPts({ x: -w, y: -0.3 }, { x: -w * 0.6, y: h }, { x: 0, y: 0.6 }, 10), 1.45, o.mouth, rnd, { jitter: 0.25 });
-      chalk(ctx, quadPts({ x: 0, y: 0.6 }, { x: w * 0.6, y: h }, { x: w, y: -0.3 }, 10), 1.45, o.mouth, rnd, { jitter: 0.25 });
       break;
     }
     case 'o': {
@@ -2050,65 +2601,31 @@ function drawMouthByStyle(ctx, o, style) {
       break;
     }
     case 'teeth': {
-      // 露牙：圆角笑口 + 上排圆润白牙（裁在口腔内）+ 下方一点舌头
-      const w = 4.2, h = 2.7;
-      const inner = shade(o.mouth, -0.30);
-      const cavityPath = () => {
-        ctx.beginPath();
-        ctx.moveTo(-w, -0.10);
-        ctx.quadraticCurveTo(-w * 0.86, h * 1.16, 0, h);
-        ctx.quadraticCurveTo(w * 0.86, h * 1.16, w, -0.10);
-        ctx.quadraticCurveTo(0, -h * 0.30, -w, -0.10);
-        ctx.closePath();
-      };
-      // 口腔底色
-      cavityPath();
-      ctx.fillStyle = inner;
-      ctx.shadowColor = withAlpha(inner, 0.45);
-      ctx.shadowBlur = 1.2;
-      withReliefTag(0.06, false, () => ctx.fill());
-      ctx.shadowBlur = 0;
+      // 一整排牙从上唇内侧露出，只在下缘留浅浅的齿尖起伏。
       ctx.save();
-      cavityPath();
+      ctx.beginPath();
+      ctx.moveTo(-4.76, -1.02);
+      ctx.bezierCurveTo(-5.02, -1.84, -4.56, -1.93, -3.73, -1.66);
+      ctx.bezierCurveTo(-1.77, -1.12, 1.77, -1.12, 3.73, -1.66);
+      ctx.bezierCurveTo(4.56, -1.93, 5.02, -1.84, 4.76, -1.02);
+      ctx.bezierCurveTo(3.89, 1.64, 2.13, 2.64, 0, 2.64);
+      ctx.bezierCurveTo(-2.13, 2.64, -3.89, 1.64, -4.76, -1.02);
+      ctx.closePath();
+      ctx.fillStyle = shade(o.mouth, -.46);
+      withReliefTag(.08, false, () => ctx.fill());
       ctx.clip();
-      // 舌头在嘴腔下部，被牙齿压住一点
-      tongueShape(ctx, o, 0, h * 0.84, w * 0.42, h * 0.36, o.rnd);
-      // 上排牙齿：四颗圆底小白牙
-      const toothCol = mixHex('#ffffff', o.mouth, 0.06);
-      const toothW = 1.22, gap = 0.10, toothH = 1.25, y0 = 0.02;
-      const total = toothW * 4 + gap * 3;
-      ctx.save();
-      ctx.fillStyle = withAlpha(toothCol, 0.98);
-      ctx.shadowColor = withAlpha(shade(toothCol, -0.18), 0.28);
-      ctx.shadowBlur = 0.5;
-      for (let i = 0; i < 4; i++) {
-        const x0 = -total / 2 + i * (toothW + gap);
-        const x1 = x0 + toothW;
-        const r = 0.40;
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y0);
-        ctx.lineTo(x1, y0 + toothH - r);
-        ctx.quadraticCurveTo(x1, y0 + toothH, x1 - r, y0 + toothH);
-        ctx.lineTo(x0 + r, y0 + toothH);
-        ctx.quadraticCurveTo(x0, y0 + toothH, x0, y0 + toothH - r);
-        ctx.closePath();
-        withReliefTag(0.92, false, () => ctx.fill());
-      }
-      ctx.restore();
-      ctx.restore();
-      // 牙缝细线，让「一排牙」更清楚
-      ctx.save();
-      ctx.strokeStyle = withAlpha(shade(toothCol, -0.16), 0.55);
-      ctx.lineWidth = 0.18;
-      ctx.lineCap = 'round';
-      for (let i = 0; i < 3; i++) {
-        const x = -total / 2 + i * (toothW + gap) + toothW + gap / 2;
-        ctx.beginPath();
-        ctx.moveTo(x, y0 + 0.10);
-        ctx.lineTo(x, y0 + toothH - 0.16);
-        withReliefTag(0.10, false, () => ctx.stroke());
-      }
+      icingDot(ctx, 0, 2.84, 2.81, 1.65, o.tongue, -.06, .36);
+      ctx.beginPath();
+      ctx.moveTo(-4.33, -2.2);
+      ctx.quadraticCurveTo(-4.08, -.29, -2.08, -.04);
+      ctx.quadraticCurveTo(-1.92, -.02, -1.82, -.18);
+      ctx.bezierCurveTo(-1.64, .25, -.25, .46, 0, .12);
+      ctx.bezierCurveTo(.25, .46, 1.64, .25, 1.82, -.18);
+      ctx.quadraticCurveTo(1.92, -.02, 2.08, -.04);
+      ctx.quadraticCurveTo(4.08, -.29, 4.33, -2.2);
+      ctx.closePath();
+      ctx.fillStyle = mixHex('#ffffff', o.mouth, .045);
+      withReliefTag(.76, false, () => ctx.fill());
       ctx.restore();
       break;
     }
@@ -2191,6 +2708,103 @@ function drawMouth(ctx, o, style) {
 /* =========================================================
  * 腮红（手绘稿：一块粉色 + 里面三道白色斜杠，没有外挑猫须）
  * ========================================================= */
+const SWEET_CHEEKS = new Set(['cloudCheek', 'pawCheek', 'rainbowCheek', 'bowCheek', 'moonCheek', 'laceCheek',
+  'cherryCheek', 'waveCheek', 'whiskerCheek', 'quiltCheek']);
+
+function sweetCheek(ctx, color, style, x, y, side, size, amount) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(side * size, size);
+  ctx.globalAlpha *= clamp(amount * 1.13, 0, 1);
+  const light = shade(color, 0.72);
+  const shadow = shade(color, -0.13);
+  const wash = (c, depth = 0.54) => {
+    ctx.closePath(); ctx.fillStyle = c;
+    withReliefTag(depth, false, () => ctx.fill());
+  };
+  if (style === 'cherryCheek') {
+    for (const s of [-1, 1]) {
+      iconStroke(ctx, () => {
+        ctx.moveTo(0, -3.9); ctx.quadraticCurveTo(s, -1.4, s * 3, 0.9);
+      }, shadow, 0.86, 1, 0.53);
+      icingDot(ctx, s * 3, 1.3, 2.7, 2.55, color, 0, 0.57);
+      icingDot(ctx, s * 3 - 0.64, 0.49, 0.61, 0.76, light, 0.5, 0.59);
+    }
+    icingDot(ctx, 2, -3.58, 2.24, 0.92, shadow, 0.2, 0.54);
+  } else if (style === 'waveCheek') {
+    for (const dy of [-2.25, 0.2, 2.65]) iconStroke(ctx, () => {
+      ctx.moveTo(-6.8, dy); ctx.bezierCurveTo(-4.1, dy - 3.2, 2, dy + 3.2, 6.8, dy - 0.55);
+    }, dy === 0.2 ? shadow : color, 1.38, 1, 0.53);
+  } else if (style === 'whiskerCheek') {
+    icingDot(ctx, -1.9, 0, 5.2, 3.5, color, -0.1, 0.52);
+    for (const n of [-1, 0, 1]) iconStroke(ctx, () => {
+      ctx.moveTo(0.14, n * 1.45); ctx.lineTo(n === 0 ? 8 : 6.7, n * 3.1);
+    }, shadow, 1.06, 1, 0.58);
+  } else if (style === 'quiltCheek') {
+    for (const n of [-1, 0, 1]) {
+      const d = n * 4.95, h = n === 0 ? 4.5 : 3;
+      ctx.beginPath(); ctx.moveTo(d, -h); ctx.lineTo(d + 2.32, 0);
+      ctx.lineTo(d, h); ctx.lineTo(d - 2.32, 0); wash(n === 0 ? shadow : color);
+    }
+  } else if (style === 'cloudCheek') {
+    ctx.beginPath(); ctx.moveTo(-5.53, 2.84);
+    ctx.bezierCurveTo(-9.65, 2.57, -7.67, -2.72, -4.46, -1.62);
+    ctx.bezierCurveTo(-3.55, -5.57, 1.57, -5.02, 2.28, -2.1);
+    ctx.quadraticCurveTo(5.85, -3.06, 5.96, -0.39);
+    ctx.bezierCurveTo(9.42, 0.88, 6.15, 3.85, 3.19, 2.89);
+    ctx.quadraticCurveTo(0.22, 4.39, -5.53, 2.84); wash(color);
+    iconStroke(ctx, () => {
+      ctx.moveTo(-3.1, -1.42); ctx.quadraticCurveTo(-2.3, -2.98, -0.75, -2.53);
+    }, light, 0.86, 1, 0.65);
+  } else if (style === 'pawCheek') {
+    ctx.rotate(0.19);
+    ctx.beginPath(); ctx.moveTo(-3.92, 2.38);
+    ctx.bezierCurveTo(-4.35, 1, -1.42, -1.35, 0, -1.16);
+    ctx.bezierCurveTo(2.89, -1.42, 6.97, 4.87, 1.03, 3.38);
+    ctx.bezierCurveTo(-0.84, 2.72, -3.53, 4.8, -3.92, 2.38); wash(color);
+    for (const n of [-3, -1, 1, 3]) {
+      icingDot(ctx, n * 1.51, Math.abs(n) === 1 ? -2.97 : -1.03, 1.12, 1.5, color, n * 0.19, 0.56);
+    }
+  } else if (style === 'rainbowCheek') {
+    const bands = [color, mixHex(color, '#FFE5A1', 0.68), mixHex(color, '#B6E3EF', 0.68)];
+    bands.forEach((c, i) => iconStroke(ctx, () => {
+      ctx.ellipse(0, 2.43, 6.83 - i * 1.98, 5.82 - i * 1.91, 0, Math.PI, TAU);
+    }, c, 1.52, 1, 0.56));
+  } else if (style === 'bowCheek') {
+    ctx.rotate(-0.18);
+    for (const s of [-1, 1]) {
+      ctx.beginPath(); ctx.moveTo(0, 0);
+      ctx.bezierCurveTo(6.57 * s, -5.12, 7.2 * s, -3.81, 6.11 * s, 2.67);
+      ctx.quadraticCurveTo(5.82 * s, 4.56, 0, 0); wash(color);
+      iconStroke(ctx, () => {
+        ctx.moveTo(s * 1.04, 0.14); ctx.lineTo(s * 3.91, -0.5);
+      }, light, 0.66, 1, 0.49);
+    }
+    icingDot(ctx, 0, 0, 1.63, 1.72, shadow, 0, 0.62);
+  } else if (style === 'moonCheek') {
+    ctx.beginPath(); ctx.moveTo(0.15, -4.1);
+    ctx.bezierCurveTo(8.63, -3.82, 5.11, 7.81, -2.54, 3.09);
+    ctx.bezierCurveTo(1.53, 2.99, 2.43, -1.86, 0.15, -4.1); wash(color);
+    starPathRounded(ctx, -3.35, -1.49, 3.14, 5, 0.51, 0.54); wash(color, 0.58);
+    icingDot(ctx, -6.04, 1.99, 0.81, 0.81, color, 0, 0.58);
+  } else {
+    ctx.beginPath(); ctx.moveTo(-7.12, -0.71);
+    ctx.bezierCurveTo(-7.16, -4.69, 7.02, -4.53, 7.12, -0.71);
+    for (let i = 2; i >= -1; i--) {
+      const edge = i * 3.56;
+      ctx.bezierCurveTo(edge, 4.03, edge - 3.26, 4.69, edge - 3.56, -0.71);
+    }
+    wash(color);
+    for (const n of [-3, -1, 1, 3]) icingDot(ctx, 1.78 * n, 0.49, 0.68, 0.89, light, 0, 0.44);
+  }
+  ctx.restore();
+}
+
+// Match the original smile at 100%, independent of expression and reactions.
+export function blushStrength(state) {
+  return state.blushStyle === 'none' ? 0 : clamp(.62 * (state.blushScale ?? 1), 0, 1.4);
+}
+
 function drawBlush(ctx, o, amount, rnd) {
   if (amount <= 0.01) return;
   const a = clamp(amount, 0, 1.4);
@@ -2203,6 +2817,10 @@ function drawBlush(ctx, o, amount, rnd) {
     const x = L.cx + side * L.blushDX;
     const y = L.blushY;
 
+    if (SWEET_CHEEKS.has(style)) {
+      sweetCheek(ctx, o.blush, style, x, y, side, bs, a);
+      continue;
+    }
     if (['freckles', 'sakura', 'stitch'].includes(style)) {
       blushKawaii(ctx, o, style, x, y, bs, a);
       continue;
@@ -2420,6 +3038,16 @@ export const BLUSH_STYLES = [
   { id: 'freckles', names: names('星屑雀斑', '星屑雀斑', 'Stardust Freckles') },
   { id: 'sakura', names: names('樱花腮红', '櫻花腮紅', 'Blossom Blush') },
   { id: 'stitch', names: names('交叉绣腮红', '交叉繡腮紅', 'Cross Stitch') },
+  { id: 'cloudCheek', names: names('棉云腮红', '棉雲腮紅', 'Cotton Clouds') },
+  { id: 'pawCheek', names: names('肉垫腮红', '肉墊腮紅', 'Paw Pads') },
+  { id: 'rainbowCheek', names: names('彩虹腮红', '彩虹腮紅', 'Pastel Rainbows') },
+  { id: 'bowCheek', names: names('丝结腮红', '絲結腮紅', 'Ribbon Bows') },
+  { id: 'moonCheek', names: names('星月腮红', '星月腮紅', 'Moon and Stars') },
+  { id: 'laceCheek', names: names('蕾丝腮红', '蕾絲腮紅', 'Scalloped Lace') },
+  { id: 'cherryCheek', names: names('樱桃腮红', '櫻桃腮紅', 'Twin Cherries') },
+  { id: 'waveCheek', names: names('涟漪腮红', '漣漪腮紅', 'Ripples') },
+  { id: 'whiskerCheek', names: names('猫须腮红', '貓鬚腮紅', 'Kitten Whiskers') },
+  { id: 'quiltCheek', names: names('菱格腮红', '菱格腮紅', 'Harlequin') },
 ];
 
 /* =========================================================
@@ -2430,9 +3058,89 @@ export const GLASSES_STYLES = [
   { id: 'square', names: names('方框', '方框', 'Square') },
   { id: 'oval',   names: names('细长框', '細長框', 'Oval') },
   { id: 'mono',   names: names('单片眼镜', '單片眼鏡', 'Monocle') },
+  { id: 'catFrame', names: names('猫眼翘框', '貓眼翹框', 'Cat Eye') },
+  { id: 'heartFrame', names: names('甜心镜框', '甜心鏡框', 'Sweetheart') },
+  { id: 'hexFrame', names: names('六角细框', '六角細框', 'Wire Hexagon') },
+  { id: 'aviator', names: names('双梁飞行镜', '雙樑飛行鏡', 'Aviators') },
+  { id: 'shades', names: names('复古墨镜', '復古墨鏡', 'Retro Shades') },
+  { id: 'flowerFrame', names: names('雏菊花框', '雛菊花框', 'Daisy Frames') },
 ];
 
+// 镜片以眼心为原点，外侧为正。鼻梁接在内缘，镜腿随外缘形状变化。
+function drawFashionFrames(ctx, o, style) {
+  const frame = o.glasses;
+  const metal = style === 'hexFrame' || style === 'aviator';
+  const width = metal ? 0.8 : style === 'shades' ? 1.95 : 1.45;
+  const bar = path => iconStroke(ctx, path, frame, width, 1, 0.83);
+  ctx.save(); ctx.translate(L.cx, L.eyeY);
+  const gap = L.eyeDX - (style === 'flowerFrame' ? 9.35 : 10);
+  bar(() => {
+    ctx.moveTo(-gap, 0); ctx.quadraticCurveTo(0, -3.8, gap, 0);
+    if (style === 'aviator') {
+      ctx.moveTo(-L.eyeDX + 6.5, -7.65); ctx.lineTo(L.eyeDX - 6.5, -7.65);
+    }
+  });
+  for (const side of [-1, 1]) {
+    ctx.save(); ctx.translate(side * L.eyeDX, 0); ctx.scale(side, 1);
+    ctx.beginPath(); ctx.moveTo(-10, 0);
+    switch (style) {
+      case 'catFrame':
+        ctx.bezierCurveTo(-10, -8.5, -1, -7, 13.1, -10.1);
+        ctx.bezierCurveTo(11.7, 13.3, -9.2, 12.7, -10, 0);
+        break;
+      case 'heartFrame':
+        ctx.bezierCurveTo(-12.8, -8.7, -4.5, -11.2, 0, -6.7);
+        ctx.bezierCurveTo(7, -13.1, 14, -5.3, 9, 2);
+        ctx.quadraticCurveTo(6.5, 6, 0, 10.3); ctx.quadraticCurveTo(-8, 5, -10, 0);
+        break;
+      case 'hexFrame':
+        ctx.lineTo(-5.6, -8.8); ctx.lineTo(5.6, -8.8); ctx.lineTo(10, 0);
+        ctx.lineTo(5.6, 8.8); ctx.lineTo(-5.6, 8.8);
+        break;
+      case 'aviator':
+        ctx.quadraticCurveTo(-10, -8.2, -5.6, -7.6);
+        ctx.bezierCurveTo(4.2, -8, 11, -9.4, 10.5, -1);
+        ctx.bezierCurveTo(10.4, 14.9, -8.7, 11.6, -10, 0);
+        break;
+      case 'shades':
+        ctx.quadraticCurveTo(-11.6, -8.2, -8.6, -8.2); ctx.lineTo(10.8, -8.2);
+        ctx.quadraticCurveTo(12.9, -8, 10.1, 2.9); ctx.quadraticCurveTo(9.2, 8, 4.5, 8);
+        ctx.lineTo(-3.1, 8); ctx.quadraticCurveTo(-9.3, 8, -10, 0);
+        break;
+      case 'flowerFrame':
+        ctx.beginPath(); ctx.moveTo(-9.35, 0);
+        for (let i = 0; i < 8; i++) {
+          ctx.quadraticCurveTo(-12.6, -5.22, -6.61, -6.61); ctx.rotate(TAU / 8);
+        }
+        break;
+    }
+    ctx.closePath();
+    const glass = ctx.createLinearGradient(0, -9, 0, 10);
+    const dark = style === 'shades', pilot = style === 'aviator';
+    glass.addColorStop(0, withAlpha(mixHex(frame, '#232338', 0.7), dark ? 0.94 : pilot ? 0.55 : 0.16));
+    glass.addColorStop(1, withAlpha(mixHex(frame, '#BDE8FF', 0.5), dark ? 0.6 : pilot ? 0.22 : 0.06));
+    ctx.fillStyle = glass;
+    withReliefTag(0.56, false, () => ctx.fill());
+    ctx.strokeStyle = frame; ctx.lineWidth = width;
+    withReliefTag(0.86, false, () => ctx.stroke());
+    ctx.save(); ctx.clip();
+    iconStroke(ctx, () => {
+      ctx.moveTo(7.9, -7.6); ctx.lineTo(3.3, -2.2);
+      ctx.moveTo(9.4, -5.4); ctx.lineTo(7.3, -2.9);
+    }, '#FFFFFF', dark ? 1.5 : 0.84, 0.66, 0.57);
+    ctx.restore();
+    const hingeX = style === 'hexFrame' ? 9 : style === 'catFrame' || dark ? 11 : 10;
+    bar(() => { ctx.moveTo(hingeX, -2); ctx.lineTo(15, -3.8); });
+    icingDot(ctx, hingeX, -2, 0.75, 0.75, shade(frame, 0.65), 0, 0.97);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function drawGlasses(ctx, o, rnd) {
+  if (['catFrame', 'heartFrame', 'hexFrame', 'aviator', 'shades', 'flowerFrame'].includes(o.glassesStyle)) {
+    return drawFashionFrames(ctx, o, o.glassesStyle);
+  }
   const style = o.glassesStyle || 'round';
   const y = L.eyeY;
   const dx = L.eyeDX;
@@ -2508,6 +3216,10 @@ function drawGlasses(ctx, o, rnd) {
 /* ---------------- 配饰 / 特效：每个实例独立 ID ---------------- */
 
 const ITEM_TINT = {
+  crownPin: ['blush'], fishPin: ['tear'], mushroomPin: ['mouth'], butterflyPin: ['blush'],
+  boltFx: ['mouth'], snowFx: ['tear'], fireFx: ['mouth'], orbitFx: ['blush'],
+  bunnyClip: ['blush'], berryPin: ['mouth'], macaronPin: ['tear'],
+  wishTrail: ['tear'], wingHeart: ['mouth'], sugarPaws: ['blush'],
   moonPin: ['highlight'], candyPin: ['blush'], leafClip: ['tear'],
   bubbles: ['tear'], petals: ['blush'], confetti: ['mouth', 'highlight', 'tear'],
   bow: ['blush'], flower: ['blush', 'mouth'], star: ['eye', 'highlight'],
@@ -3122,6 +3834,206 @@ function decoShine(ctx, o, rnd) {
   ctx.restore();
 }
 
+/* 糖霜系列：坐标相对图案中心。糖珠、夹心、描线各自写入高度图。 */
+function icingDot(ctx, x, y, rx, ry, fill, tilt = 0, height = 0.98) {
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, tilt, 0, TAU);
+  ctx.fillStyle = fill;
+  withReliefTag(height, false, () => ctx.fill());
+}
+
+function sweetPin(ctx, o, sid, cx, scale) {
+  ctx.save();
+  ctx.translate(cx, L.eyeY);
+  ctx.scale(scale, scale);
+  if (sid === 'crownPin') {
+    iconShape(ctx, () => {
+      ctx.moveTo(-4.7, 3.6); ctx.lineTo(-6, -3.4); ctx.lineTo(-2.46, -0.64);
+      ctx.lineTo(0, -5.1); ctx.lineTo(2.46, -0.64); ctx.lineTo(6, -3.4); ctx.lineTo(4.7, 3.6);
+    }, '#FFCE66', 0.55, .76);
+    iconShape(ctx, () => roundRectPath(ctx, -5, 2.24, 10, 2, 0.9), '#FFE8A7', 0.5);
+    for (const n of [-1, 0, 1]) iconShape(ctx, () => ctx.arc(n * 6, n ? -3.4 : -5.1, 0.93, 0, TAU), o.blush, 0.42);
+    icingDot(ctx, 0, 0.98, 1.32, 1.65, o.blush);
+  } else if (sid === 'fishPin') {
+    iconShape(ctx, () => {
+      ctx.moveTo(2, 0); ctx.quadraticCurveTo(7.8, -6.57, 6, 0); ctx.quadraticCurveTo(7.8, 6.57, 2, 0);
+    }, shade(o.tear, -0.18), 0.54, .72);
+    iconShape(ctx, () => ctx.ellipse(-1.49, 0, 5.1, 3.92, 0, 0, TAU), o.tear, 0.55);
+    icingDot(ctx, -4.2, -0.44, 0.7, 0.8, ICON_INK);
+    iconShape(ctx, () => {
+      ctx.moveTo(-0.8, 0); ctx.bezierCurveTo(2.4, -3.6, 2.6, 4, -0.8, 0);
+    }, shade(o.tear, 0.62), 0.41, .98);
+  } else if (sid === 'mushroomPin') {
+    iconShape(ctx, () => roundRectPath(ctx, -3.29, -1.3, 6.58, 6.46, 2.68), '#FFF1D6', 0.57, .72);
+    for (const s of [-1, 1]) icingDot(ctx, s * 1.41, 2.55, 0.48, 0.71, ICON_INK);
+    iconShape(ctx, () => {
+      ctx.moveTo(-5.82, 0.46); ctx.bezierCurveTo(-6.45, -7.65, 5.94, -8.25, 5.82, 0.46);
+      ctx.quadraticCurveTo(0, 1.8, -5.82, 0.46);
+    }, o.mouth, 0.6);
+    for (const n of [-1, 0, 1]) icingDot(ctx, n * 3.44, n ? -1.47 : -3.36, n ? 0.86 : 1.21, 1, '#FFF4E7');
+  } else if (sid === 'butterflyPin') {
+    for (const s of [-1, 1]) {
+      iconShape(ctx, () => ctx.ellipse(s * 3, 2, 2.26, 2.97, -s * 0.57, 0, TAU), shade(o.blush, 0.4), 0.54, .71);
+      iconShape(ctx, () => ctx.ellipse(s * 3.36, -2.18, 2.65, 4.16, s * 0.86, 0, TAU), o.blush, 0.54);
+      icingDot(ctx, s * 4.2, -2.87, 1, 1.32, shade(o.blush, 0.73), s * 0.81);
+      iconStroke(ctx, () => { ctx.moveTo(0, -1.4); ctx.quadraticCurveTo(0, -4.9, s * 1.89, -5.3); }, ICON_INK, 0.55, 1, .73);
+    }
+    iconShape(ctx, () => ctx.ellipse(0, 0.4, 1.01, 3.25, 0, 0, TAU), '#FFE88F', 0.57);
+  } else if (sid === 'bunnyClip') {
+    const fur = shade(o.blush, 0.58);
+    for (const s of [-1, 1]) {
+      const tilt = s * (s < 0 ? 0.42 : 0.2);
+      iconShape(ctx, () => ctx.ellipse(s * 2.1, -2.6, 1.52, 3.1, tilt, 0, TAU), fur, 0.5, 0.76);
+      icingDot(ctx, s * 2.1, -2.6, 0.69, 1.96, o.blush, tilt, 0.52);
+    }
+    iconShape(ctx, () => {
+      ctx.moveTo(-4.8, 2);
+      ctx.bezierCurveTo(-4.8, -3.1, 4.6, -3.4, 4.8, 1.9);
+      ctx.bezierCurveTo(5.1, 6.6, -5.2, 6.5, -4.8, 2);
+    }, fur, 0.54);
+    for (const s of [-1, 1]) {
+      icingDot(ctx, s * 1.84, 1.5, 0.41, 0.59, ICON_INK, 0, 0.26);
+      icingDot(ctx, s * 3, 2.52, 0.88, 0.48, o.blush);
+      iconStroke(ctx, () => {
+        ctx.moveTo(0, 2.15); ctx.quadraticCurveTo(s * 0.39, 2.98, s * 0.94, 2.37);
+      }, ICON_INK, 0.36);
+    }
+  } else if (sid === 'berryPin') {
+    iconShape(ctx, () => {
+      ctx.moveTo(0, 5.65);
+      ctx.bezierCurveTo(-2.2, 5.55, -6.5, -0.56, -4.1, -2.8);
+      ctx.bezierCurveTo(-2.35, -4.4, 2.81, -4.35, 4.22, -2.52);
+      ctx.bezierCurveTo(6.11, -0.1, 2.33, 5.65, 0, 5.65);
+    }, o.mouth, 0.54, 0.8);
+    for (const [x, y] of [[-2.85, 0], [0, 0.22], [2.75, 0], [-1.42, 2.1], [1.43, 2], [0, 3.89]]) {
+      icingDot(ctx, x, y, 0.31, 0.55, '#FFF4BB', -x * 0.12, 0.44);
+    }
+    iconShape(ctx, () => {
+      ctx.moveTo(-0.25, -4.24);
+      ctx.quadraticCurveTo(0.2, -6.98, 1.37, -5.61);
+      ctx.lineTo(0.88, -4.02);
+      ctx.bezierCurveTo(4.55, -4.42, 5.3, -1.27, 1.05, -2.64);
+      ctx.quadraticCurveTo(-0.08, 0.42, -1.19, -2.6);
+      ctx.bezierCurveTo(-5.71, -1.34, -4.01, -4.73, -0.25, -4.24);
+    }, '#ACDBA4', 0.46, 0.98);
+    icingDot(ctx, -2, -1.34, 0.74, 0.34, '#FFF9F5', -0.52);
+  } else {
+    // 马卡龙的两片酥壳夹着一圈波浪奶油。
+    iconShape(ctx, () => roundRectPath(ctx, -5.36, -1.38, 10.72, 2.76, 1.38), '#FFF4D9', 0.46, 0.64);
+    for (const s of [-1, 1]) {
+      ctx.save(); ctx.scale(1, s);
+      iconShape(ctx, () => {
+        ctx.moveTo(-5.6, -1.55);
+        ctx.bezierCurveTo(-5.5, -5.88, 5.25, -6.16, 5.6, -1.55);
+        ctx.quadraticCurveTo(5.88, -0.43, 4.4, -0.87);
+        for (let i = 4; i > -4; i -= 2) ctx.quadraticCurveTo(i - 0.6, -0.23, i - 1.6, -0.87);
+        ctx.quadraticCurveTo(-5.82, -0.25, -5.6, -1.55);
+      }, s > 0 ? o.tear : shade(o.tear, -0.12), 0.49);
+      ctx.restore();
+    }
+    iconStroke(ctx, () => {
+      ctx.moveTo(-3.25, -2.63); ctx.quadraticCurveTo(-2.67, -3.24, -1.44, -3.39);
+    }, '#FFFFFF', 0.61, 0.95, 1);
+    icingDot(ctx, -0.31, -3.48, 0.31, 0.31, '#FFFFFF');
+  }
+  ctx.restore();
+}
+
+function sweetFx(ctx, o, sid) {
+  ctx.save();
+  ctx.translate(L.cx, L.eyeY);
+  if (sid === 'boltFx') {
+    iconShape(ctx, () => {
+      ctx.moveTo(-0.6, -5.4); ctx.lineTo(4.2, -5.4); ctx.lineTo(0.84, -0.9);
+      ctx.lineTo(4.3, -0.9); ctx.lineTo(-2.92, 5.88); ctx.lineTo(-1.1, 1.12); ctx.lineTo(-4.35, 1.12);
+    }, mixHex(o.mouth, '#FFDA51', 0.56), 0.68);
+    for (const s of [-1, 1]) iconStroke(ctx, () => {
+      ctx.moveTo(s * 4.7, s * 2.5); ctx.lineTo(s * 6.2, s * 3.9);
+    }, o.mouth, 0.95, 1, 0.88);
+  } else if (sid === 'snowFx') {
+    for (let i = 0; i < 6; i++) {
+      iconStroke(ctx, () => {
+        ctx.moveTo(0, 0); ctx.lineTo(0, -5.62);
+        ctx.moveTo(-1.42, -4.28); ctx.lineTo(0, -2.93); ctx.lineTo(1.42, -4.28);
+      }, mixHex(o.tear, '#5288C4', 0.34), 1.03, 1, 0.87);
+      ctx.rotate(TAU / 6);
+    }
+    iconShape(ctx, () => ctx.arc(0, 0, 1.57, 0, TAU), shade(o.tear, 0.61), 0.35);
+  } else if (sid === 'fireFx') {
+    iconShape(ctx, () => {
+      ctx.moveTo(-3.85, -2.53); ctx.quadraticCurveTo(-3, -0.9, -2.17, -0.62);
+      ctx.quadraticCurveTo(0.21, -2.2, -0.96, -6.22); ctx.quadraticCurveTo(3, -4.4, 2.58, -0.46);
+      ctx.lineTo(4.16, -1.85); ctx.bezierCurveTo(7.53, 7.96, -7.49, 8.37, -3.85, -2.53);
+    }, o.mouth, 0.53);
+    ctx.beginPath(); ctx.moveTo(0.41, -1.3); ctx.bezierCurveTo(7, 6.7, -6.78, 6.62, 0.41, -1.3);
+    ctx.fillStyle = '#FFE486'; withReliefTag(0.98, false, () => ctx.fill());
+  } else if (sid === 'orbitFx') {
+    ctx.rotate(-0.35);
+    const ring = (start, end, height) => iconStroke(ctx, () => ctx.ellipse(0, 0, 7.1, 2.16, 0, start, end),
+      shade(o.blush, -0.24), 1.04, 1, height);
+    ring(Math.PI, TAU, .69);
+    iconShape(ctx, () => ctx.arc(0, 0, 4.29, 0, TAU), o.blush, 0.55);
+    icingDot(ctx, -1.57, -1.7, 1.44, 0.7, shade(o.blush, 0.65), -0.32);
+    ring(0, Math.PI, .98);
+    icingDot(ctx, 5.76, -3.09, 1.03, 1.03, shade(o.blush, -0.18));
+  } else if (sid === 'wingHeart') {
+    for (const s of [-1, 1]) {
+      ctx.save(); ctx.scale(s, 1);
+      iconShape(ctx, () => {
+        ctx.moveTo(2.4, -1.12);
+        ctx.bezierCurveTo(4, -1.04, 7.65, -4.98, 7.42, -2.47);
+        ctx.quadraticCurveTo(7.27, -1.04, 5.86, -0.39);
+        ctx.quadraticCurveTo(7.08, 1.03, 4.88, 1.36);
+        ctx.quadraticCurveTo(5.25, 3.44, 2.02, 2.03);
+      }, shade(o.mouth, 0.85), 0.45, 0.74);
+      ctx.restore();
+    }
+    iconShape(ctx, () => {
+      ctx.moveTo(0, 3.74);
+      ctx.bezierCurveTo(-7.53, -0.56, -2.65, -5.82, 0, -2.02);
+      ctx.bezierCurveTo(2.66, -5.95, 7.43, -0.74, 0, 3.74);
+    }, o.mouth, 0.53);
+    icingDot(ctx, -1.88, -1.64, 0.44, 0.78, '#FFFFFF', 0.58);
+  } else if (sid === 'wishTrail') {
+    for (const dy of [0, 1.9]) {
+      const trail = () => {
+        ctx.moveTo(-7 + dy, 2.9 + dy * 0.39);
+        ctx.quadraticCurveTo(-4.1, -1.55 + dy, 2.6, -1.55 + dy);
+      };
+      iconStroke(ctx, trail, ICON_INK, 1.45, 0.9);
+      iconStroke(ctx, trail, dy ? shade(o.tear, 0.55) : o.tear, 0.76, 1, 0.78);
+    }
+    ctx.translate(3.15, -0.57); ctx.rotate(0.25);
+    iconShape(ctx, () => {
+      ctx.moveTo(0, -3.8);
+      for (let i = 0; i < 4; i++) {
+        ctx.bezierCurveTo(0.92, -3.8, 0.49, -1.16, 2.65, -0.81);
+        ctx.quadraticCurveTo(3.8, -0.59, 3.8, 0);
+        ctx.rotate(Math.PI / 2);
+      }
+    }, '#FFE69B', 0.46);
+    icingDot(ctx, -0.72, -0.69, 0.5, 0.5, '#FFFFFF');
+    icingDot(ctx, -8.3, 0.85, 0.61, 0.61, o.tear);
+  } else {
+    for (const [x, y, k, a] of [[-3.16, 1.36, 0.8, -0.36], [2.46, -1.12, 1, 0.34]]) {
+      ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.scale(k, k);
+      iconShape(ctx, () => {
+        ctx.moveTo(-2.19, 1.88);
+        ctx.bezierCurveTo(-2.68, 0.59, -0.48, -1.61, 0.53, -0.84);
+        ctx.bezierCurveTo(1.9, -0.04, 3.31, 2.97, 0.82, 2.36);
+        ctx.quadraticCurveTo(0, 2.02, -0.88, 2.39);
+        ctx.quadraticCurveTo(-1.86, 2.68, -2.19, 1.88);
+      }, o.blush, 0.39);
+      for (const n of [-1, 0, 1]) {
+        iconShape(ctx, () => ctx.ellipse(2.04 * n, n ? -1.41 : -2.59, 0.71, 0.98, n * 0.39, 0, TAU), o.blush, 0.35);
+      }
+      icingDot(ctx, -0.8, 0.63, 0.28, 0.48, '#FFFFFF', 0.51);
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
 /* ---------------- 装饰层：小配饰 ---------------- */
 
 function drawAccessories(ctx, o, items, rnd) {
@@ -3146,6 +4058,9 @@ function drawAccessories(ctx, o, items, rnd) {
 
   for (const it of list) {
     switch (it.sid) {
+      case 'crownPin': case 'fishPin': case 'mushroomPin': case 'butterflyPin':
+      case 'bunnyClip': case 'berryPin': case 'macaronPin':
+        withItem(it, ctx => sweetPin(ctx, o, it.sid, cx, accScale)); break;
       case 'moonPin': case 'candyPin': case 'leafClip':
         withItem(it, ctx => accessoryKawaii(ctx, o, it.sid, cx, accScale)); break;
       case 'bow': withItem(it, ctx => {
@@ -3447,6 +4362,8 @@ const FX_BOOST = 1.08;
  * 不会因为绕着脸中心转而被甩到别的地方。
  */
 const ACC_ANCHOR = {
+  crownPin: [50, 49.3], fishPin: [50, 49.3], mushroomPin: [50, 49.3], butterflyPin: [50, 49.3],
+  bunnyClip: [50, 49.3], berryPin: [50, 49.3], macaronPin: [50, 49.3],
   moonPin: [50, 49.3], candyPin: [50, 49.3], leafClip: [50, 49.3],
   bow:      [50.0, 49.3],
   flower:   [50.0, 49.3],
@@ -3465,6 +4382,8 @@ const ACC_ANCHOR = {
 
 /** 每个特效在 100 单位画布里的「自然重心」；新建实例以表情中心为原点 */
 const FX_ANCHOR = {
+  boltFx: [50, 49.3], snowFx: [50, 49.3], fireFx: [50, 49.3], orbitFx: [50, 49.3],
+  wishTrail: [50, 49.3], wingHeart: [50, 49.3], sugarPaws: [50, 49.3],
   bubbles: [80, 25], petals: [80, 25], confetti: [80, 25],
   anger:    [78.6, 23.2],
   sweat:    [79.0, 24.2],
@@ -3542,6 +4461,9 @@ function drawExtras(ctx, o, items, rnd, bandMode = 'all') {
   };
   for (const it of list) {
     switch (it.sid) {
+      case 'boltFx': case 'snowFx': case 'fireFx': case 'orbitFx':
+      case 'wishTrail': case 'wingHeart': case 'sugarPaws':
+        withItem(it, () => sweetFx(ctx, o, it.sid)); break;
       case 'bubbles': case 'petals': case 'confetti':
         withItem(it, () => decoKawaii(ctx, o, it.sid)); break;
       case 'anger':    withItem(it, () => decoAnger(ctx, o, rnd)); break;
@@ -3649,6 +4571,13 @@ export const ACCESSORY_STYLES = [
   { id: 'moonPin', names: names('月牙发夹', '月牙髮夾', 'Moon Pin') },
   { id: 'candyPin', names: names('糖果发夹', '糖果髮夾', 'Candy Pin') },
   { id: 'leafClip', names: names('双叶发夹', '雙葉髮夾', 'Leaf Clip') },
+  { id: 'bunnyClip', names: names('奶糖兔夹', '奶糖兔夾', 'Milk Bunny Clip') },
+  { id: 'berryPin', names: names('草莓胸针', '草莓胸針', 'Strawberry Pin') },
+  { id: 'macaronPin', names: names('奶霜马卡龙', '奶霜馬卡龍', 'Cream Macaron') },
+  { id: 'crownPin', names: names('宝石小皇冠', '寶石小皇冠', 'Jewel Crown') },
+  { id: 'fishPin', names: names('小鱼发夹', '小魚髮夾', 'Fish Clip') },
+  { id: 'mushroomPin', names: names('蘑菇胸针', '蘑菇胸針', 'Mushroom Pin') },
+  { id: 'butterflyPin', names: names('彩蝶发夹', '彩蝶髮夾', 'Butterfly Clip') },
 ];
 
 export const PATTERN_STYLES = [
@@ -3686,6 +4615,13 @@ export const EXTRA_STYLES = [
   { id: 'bubbles', names: names('泡泡漂浮', '泡泡漂浮', 'Floating Bubbles') },
   { id: 'petals', names: names('落花瓣', '落花瓣', 'Drifting Petals') },
   { id: 'confetti', names: names('彩纸庆祝', '彩紙慶祝', 'Confetti') },
+  { id: 'wishTrail', names: names('许愿流星', '許願流星', 'Wishing Star') },
+  { id: 'wingHeart', names: names('扑扇小爱心', '撲扇小愛心', 'Fluttering Heart') },
+  { id: 'sugarPaws', names: names('糖霜爪印', '糖霜爪印', 'Sugar Pawprints') },
+  { id: 'boltFx', names: names('霹雳闪电', '霹靂閃電', 'Lightning Bolt') },
+  { id: 'snowFx', names: names('冰晶雪花', '冰晶雪花', 'Snow Crystal') },
+  { id: 'fireFx', names: names('燃烧火苗', '燃燒火苗', 'Little Flame') },
+  { id: 'orbitFx', names: names('环形小行星', '環形小行星', 'Ringed Planet') },
 ];
 
 /* =========================================================
@@ -3835,6 +4771,54 @@ export const EXPRESSION_PRESETS = [
   { id: 'crystalParty', names: names('晶糖派对', '晶糖派對', 'Crystal Party'), eyes: 'diamond', mouth: 'fangSmile', brows: 'splitBrow', blush: 0.70, extras: ["confetti","bubbles"], cat: 'happy' },
   { id: 'cometOops', names: names('彗星迷糊', '彗星迷糊', 'Comet Oops'), eyes: 'comet', mouth: 'bean', brows: 'beanBrow', blush: 0.70, extras: ["sweat","bubbles"], cat: 'fun' },
 
+  // 六套独立五官示例；手选的腮红款式优先。
+  { id: 'daisyDuckling', names: names('花田小鸭', '花田小鴨', 'Meadow Duckling'), eyes: 'daisyEye', mouth: 'duckBill', brows: 'none', blush: 0.83, blushStyle: 'rainbowCheek', extras: ['petals'], cat: 'fun' },
+  { id: 'jamKitty', names: names('果酱小猫', '果醬小貓', 'Jam Kitten'), eyes: 'kittyEye', mouth: 'jamLick', brows: 'none', blush: 0.86, blushStyle: 'pawCheek', extras: ['sugarPaws'], cat: 'happy' },
+  { id: 'dewBaby', names: names('泪汪汪宝宝', '淚汪汪寶寶', 'Teary Tot'), eyes: 'dewEye', mouth: 'milkPaci', brows: 'sadOne', blush: 0.75, blushStyle: 'cloudCheek', extras: ['tears'], cat: 'sad' },
+  { id: 'butterflyLove', names: names('蝶翼心动', '蝶翼心動', 'Butterfly Crush'), eyes: 'flutterEye', mouth: 'heartGasp', brows: 'soft', blush: 0.92, blushStyle: 'bowCheek', extras: ['wingHeart'], cat: 'love' },
+  { id: 'moonFangs', names: names('月夜小尖牙', '月夜小尖牙', 'Moonlit Fangs'), eyes: 'shellEye', mouth: 'batFangs', brows: 'raised', blush: 0.89, blushStyle: 'moonCheek', extras: ['wishTrail'], cat: 'shock' },
+  { id: 'puddingPop', names: names('布丁泡泡糖', '布丁泡泡糖', 'Pudding Pop'), eyes: 'custardEye', mouth: 'gumPop', brows: 'beanBrow', blush: 0.82, blushStyle: 'laceCheek', extras: ['bubbles'], cat: 'happy' },
+
+  // 糖霜小铺：沿用原有五官，额心留给流星、爱心和爪印。
+  { id: 'mochiCuddle', names: names('糯糯贴贴', '糯糯貼貼', 'Mochi Cuddle'), eyes: 'jelly', mouth: 'lopBunnyMouth', brows: 'beanBrow', blush: 0.91, extras: ['wingHeart', 'blushy'], cat: 'love' },
+  { id: 'berrySmooch', names: names('莓莓啾咪', '莓莓啾咪', 'Berry Kiss'), eyes: 'heart', mouth: 'whistle', brows: 'soft', blush: 0.88, extras: ['wingHeart', 'petals'], cat: 'love' },
+  { id: 'angelNap', names: names('天使午睡', '天使午睡', 'Angel Nap'), eyes: 'sleepArc', mouth: 'w', brows: 'none', blush: 0.52, extras: ['wingHeart'], cat: 'basic' },
+  { id: 'wishGasp', names: names('流星来啦', '流星來啦', 'A Shooting Star!'), eyes: 'wide', mouth: 'tinyO', brows: 'raised', blush: 0.58, extras: ['wishTrail', 'sparkles'], cat: 'shock' },
+  { id: 'milkyWish', names: names('银河许愿', '銀河許願', 'Milky Way Wish'), eyes: 'comet', mouth: 'v', brows: 'soft', blush: 0.66, extras: ['wishTrail', 'bubbles'], cat: 'happy' },
+  { id: 'pawPeek', names: names('猫爪探头', '貓爪探頭', 'Paw Peek'), eyes: 'up', mouth: 'kittenMew', brows: 'none', blush: 0.61, extras: ['sugarPaws', 'question'], cat: 'fun' },
+  { id: 'pawPout', names: names('肉垫气鼓鼓', '肉墊氣鼓鼓', 'Paw Pout'), eyes: 'squeeze', mouth: 'puff', brows: 'none', blush: 0.96, extras: ['sugarPaws', 'steam'], cat: 'angry' },
+  { id: 'kittenTreat', names: names('偷吃小奶猫', '偷吃小奶貓', 'Kitten Treat'), eyes: 'half', mouth: 'blep', brows: 'none', blush: 0.76, extras: ['sugarPaws', 'notes'], cat: 'fun' },
+  { id: 'dreamGiggle', names: names('梦里偷笑', '夢裡偷笑', 'Dream Giggle'), eyes: 'arcStar', mouth: 'bunnyTooth', brows: 'none', blush: 0.73, extras: ['wishTrail', 'notes'], cat: 'happy' },
+  { id: 'sugarHug', names: names('要抱抱', '要抱抱', 'Hug Me'), eyes: 'wideCry', mouth: 'pout', brows: 'sadOne', blush: 0.81, extras: ['wingHeart', 'tears'], cat: 'sad' },
+
+  { id: 'mochiPuff', names: names('呼哧呼哧', '呼哧呼哧', 'Out of Breath'), eyes: 'soft', mouth: 'berryBreath', brows: 'raised', blush: 0.68, extras: ['sweat'], cat: 'basic' },
+  { id: 'mochiUneasy', names: names('忐忑糯糯', '忐忑糯糯', 'Nervous Mochi'), eyes: 'peachRound', mouth: 'wavy', brows: 'sad', blush: 0.43, extras: [], cat: 'sad' },
+  { id: 'mochiProud', names: names('小小骄傲', '小小驕傲', 'A Little Proud'), eyes: 'arc', mouth: 'smirk', brows: 'soft', blush: 0.93, extras: ['sparkles'], cat: 'happy' },
+  { id: 'mochiYay', names: names('甜甜欢呼', '甜甜歡呼', 'Sweet Cheer'), eyes: 'arcStar', mouth: 'fangSmile', brows: 'raised', blush: 0.93, extras: ['confetti'], cat: 'happy' },
+  { id: 'mochiGasp', names: names('咦了一声', '咦了一聲', 'Oh My'), eyes: 'jelly', mouth: 'tinyO', brows: 'raised', blush: 0.52, extras: [], cat: 'shock' },
+  { id: 'mochiBlue', names: names('耷拉心情', '耷拉心情', 'Low Spirits'), eyes: 'droopy', mouth: 'caret', brows: 'sad', blush: 0.43, extras: [], cat: 'sad' },
+  { id: 'mochiFright', names: names('吓得一抖', '嚇得一抖', 'Little Scare'), eyes: 'soft', mouth: 'crookedLip', brows: 'sad', blush: 0.52, extras: ['sweat'], cat: 'shock' },
+  { id: 'mochiGrit', names: names('憋足一口气', '憋足一口氣', 'Hold It In'), eyes: 'scrunch', mouth: 'riceClench', brows: 'angry', blush: 0.68, extras: ['flush', 'sweat'], cat: 'angry' },
+  { id: 'mochiHowl', names: names('哇地哭开', '哇地哭開', 'Bursting Into Tears'), eyes: 'scrunch', mouth: 'puddingWail', brows: 'sad', blush: 0.43, extras: ['tears', 'flush'], cat: 'sad' },
+  { id: 'mochiHurt', names: names('眼泪打转', '眼淚打轉', 'Stung'), eyes: 'mistLid', mouth: 'wavy', brows: 'sad', blush: 0.43, extras: [], cat: 'sad' },
+  { id: 'mochiBrave', names: names('笑着忍泪', '笑著忍淚', 'Smiling Through Tears'), eyes: 'braveArc', mouth: 'wobbleSmile', brows: 'sadOne', blush: 0.43, extras: [], cat: 'sad' },
+  { id: 'mochiPlea', names: names('再抱一下', '再抱一下', 'One More Hug'), eyes: 'poolEye', mouth: 'berryBreath', brows: 'sad', blush: 0.68, extras: [], cat: 'love' },
+  { id: 'mochiWeak', names: names('软趴趴', '軟趴趴', 'Worn Out'), eyes: 'mistLid', mouth: 'frown', brows: 'sadOne', blush: 0.43, extras: [], cat: 'sad' },
+  { id: 'mochiSleep', names: names('困到冒泡', '睏到冒泡', 'Nodding Off'), eyes: 'half', mouth: 'bean', brows: 'soft', blush: 0.68, extras: ['bubbles'], cat: 'basic' },
+  { id: 'mochiDoom', names: names('完蛋啦', '完蛋啦', 'Oh No'), eyes: 'mistLid', mouth: 'caret', brows: 'sad', blush: 0.43, extras: ['gloom'], cat: 'sad' },
+  { id: 'mochiDrained', names: names('电量耗尽', '電量耗盡', 'Out of Juice'), eyes: 'sleepArc', mouth: 'tinyO', brows: 'none', blush: 0.26, extras: ['dots3'], cat: 'fun' },
+  { id: 'mochiRest', names: names('安心合眼', '安心合眼', 'At Ease'), eyes: 'sleepArc', mouth: 'smile', brows: 'soft', blush: 0.68, extras: [], cat: 'basic' },
+  { id: 'bearHums', names: names('小熊哼歌', '小熊哼歌', 'Humming Bear'), eyes: 'bearEye', mouth: 'songMouth', brows: 'pearlBrow', blush: 0.89, blushStyle: 'cherryCheek', extras: ['orbitFx'], cat: 'happy' },
+  { id: 'leafWhisper', names: names('叶间悄悄话', '葉間悄悄話', 'Leaf Whisper'), eyes: 'leafEye', mouth: 'crookedLip', brows: 'wingBrow', blush: 0.73, blushStyle: 'waveCheek', extras: [], cat: 'basic' },
+  { id: 'gemShock', names: names('晴天霹雳', '晴天霹靂', 'Thunderstruck'), eyes: 'gemEye', mouth: 'bigO', brows: 'none', blush: 0.64, blushStyle: 'quiltCheek', extras: ['boltFx'], cat: 'shock' },
+  { id: 'tulipDate', names: names('郁金香之约', '鬱金香之約', 'Tulip Date'), eyes: 'tulipEye', mouth: 'smile', brows: 'curlBrow', blush: 0.91, blushStyle: 'cherryCheek', extras: ['wingHeart'], cat: 'love' },
+  { id: 'sharkHeat', names: names('火爆小鲨鱼', '火爆小鯊魚', 'Fiery Shark'), eyes: 'chevron', mouth: 'sharkGrin', brows: 'none', blush: 0.86, blushStyle: 'waveCheek', extras: ['fireFx'], cat: 'angry' },
+  { id: 'frozenLips', names: names('冷到封口', '冷到封口', 'Frozen Lips'), eyes: 'wideCry', mouth: 'zipLip', brows: 'none', blush: 0.55, blushStyle: 'quiltCheek', extras: ['snowFx'], cat: 'sad' },
+  { id: 'spaceKitty', names: names('太空猫咪', '太空貓咪', 'Space Kitty'), eyes: 'kittyEye', mouth: 'crookedLip', brows: 'boltBrow', blush: 0.94, blushStyle: 'whiskerCheek', extras: ['orbitFx'], cat: 'fun' },
+  { id: 'bearSecret', names: names('小熊守密', '小熊守密', 'Bear Secret'), eyes: 'bearEye', mouth: 'zipLip', brows: 'curlBrow', blush: 0.82, blushStyle: 'whiskerCheek', extras: ['sweat'], cat: 'fun' },
+  { id: 'gemEncore', names: names('宝石安可', '寶石安可', 'Gem Encore'), eyes: 'gemEye', mouth: 'songMouth', brows: 'none', blush: 0.77, blushStyle: 'cherryCheek', extras: ['fireFx', 'notes'], cat: 'happy' },
+  { id: 'polarSpark', names: names('冰雪放电', '冰雪放電', 'Polar Spark'), eyes: 'squeeze', mouth: 'sharkGrin', brows: 'none', blush: 0.8, blushStyle: 'waveCheek', extras: ['snowFx', 'boltFx'], cat: 'fun' },
+
   // 惊讶哭泣眼（wideCry）配套预设
   { id: 'cryShock',       names: names('惊哭', '驚哭', 'Crying Shock'),          eyes: 'wideCry', mouth: 'wavyOpen', brows: 'sad',     blush: 0.45, extras: ['tears', 'gloom'] , cat: 'sad' },
   { id: 'cryTremble',     names: names('颤泣', '顫泣', 'Trembling Tears'),      eyes: 'wideCry', mouth: 'wavy',     brows: 'sadOne',  blush: 0.50, extras: ['tears', 'sweat'] , cat: 'sad' },
@@ -3902,6 +4886,8 @@ function presetFxLayoutLocal(extras) {
   //   ★ 这份表与 main.js 的 presetFxLayout 必须逐项一致。
   // 【第 70 轮 · 自动避让】同侧两个图标挤一起会糊住，见下面 placed 循环。
   const FX_POS = {
+    boltFx: [26, -19], snowFx: [-24, -19], fireFx: [-25, -19], orbitFx: [0, -17],
+    wishTrail: [0, -16], wingHeart: [0, -15], sugarPaws: [-9, -16],
     bubbles: [-26, -18], petals: [24, -15], confetti: [-24, -15],
     // ---- 右上偏内（Zzz 另有缩放/旋转，见 FX_EXTRA）----
     exclaim:  [21, -21],     // 右
@@ -4136,7 +5122,7 @@ export function renderFace(canvas, state = {}, opts = {}) {
   const eyeStyle = state.eyeStyle || preset.eyes;
   const mouthStyle = state.mouthStyle || preset.mouth;
   const browStyle = state.browStyle || preset.brows;
-  const blushAmount = clamp((preset.blush || 0) * (state.blushScale == null ? 1 : state.blushScale), 0, 1.6);
+  const blushAmount = blushStrength(state);
   const blink = clamp(opts.blink || 0, 0, 1);
   // 没显式传 extras 时（比如外部单独调用 renderFace），按预设自带的特效摆位，
   // 用和主程序一样的固定插槽，避免所有图标叠在正中。
@@ -4149,7 +5135,7 @@ export function renderFace(canvas, state = {}, opts = {}) {
   const rngR = makeRng(hashStr(seedBase + '|eyeR'));
   const rngMouth = makeRng(hashStr(seedBase + '|mouth'));
   const rngBrow = makeRng(hashStr(seedBase + '|brow'));
-  const rngBlush = makeRng(hashStr(seedBase + '|blush'));
+  const rngBlush = makeRng(hashStr('smile|soft|w|none|blush'));
   const rngDeco = makeRng(hashStr(seedBase + '|deco'));
 
   const o = {
@@ -4167,8 +5153,11 @@ export function renderFace(canvas, state = {}, opts = {}) {
     fxX: state.fxX || 0,
     fxY: state.fxY || 0,
     fxScale: state.fxScale == null ? 1 : state.fxScale,
-    hlOn: state.highlightOn == null ? DEFAULT_FACE_STATE.highlightOn : Boolean(state.highlightOn),
-    hlScale: state.highlightScale == null ? DEFAULT_FACE_STATE.highlightScale : state.highlightScale,
+    followEyes: !!state.followEyes,
+    pupilScale: Number.isFinite(state.pupilScale) ? clamp(state.pupilScale, .3, 1.15) : 1,
+    gazeX: opts.gazeX || 0, gazeY: opts.gazeY || 0,
+    hlOn: state.highlightStyle !== 'none' && (state.highlightOn == null ? DEFAULT_FACE_STATE.highlightOn : Boolean(state.highlightOn)),
+    hlScale: Number.isFinite(state.highlightScale) ? clamp(state.highlightScale, .4, 1.8) : DEFAULT_FACE_STATE.highlightScale,
     heteroR: state.heteroRight || DEFAULT_FACE_STATE.heteroRight,
     heteroOn: state.heteroOn == null ? DEFAULT_FACE_STATE.heteroOn : Boolean(state.heteroOn),
     tongue: state.tongueColor || DEFAULT_FACE_STATE.tongueColor,

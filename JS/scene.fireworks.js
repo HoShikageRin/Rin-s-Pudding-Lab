@@ -1,17 +1,21 @@
 /**
- * 窗外小剧场：四种「用户点一下才放」的窗外场景
+ * 窗外小剧场：八种「用户点一下才放」的原创静音视觉场景
  *
  *   fireworks  三发粉彩烟花（约 2.7s）
  *   petals     午后樱花雨（约 6.5s）
  *   fireflies  夜里萤火虫（约 6.0s）
  *   lanterns   升空的许愿灯（约 7.5s）
+ *   newyear    新春红灯笼与金纸（约 7.2s）
+ *   christmas  圣诞六角雪花与星光（约 7.0s）
+ *   valentine  爱心与花瓣雨（约 6.8s）
+ *   birthday   彩纸与上升气球（约 7.0s）
  *
  * 【全在玻璃外面】所有四边形都落在 z < ROOM.backZ 的后墙外侧，房间里的相机
  * 只能透过窗洞看到它们；没有一盏动态灯，全部靠 basic（不受光）材质自发光，
  * 所以既不会照亮房间，也不会和果冻 / 道具抢光照预算。
  *
- * 【为什么四张画共用一个网格】四种形状画进同一张图集（火花 / 花瓣 / 光晕 /
- * 纸灯），一个 BufferGeometry + 一份材质 = 永远 1 个 draw call；槽位在构建时
+ * 【为什么共用一个网格】十种形状画进同一张图集，原四格的画法保持不变，
+ * 一个 BufferGeometry + 一份材质 = 永远 1 个 draw call；槽位在构建时
  * 一次性分配好，launch 只是重新写顶点，跑完不产生任何新对象。
  *
  * 【为什么不用 THREE.Points】跟 scene.particles.js 同一个理由：WebGPU 后端对
@@ -24,8 +28,11 @@ import { ROOM, WINDOW } from './scene.room.config.js';
 
 const TAU = Math.PI * 2;
 
-/** 允许的场景名（外部只能传这四个字符串） */
-export const WINDOW_SCENE_STYLES = Object.freeze(['fireworks', 'petals', 'fireflies', 'lanterns']);
+/** 允许的场景名；原来的四种节目保持兼容。 */
+export const WINDOW_SCENE_STYLES = Object.freeze([
+  'fireworks', 'petals', 'fireflies', 'lanterns',
+  'newyear', 'christmas', 'valentine', 'birthday',
+]);
 
 /** 每个场景自己的时长（秒）；reduced 版本另算 */
 export const WINDOW_SCENE_DURATION = Object.freeze({
@@ -33,16 +40,31 @@ export const WINDOW_SCENE_DURATION = Object.freeze({
   petals: 6.5,
   fireflies: 6.0,
   lanterns: 7.5,
+  newyear: 7.2,
+  christmas: 7.0,
+  valentine: 6.8,
+  birthday: 7.0,
 });
 
-// 图集格子：0 火花 / 1 花瓣 / 2 光晕 / 3 纸灯
+// 声音层只认识旧节目；新节目仅借用兼容的轻声提示，不引入音频或旋律。
+const BURST_STYLE = Object.freeze({
+  newyear: 'lanterns', christmas: 'fireflies', valentine: 'petals', birthday: 'petals',
+});
+
+// 图集格子：旧四格不变；4 红灯笼 / 5 雪花 / 6 星 / 7 心 / 8 彩纸 / 9 气球
 const CELL = 128;
-const CELLS = 4;
+const CELLS = 10;
 const ATLAS_W = CELL * CELLS;
 const CELL_SPARK = 0;
 const CELL_PETAL = 1;
 const CELL_HALO = 2;
 const CELL_LANTERN = 3;
+const CELL_FESTIVE_LANTERN = 4;
+const CELL_SNOWFLAKE = 5;
+const CELL_STAR = 6;
+const CELL_HEART = 7;
+const CELL_CONFETTI = 8;
+const CELL_BALLOON = 9;
 const V_BOTTOM = 0.5 / CELL;
 const V_TOP = (CELL - 0.5) / CELL;
 
@@ -67,6 +89,11 @@ const C_FLY = ['#ffeaa8', '#ffd98b', '#fff5c9'].map(hex => new THREE.Color(hex))
 const C_LANTERN_GLOW = new THREE.Color('#ffb45e');
 const C_LANTERN_BODY = new THREE.Color('#ffd8a3');
 const C_LANTERN_DIM = new THREE.Color('#f0a15e');
+const C_GOLD = new THREE.Color('#ffd163');
+const C_SNOW = ['#edfaff', '#b9e7ff', '#ffffff'].map(hex => new THREE.Color(hex));
+const C_LOVE = ['#ff81b4', '#ffd0e2', '#f35488', '#fff0f5'].map(hex => new THREE.Color(hex));
+const C_PARTY = ['#ffba62', '#76dfcf', '#b9a0ff', '#ff85bf', '#9ad9ff'].map(hex => new THREE.Color(hex));
+const C_WHITE = new THREE.Color('#ffffff');
 
 const smooth = (t) => {
   t = Math.max(0, Math.min(1, t));
@@ -84,7 +111,7 @@ function makeRng(seed) {
 }
 
 /**
- * 一张 512×128 的图集：火花 / 花瓣 / 光晕 / 纸灯。
+ * 一张 1280×128 的图集：保留旧四格，追加六种节日形状。
  * 白色为主，颜色留给顶点色染。
  */
 function makeSceneAtlas() {
@@ -221,6 +248,83 @@ function makeSceneAtlas() {
     ctx.restore();
   }
 
+  // ⑤ 新春圆灯笼：红纸、金箍和流苏，区别于旧节目的升空纸灯。
+  {
+    ctx.save();
+    ctx.translate(CELL * CELL_FESTIVE_LANTERN, 0);
+    ctx.strokeStyle = '#ffd67a';
+    ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(64, 6); ctx.lineTo(64, 24); ctx.stroke();
+    const red = ctx.createRadialGradient(52, 48, 4, 64, 60, 48);
+    red.addColorStop(0, '#ffb076'); red.addColorStop(0.4, '#ff554e'); red.addColorStop(1, '#b91e3b');
+    ctx.fillStyle = red;
+    ctx.beginPath(); ctx.ellipse(64, 60, 43, 36, 0, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,220,136,0.65)'; ctx.lineWidth = 2;
+    for (const width of [17, 31]) {
+      ctx.beginPath(); ctx.ellipse(64, 60, width, 35, 0, 0, TAU); ctx.stroke();
+    }
+    ctx.fillStyle = '#ffe29a';
+    ctx.fillRect(45, 23, 38, 6); ctx.fillRect(45, 91, 38, 6);
+    ctx.lineWidth = 2;
+    for (let x = 58; x <= 70; x += 4) {
+      ctx.beginPath(); ctx.moveTo(64, 97); ctx.lineTo(x, 122); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // ⑥ 六枝雪花，枝梢也有冰晶，不靠圆点冒充雪。
+  {
+    ctx.save(); ctx.translate(CELL * CELL_SNOWFLAKE + 64, 64);
+    ctx.strokeStyle = 'rgba(255,255,255,0.96)'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+    for (let arm = 0; arm < 6; arm++) {
+      ctx.save(); ctx.rotate(arm * TAU / 6);
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, -49);
+      for (const y of [-24, -38]) {
+        ctx.moveTo(-11, y + 8); ctx.lineTo(0, y); ctx.lineTo(11, y + 8);
+      }
+      ctx.stroke(); ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  // ⑦ 五角星光，⑧ 完整爱心。
+  {
+    ctx.save(); ctx.translate(CELL * CELL_STAR + 64, 64);
+    ctx.fillStyle = '#ffffff'; ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = -Math.PI / 2 + i * Math.PI / 5;
+      const r = i % 2 ? 20 : 53;
+      if (i === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath(); ctx.fill(); ctx.restore();
+    ctx.save(); ctx.translate(CELL * CELL_HEART, 0);
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(64, 113);
+    ctx.bezierCurveTo(45, 94, 12, 70, 15, 42);
+    ctx.bezierCurveTo(18, 12, 49, 10, 64, 34);
+    ctx.bezierCurveTo(79, 10, 110, 12, 113, 42);
+    ctx.bezierCurveTo(116, 70, 83, 94, 64, 113);
+    ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+
+  // ⑨ 斜折纸片；⑩ 带结和弯绳的气球。白底留给每颗粒子的顶点色。
+  {
+    ctx.save(); ctx.translate(CELL * CELL_CONFETTI, 0);
+    ctx.fillStyle = '#ffffff'; ctx.beginPath();
+    ctx.moveTo(28, 20); ctx.lineTo(101, 32); ctx.lineTo(92, 108); ctx.lineTo(23, 94);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(160,160,160,0.45)'; ctx.beginPath();
+    ctx.moveTo(28, 20); ctx.lineTo(62, 67); ctx.lineTo(23, 94); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    ctx.save(); ctx.translate(CELL * CELL_BALLOON, 0);
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.ellipse(64, 43, 34, 39, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(64, 80); ctx.lineTo(58, 88); ctx.lineTo(70, 88); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(64, 88); ctx.bezierCurveTo(48, 100, 80, 111, 62, 125); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.55)'; ctx.beginPath(); ctx.ellipse(51, 30, 6, 13, 0.35, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+
   const texture = linearMipmap(new THREE.CanvasTexture(canvas));
   texture.colorSpace = THREE.SRGBColorSpace;
   linearMipmap(texture);
@@ -256,9 +360,10 @@ function createAtlasField(count) {
  * @param {{
  *   parent: THREE.Object3D,
  *   onBurst?: (index: number, style: string) => void,
+ *   onStart?: (style: string) => void,
  * }} opts
- *   onBurst 在每次「视觉上出现一下」时回调：烟花是每一发的索引，
- *   其他三种是开场一次（index = 0），调用方用它配音效。
+ *   onBurst：烟花每发一次，其他节目开场一次（index = 0）；新节目的声音类型
+ *   按 BURST_STYLE 映射为旧 ID。onStart 每次成功 launch 一次，始终传真实节目 ID。
  * @returns {{
  *   group: THREE.Group,
  *   style: string,
@@ -271,7 +376,7 @@ function createAtlasField(count) {
  *   dispose: () => void,
  * }}
  */
-export function createWindowFireworks({ parent, onBurst = null } = {}) {
+export function createWindowFireworks({ parent, onBurst = null, onStart = null } = {}) {
   const group = new THREE.Group();
   group.name = 'windowScenes';
   group.visible = false;
@@ -350,6 +455,20 @@ export function createWindowFireworks({ parent, onBurst = null } = {}) {
       sway: 0.05 + rng() * 0.07,
       swayFreq: 0.4 + rng() * 0.35,
       phase: rng() * TAU,
+    });
+  }
+
+  // 节日共用一份预分配种子；放在旧节目之后，保留旧节目随机布局。
+  const festive = [];
+  for (let i = 0; i < 64; i++) {
+    festive.push({
+      x: WINDOW.x + (rng() * 2 - 1) * VIEW.halfX,
+      y: lerp(VIEW.bottom, VIEW.top, rng()),
+      z: lerp(VIEW.near - 0.1, VIEW.far, rng()),
+      phase: rng() * TAU,
+      speed: 0.18 + rng() * 0.24,
+      size: 0.075 + rng() * 0.07,
+      spin: (rng() < 0.5 ? -1 : 1) * (0.5 + rng()),
     });
   }
 
@@ -567,11 +686,112 @@ export function createWindowFireworks({ parent, onBurst = null } = {}) {
     }
   }
 
+  // 节日演出平缓淡入淡出；reduced 版减少数量，保留近乎静止的明信片构图。
+  function festivalEnvelope() {
+    const duration = durationFor(style);
+    return smooth(age / 0.65) * (1 - smooth((age - duration + 0.85) / 0.85));
+  }
+
+  function fallingY(p, speed) {
+    const band = VIEW.top - VIEW.bottom + 0.3;
+    const offset = VIEW.top + 0.15 - p.y + age * speed;
+    return VIEW.top + 0.15 - ((offset % band) + band) % band;
+  }
+
+  function edgeFade(y) {
+    return smooth((y - VIEW.bottom) / 0.24) * smooth((VIEW.top + 0.15 - y) / 0.24);
+  }
+
+  // ⑤ 新春：高低错落的红灯笼轻摆，金纸沿斜线翻落。
+  function drawNewyear() {
+    const envelope = festivalEnvelope();
+    const count = reduced ? 3 : 7;
+    for (let i = 0; i < count; i++) {
+      const p = festive[i];
+      const x = WINDOW.x + (i - (count - 1) / 2) * (reduced ? 0.72 : 0.4);
+      const y = WINDOW.y + 0.68 + (i % 2) * 0.3;
+      const angle = Math.sin(age * 0.8 + p.phase) * (reduced ? 0.012 : 0.09);
+      const w = (0.39 + (i % 3) * 0.035);
+      put(x, y, p.z - 0.02, w * 1.9, w * 2.1, 0, CELL_HALO, C_GOLD, envelope * 0.17);
+      put(x, y, p.z, w, w * 1.18, angle, CELL_FESTIVE_LANTERN, C_WHITE, envelope);
+    }
+    for (let i = 8; i < (reduced ? 18 : 56); i += reduced ? 2 : 1) {
+      const p = festive[i];
+      const y = reduced ? p.y : fallingY(p, p.speed * 1.3);
+      const x = p.x + (reduced ? 0 : Math.sin(age * 0.8 + p.phase) * 0.17);
+      const fold = reduced ? 0.8 : 0.3 + Math.abs(Math.cos(age * 2 + p.phase)) * 0.7;
+      put(x, y, p.z, p.size * fold * 0.7, p.size * 1.15,
+        reduced ? p.phase : p.phase + age * p.spin, CELL_CONFETTI, C_GOLD, envelope * edgeFade(y) * 0.9);
+    }
+  }
+
+  // ⑥ 圣诞：冷白六角雪沿宽弧飘落，金色五角星缓慢呼吸，不做闪烁。
+  function drawChristmas() {
+    const envelope = festivalEnvelope();
+    for (let i = 0; i < (reduced ? 16 : 52); i++) {
+      const p = festive[i];
+      const y = reduced ? p.y : fallingY(p, p.speed * 0.75);
+      const x = p.x + Math.sin(age * 0.48 + p.phase) * (reduced ? 0.015 : 0.15);
+      put(x, y, p.z, p.size * 1.35, p.size * 1.35,
+        p.phase + age * p.spin * (reduced ? 0.012 : 0.15), CELL_SNOWFLAKE,
+        C_SNOW[i % C_SNOW.length], envelope * edgeFade(y) * 0.84);
+    }
+    for (let i = 0; i < (reduced ? 3 : 8); i++) {
+      const p = festive[56 + i];
+      const alpha = envelope * (0.62 + 0.18 * Math.sin(age * 0.7 + p.phase));
+      put(p.x, p.y, p.z - 0.01, p.size * 3, p.size * 3, 0, CELL_HALO, C_GOLD, alpha * 0.3);
+      put(p.x, p.y, p.z, p.size * 1.5, p.size * 1.5, p.phase * 0.12, CELL_STAR, C_GOLD, alpha);
+    }
+  }
+
+  // ⑦ 爱心花雨：饱满心形左右摇落，细小花瓣在它们之间随风掠过。
+  function drawValentine() {
+    const envelope = festivalEnvelope();
+    for (let i = 0; i < (reduced ? 14 : 48); i++) {
+      const p = festive[i];
+      const heart = i % 3 !== 0;
+      const y = reduced ? p.y : fallingY(p, p.speed * (heart ? 0.65 : 1.1));
+      const x = p.x + Math.sin(age * 0.65 + p.phase) * (reduced ? 0.012 : 0.25);
+      const angle = Math.sin(age * 0.8 + p.phase) * (reduced ? 0.025 : 0.28);
+      const w = p.size * (heart ? 1.7 : 0.85);
+      put(x, y, p.z, w, p.size * (heart ? 1.7 : 1.6), angle,
+        heart ? CELL_HEART : CELL_PETAL, C_LOVE[i % C_LOVE.length], envelope * edgeFade(y) * 0.88);
+    }
+  }
+
+  // ⑧ 生日：糖果色气球携弯绳向上升，折叠彩纸反向落下、翻转。
+  function drawBirthday() {
+    const envelope = festivalEnvelope();
+    for (let i = 0; i < (reduced ? 4 : 10); i++) {
+      const p = festive[i];
+      const band = VIEW.top - VIEW.bottom + 0.5;
+      const y = reduced ? p.y : VIEW.bottom - 0.15
+        + ((p.y - VIEW.bottom + age * p.speed * 1.1) % band + band) % band;
+      const x = p.x + Math.sin(age * 0.8 + p.phase) * (reduced ? 0.01 : 0.11);
+      const angle = Math.sin(age * 0.7 + p.phase) * (reduced ? 0.01 : 0.07);
+      put(x, y, p.z, p.size * 3.0, p.size * 4.2, angle, CELL_BALLOON,
+        C_PARTY[i % C_PARTY.length], envelope * edgeFade(y));
+    }
+    for (let i = 12; i < (reduced ? 24 : 64); i++) {
+      const p = festive[i];
+      const y = reduced ? p.y : fallingY(p, p.speed * 1.5);
+      const x = p.x + Math.sin(age + p.phase) * (reduced ? 0 : 0.13);
+      const fold = reduced ? 0.75 : 0.2 + 0.8 * Math.abs(Math.cos(age * 2.8 + p.phase));
+      put(x, y, p.z, p.size * fold * 0.8, p.size * 1.1,
+        reduced ? p.phase : p.phase + age * p.spin * 1.3, CELL_CONFETTI,
+        C_PARTY[i % C_PARTY.length], envelope * edgeFade(y) * 0.92);
+    }
+  }
+
   function draw() {
     cursor = 0;
     if (style === 'petals') drawPetals();
     else if (style === 'fireflies') drawFireflies();
     else if (style === 'lanterns') drawLanterns();
+    else if (style === 'newyear') drawNewyear();
+    else if (style === 'christmas') drawChristmas();
+    else if (style === 'valentine') drawValentine();
+    else if (style === 'birthday') drawBirthday();
     else drawFireworks();
     commit();
   }
@@ -615,8 +835,9 @@ export function createWindowFireworks({ parent, onBurst = null } = {}) {
     lanternDuration = durationFor('lanterns');
     group.visible = true;
     draw();
-    // 烟花按每一发揉起来的那一刻出声；另外三种没有「爆点」，开场给一声轻的当引子
-    if (style !== 'fireworks') onBurst?.(0, style);
+    // 非烟花开场只提示一次；声音兼容映射不影响 onStart 收到的真实新 ID。
+    if (style !== 'fireworks') onBurst?.(0, BURST_STYLE[style] || style);
+    onStart?.(style);
     return true;
   }
 

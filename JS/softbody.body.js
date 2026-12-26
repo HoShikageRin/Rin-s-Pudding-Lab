@@ -414,6 +414,7 @@ export class XpbdBody {
     this.solver = createSolver({
       nodes,
       nodeCount: phys.nodeCount,
+      delaunay: useDelaunay,
       bodyNodeCount: phys.bodyNodeCount,
       bodyTetCount: phys.bodyTetCount,
       attachmentEdges: phys.attachmentEdges,
@@ -1069,7 +1070,7 @@ export class XpbdBody {
       strength: opts.strength ?? (spoon ? 180 : 240) * (BodyEnv.Config.pokeForce ?? 1),
     });
     if (!pulse) return;
-    if ((BodyEnv.Config.plasticity || 0) > 0) this.solver.beginPlasticContact(pulse.ids);
+    if ((BodyEnv.Config.plasticity || 0) > 0) this.solver.beginPlasticContact(pulse.ids, pulse.dv.map(Math.abs), pulse.radius);
     this.wake();
     this.settleDelay = 0;
     this.quietFrames = 0;
@@ -2010,6 +2011,8 @@ export class XpbdBody {
       },
       // 墙壁：始终生效的四面墙（把世界坐标的房间边界换算到身体局部坐标）
       walls: this._localWalls(),
+      shearThickening: BodyEnv.Config.shearThickening === true,
+      plasticMode: BodyEnv.Config.plasticMode,
       plasticity: BodyEnv.Config.plasticity || 0,
       plasticRecovery: BodyEnv.Config.plasticRecovery || 0,
       plasticActive: this.isDragging,

@@ -293,24 +293,31 @@ export function buildDoorUnit() {
   const plaqueY = leafH * 0.59;
   const plaqueW = 1.86;
   const plaqueH = 1.16;
-  // 奶油色蕾丝外托：比粉色底托再大一圈，形成三层蛋糕似的可爱边框
-  const plaqueLace = new THREE.Mesh(
-    new RoundedBoxGeometry(plaqueW + 0.44, plaqueH + 0.44, 0.03, 2, 0.17),
-    frameMat,
-  );
-  plaqueLace.position.set(plaqueX, plaqueY, out * 0.075);
-  pivot.add(plaqueLace);
-  // 粉色底托
-  const plaqueBack = new THREE.Mesh(
-    new RoundedBoxGeometry(plaqueW + 0.24, plaqueH + 0.24, 0.04, 2, 0.13),
-    heartMat,
-  );
-  plaqueBack.position.set(plaqueX, plaqueY, out * 0.10);
-  pivot.add(plaqueBack);
-  const plaque = new THREE.Mesh(new RoundedBoxGeometry(plaqueW, plaqueH, 0.05, 2, 0.10), frameMat);
-  plaque.position.set(plaqueX, plaqueY, out * 0.115);
-  plaque.castShadow = true;
-  pivot.add(plaque);
+  // 门外光线偏均匀，给圆边保留上亮下暗的烘焙明暗，不影响门框共用材质。
+  const plaqueLayer = (name, w, h, back, front, color) => {
+    const depth = front - back;
+    const geo = new RoundedBoxGeometry(w, h, depth, 5, depth * 0.48);
+    const normal = geo.attributes.normal;
+    const tint = [];
+    for (let i = 0; i < normal.count; i++) {
+      const light = 0.78 + 0.22 * normal.getZ(i) + 0.45 * normal.getY(i) - 0.21 * normal.getX(i);
+      tint.push(light, light, light);
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(tint, 3));
+    const mat = lit(color, 0.44);
+    mat.vertexColors = true;
+    const layer = new THREE.Mesh(geo, mat);
+    layer.name = name;
+    layer.position.set(plaqueX, plaqueY, out * (back + depth / 2));
+    layer.castShadow = layer.receiveShadow = true;
+    pivot.add(layer);
+  };
+  const base = leafT / 2;
+  const rim = base + 0.145;
+  const face = rim + 0.073;
+  plaqueLayer('doorPlaqueLace', plaqueW + 0.44, plaqueH + 0.44, base - 0.008, base + 0.078, C.frame);
+  plaqueLayer('doorPlaqueBack', plaqueW + 0.24, plaqueH + 0.24, base + 0.05, rim, C.heart);
+  plaqueLayer('doorPlaqueFace', plaqueW, plaqueH, rim - 0.04, face, C.frame);
   // 一圈小珍珠（沿粉色底托边缘）+ 四角大金珍珠，合并成 1 个 mesh
   const pearlParts = [];
   const pearlGeo = new THREE.SphereGeometry(0.042, 8, 6);
@@ -323,7 +330,7 @@ export function buildDoorUnit() {
     const x = -ringEdge + ((i + 0.5) / nTop) * ringEdge * 2;
     for (const sy of [-1, 1]) {
       const g = pearlGeo.clone();
-      g.translate(plaqueX + x, plaqueY + sy * ringEdgeY, out * 0.137);
+      g.translate(plaqueX + x, plaqueY + sy * ringEdgeY, out * (rim + 0.021));
       pearlParts.push(g);
     }
   }
@@ -332,7 +339,7 @@ export function buildDoorUnit() {
     const y = -ringEdgeY + ((i + 0.5) / nSide) * ringEdgeY * 2;
     for (const sx of [-1, 1]) {
       const g = pearlGeo.clone();
-      g.translate(plaqueX + sx * ringEdge, plaqueY + y, out * 0.137);
+      g.translate(plaqueX + sx * ringEdge, plaqueY + y, out * (rim + 0.021));
       pearlParts.push(g);
     }
   }
@@ -340,7 +347,7 @@ export function buildDoorUnit() {
   for (const sx of [-1, 1]) {
     for (const sy of [-1, 1]) {
       const g = cornerPearlGeo.clone();
-      g.translate(plaqueX + sx * (plaqueW / 2 - 0.02), plaqueY + sy * (plaqueH / 2 - 0.02), out * 0.148);
+      g.translate(plaqueX + sx * (plaqueW / 2 - 0.02), plaqueY + sy * (plaqueH / 2 - 0.02), out * (face + 0.006));
       pearlParts.push(g);
     }
   }
@@ -361,12 +368,13 @@ export function buildDoorUnit() {
   heartShape.bezierCurveTo(0, 0.032, 0.012, 0.049, 0.034, 0.056);
   heartShape.bezierCurveTo(0.088, 0.072, 0.092, -0.008, 0, -0.062);
   const heartGeo = new THREE.ExtrudeGeometry(heartShape, {
-    depth: 0.014, bevelEnabled: true, bevelSize: 0.006, bevelThickness: 0.006, bevelSegments: 2, curveSegments: 10,
+    depth: 0.034, bevelEnabled: true, bevelSize: 0.009, bevelThickness: 0.011, bevelSegments: 2, curveSegments: 10,
   });
   for (const sx of [-1, 1]) {
     for (const sy of [-1, 1]) {
       const h = new THREE.Mesh(heartGeo, heartMat);
-      h.position.set(plaqueX + sx * (plaqueW / 2 - 0.17), plaqueY + sy * (plaqueH / 2 - 0.17), out * 0.145);
+      h.position.set(plaqueX + sx * (plaqueW / 2 - 0.17), plaqueY + sy * (plaqueH / 2 - 0.17), out * (face + 0.004));
+      h.castShadow = true;
       h.scale.setScalar(0.95);
       pivot.add(h);
     }
@@ -411,15 +419,16 @@ export function buildDoorUnit() {
     const knot = new THREE.Mesh(knotGeo, heartMat);
     knot.position.z = 0.020;
     g.add(knot);
+    for (const part of g.children) part.castShadow = true;
     return g;
   };
   const bowY = plaqueY + plaqueH / 2 + 0.24;
   const bowGroup = makePlaqueBow('doorPlaqueBow', 1.55);
-  bowGroup.position.set(plaqueX, bowY, out * 0.16);
+  bowGroup.position.set(plaqueX, bowY, out * (rim + 0.018));
   pivot.add(bowGroup);
   for (const sx of [-1, 1]) {
     const smallBow = makePlaqueBow(sx < 0 ? 'doorPlaqueBowBL' : 'doorPlaqueBowBR', 0.62);
-    smallBow.position.set(plaqueX + sx * (plaqueW / 2 + 0.02), plaqueY - plaqueH / 2 - 0.02, out * 0.16);
+    smallBow.position.set(plaqueX + sx * (plaqueW / 2 + 0.02), plaqueY - plaqueH / 2 - 0.02, out * (face + 0.074));
     smallBow.rotation.z = sx * 0.32;
     pivot.add(smallBow);
   }
@@ -438,15 +447,26 @@ export function buildDoorUnit() {
     plaqueCtx.clearRect(0, 0, plaqueCanvas.width, plaqueCanvas.height);
     plaqueCtx.textAlign = 'center';
     plaqueCtx.textBaseline = 'middle';
-    plaqueCtx.fillStyle = '#875968';
-    plaqueCtx.shadowColor = 'rgba(112, 65, 80, 0.16)';
-    plaqueCtx.shadowBlur = 9;
-    plaqueCtx.font = plaqueFontSpec;
-    plaqueCtx.fillText('果冻工坊', plaqueCanvas.width / 2, 168);
-    plaqueCtx.shadowColor = 'transparent';
-    plaqueCtx.shadowBlur = 0;
-    plaqueCtx.font = plaqueFontSpecEn;
-    plaqueCtx.fillText("RIN'S PUDDING LAB", plaqueCanvas.width / 2, 352);
+    // 按字重分别画接触阴影、凸字侧壁和迎光边，避免英文小字糊成一片。
+    const emboss = (text, font, y, depth) => {
+      const x = plaqueCanvas.width / 2;
+      plaqueCtx.save();
+      plaqueCtx.font = font;
+      plaqueCtx.fillStyle = '#58323e';
+      plaqueCtx.shadowColor = 'rgba(81, 37, 49, 0.55)';
+      plaqueCtx.shadowBlur = depth;
+      plaqueCtx.shadowOffsetY = depth * 0.55;
+      plaqueCtx.fillText(text, x + depth * 0.32, y + depth);
+      plaqueCtx.shadowColor = 'transparent';
+      for (let i = depth; i > 0; i--) plaqueCtx.fillText(text, x + i * 0.32, y + i);
+      plaqueCtx.fillStyle = '#f4b6bb';
+      plaqueCtx.fillText(text, x - depth * 0.14, y - depth * 0.32);
+      plaqueCtx.fillStyle = '#875968';
+      plaqueCtx.fillText(text, x, y);
+      plaqueCtx.restore();
+    };
+    emboss('果冻工坊', plaqueFontSpec, 165, 9);
+    emboss("RIN'S PUDDING LAB", plaqueFontSpecEn, 351, 3);
     plaqueDrawn = true;
   };
   const plaqueTexture = new THREE.CanvasTexture(plaqueCanvas);
@@ -461,7 +481,7 @@ export function buildDoorUnit() {
   });
   materials.push(plaqueTextMat);
   const plaqueText = new THREE.Mesh(new THREE.PlaneGeometry(plaqueW - 0.26, plaqueH - 0.20), plaqueTextMat);
-  plaqueText.position.set(plaqueX, plaqueY, out * 0.148);
+  plaqueText.position.set(plaqueX, plaqueY, out * (face + 0.006));
   // 字体就绪前隐藏文字面片，就绪后再显示，避免闪现系统字体。
   plaqueText.visible = false;
   pivot.add(plaqueText);

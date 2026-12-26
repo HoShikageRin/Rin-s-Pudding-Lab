@@ -6,6 +6,17 @@
 import { tetrahedralize3D, signedTetVolume } from './jelly.delaunay.mesh.js';
 
 export function buildJellyDelaunay(o) {
+  // Near-cospherical rings can produce an ambiguous cavity after Float32
+  // rounding. Resample with a deterministic phase, never accept a broken skin.
+  for (let attempt=0; ; attempt++) {
+    try { return buildSample(o, attempt * 0.173); }
+    catch (err) {
+      if (attempt >= 3 || !/^(Nonmanifold Delaunay|Delaunay boundary is not|Nonpositive Delaunay)/.test(err.message)) throw err;
+    }
+  }
+}
+
+function buildSample(o, phase) {
   const H=o.height,bottom=o.bottom??0,top=bottom+H;
   const radiusAt=y=>Math.max(0,o.radiusAt(Math.max(bottom,Math.min(top,y))));
   let R=0,integral=0;
@@ -43,15 +54,23 @@ export function buildJellyDelaunay(o) {
     if(r<spacing*.25){if(ring===rings)add(0,top,0,true);continue;}
     const count=Math.max(6,Math.round(2*Math.PI*r/spacing));
     for(let i=0;i<count;i++){
-      const a=2*Math.PI*((i + (ring % 2) * .5 + .035*Math.sin(i*2.399+ring*1.618))/count);
+      const a=2*Math.PI*((i + phase * ring + (ring % 2) * .5 + .035*Math.sin(i*2.399+ring*1.618))/count);
       const yy = ring === rings ? y : Math.max(bottom,Math.min(top,y + spacing*.025*Math.sin(i*1.71+ring*2.13)));
       const rr = radiusAt(yy);
       add(rr*Math.cos(a),yy,rr*Math.sin(a),true);
     }
     if(ring===rings){
-      // Closed flat cap profiles need an actual filled disc, too.
-      for(let z=-r+h;z<r;z+=h)for(let x=-r+spacing*.5;x<r;x+=spacing)
-        if(Math.hypot(x,z)<r-spacing*.45)add(x,top,z,true);
+      // Fit an integer number of rows from the existing rim to one centre.
+      // An offset rectangular lattice plus an extra centre made near-duplicates.
+      const rows = Math.max(1, Math.round(r / h));
+      for (let row = 1; row < rows; row++) {
+        const radius = r * row / rows;
+        const n = Math.max(6, Math.round(count * row / rows));
+        for (let i = 0; i < n; i++) {
+          const a = 2 * Math.PI * (i + phase * ring + ((ring + rows - row) % 2) * .5) / n;
+          add(radius * Math.cos(a), top, radius * Math.sin(a), true);
+        }
+      }
       add(0,top,0,true);
     }
   }
@@ -76,8 +95,18 @@ export function buildJellyDelaunay(o) {
   // Use the public Float32 positions for both topology and rest lengths/volumes.
   const source=Array.from(Float32Array.from(points));
   const inside=(x,y,z)=>y>=bottom-1e-6*H&&y<=top+1e-6*H&&Math.hypot(x,z)<=radiusAt(y)+R*2e-6;
+  const broadCap = radiusAt(top) > R * .45;
   let rejected=0;
   let cells=tetrahedralize3D(source).filter(ids=>{
+    // A nearly straight mould wall has tiny hull slivers joining distant
+    // rings. Strip only exterior skin cells, never the supporting core.
+    if (broadCap && ids.every(i => i < surfaceCount)) {
+      const ys = ids.map(i => source[i * 3 + 1]);
+      if (Math.max(...ys) - Math.min(...ys) > spacing * 1.35) {
+        rejected++;
+        return false;
+      }
+    }
     // Sample the entire convex cell, not only its centroid. This excludes
     // chords crossing a concave profile while retaining closed tet boundaries.
     for(let a=0;a<4;a++)for(let b=a+1;b<4;b++)for(const f of [.25,.5,.75]){

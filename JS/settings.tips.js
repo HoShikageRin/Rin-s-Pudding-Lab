@@ -1,5 +1,13 @@
 // Shared help for static settings and controls created inside floating drawers.
 const tips = {
+  window_face_selected: '编辑上方所选节目的开场表情。每个节目分别保留选择，切换节目不会丢失；台词匹配所选表情的情绪。',
+  idle_emotion_mode: '自动按当前眼睛、嘴巴和眉毛的情绪搭配选择短叫声；可指定一种情绪或随机。待机音有独立开关、音量与频率。',
+  window_speech_react: '每次窗外节目成功开始时，按当前情绪回应一句并配颜文字；遵循台词总开关，抓取和戳击优先。',
+  window_face_react: '节目开场时显示自动或自选表情，台词与颜文字匹配该情绪；约2.4秒后恢复原配置，不覆盖上传的表情。',
+  window_face_fireworks: '可选烟花开场表情；自动跟随当前情绪，自选时台词从所选表情的情绪池中取。',
+  window_face_petals: '可选樱花开场表情；每种情绪都有独立节目台词与颜文字。',
+  window_face_fireflies: '可选萤火开场表情；不改变平时选择的五官和配饰。',
+  window_face_lanterns: '可选天灯开场表情；关闭节目表情反应后，台词继续跟随当前情绪。',
   plate_glue: '只粘住已接触盘面的底部，上半部仍可按压拉伸；悬空时不会吸回盘子。关闭或隐藏盘子解除粘连。',
   body_shape: '只改变果冻主体；耳朵和角保持造型并调整连接高度。切换会重新生成果冻和物理网格，清空当前形变与湿痕。',
   wet_color_mode: '自动综合主体与顶部配色，降低饱和度成为淡水色；也可自选。只影响新留下的湿痕。',

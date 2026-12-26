@@ -156,6 +156,12 @@
                 <option value="codeCow" data-i18n="model_cow">小牛果冻 🐮</option>
                 <option value="codeTiger" data-i18n="model_tiger">小虎果冻 🐯</option>
                 <option value="codeDeer" data-i18n="model_deer">小鹿果冻 🦌</option>
+                <option value="codeKoala" data-i18n="model_koala">考拉果冻 🐨</option>
+                <option value="codeFennec" data-i18n="model_fennec">耳廓狐果冻 🦊</option>
+                <option value="codeSquirrel" data-i18n="model_squirrel">松鼠果冻 🐿️</option>
+                <option value="codeElephant" data-i18n="model_elephant">小象果冻 🐘</option>
+                <option value="codeAlpaca" data-i18n="model_alpaca">羊驼果冻 🦙</option>
+                <option value="codeSpaniel" data-i18n="model_spaniel">可卡犬果冻 🐶</option>
               </optgroup>
               <optgroup label="无耳系" data-i18n="model_group_noear">
                 <option value="codeNoEar" data-i18n="model_noear">云朵团子 ☁️</option>
@@ -174,6 +180,12 @@
               <option value="fluted" data-i18n="shape_fluted">经典模具果冻 · 12槽</option>
               <option value="flower" data-i18n="shape_flower">花瓣模具果冻 · 8瓣</option>
               <option value="flutedFine" data-i18n="shape_flutedFine">细槽模具果冻 · 20槽</option>
+              <option value="cupcake" data-i18n="shape_cupcake">纸杯蛋糕</option>
+              <option value="raindrop" data-i18n="shape_raindrop">水滴软糖</option>
+              <option value="pumpkin" data-i18n="shape_pumpkin">小南瓜布丁</option>
+              <option value="marshmallow" data-i18n="shape_marshmallow">方块棉花糖</option>
+              <option value="starCandy" data-i18n="shape_starCandy">星星软糖</option>
+              <option value="mochi" data-i18n="shape_mochi">雪媚娘</option>
             </select>
           </div>
 
@@ -246,6 +258,15 @@
           <div class="ctrl expr-block">
             <label data-i18n="expr_eye_style">眼型</label>
             <select id="eyeStyleSelect"></select>
+          </div>
+          <div class="ctrl" style="display:flex;flex-direction:row;align-items:center;justify-content:space-between">
+            <label for="toggleFollowEyes" data-i18n="expr_follow_eyes">眼白与瞳孔跟随鼠标</label>
+            <label class="toggle-switch"><input type="checkbox" id="toggleFollowEyes"><span class="toggle-slider"></span></label>
+          </div>
+          <div class="ctrl expr-block" id="pupilScaleRow" style="display:none">
+            <label for="sliderPupilScale" data-i18n="expr_pupil_scale">瞳孔大小</label>
+            <span id="valPupilScale">100%</span>
+            <input type="range" id="sliderPupilScale" min="30" max="115" value="100">
           </div>
 
           <div class="ctrl expr-block">
@@ -335,7 +356,10 @@
           </div>
 
           <div class="ctrl expr-block">
-            <label data-i18n="expr_highlight_style">高光样式</label>
+            <div class="expr-head">
+              <label for="highlightStyleSelect" data-i18n="expr_highlight_style">高光样式</label>
+              <canvas id="highlightPreview" width="96" height="96" style="width:40px;height:40px" aria-hidden="true"></canvas>
+            </div>
             <select id="highlightStyleSelect"></select>
           </div>
 
@@ -387,6 +411,10 @@
               <option value="ribbons" data-i18n="jelly_fx_ribbons">蝴蝶结飞舞</option>
               <option value="notes" data-i18n="jelly_fx_notes">音符轻舞</option>
               <option value="confetti" data-i18n="jelly_fx_confetti">彩糖纸屑</option>
+              <option value="creamBunnies" data-i18n="jelly_fx_creamBunnies">奶油兔蹦蹦</option>
+              <option value="macarons" data-i18n="jelly_fx_macarons">马卡龙轻摇</option>
+              <option value="sugarFlowers" data-i18n="jelly_fx_sugarFlowers">糖霜花雨</option>
+              <option value="teaParty" data-i18n="jelly_fx_teaParty">甜心茶会</option>
               <option value="donuts" data-i18n="jelly_fx_donuts">甜甜圈环</option>
             </select>
           </div>
@@ -517,6 +545,12 @@
               <option value="plushFirm" data-i18n="phy_plushFirm">毛绒 · 饱满公仔</option>
               <option value="plushMemory" data-i18n="phy_plushMemory">毛绒 · 慢回弹抱枕</option>
               <option value="plushBeanbag" data-i18n="phy_plushBeanbag">毛绒 · 松软豆袋</option>
+              <option value="puttyClay" data-i18n="phy_puttyClay">捏捏泥 · 强留痕</option>
+              <option value="slowGel" data-i18n="phy_slowGel">慢复原软胶</option>
+              <option value="memoryFoam" data-i18n="phy_memoryFoam">记忆海绵</option>
+              <option value="loosePlush" data-i18n="phy_loosePlush">松散填充玩偶</option>
+              <option value="softSilicone" data-i18n="phy_softSilicone">柔弹硅胶</option>
+              <option value="custardSoft" data-i18n="phy_custardSoft">绵软卡仕达</option>
             </select>
           </div>
 
@@ -603,8 +637,23 @@
             <input type="range" id="sliderGravity" min="0" max="100" value="35">
           </div>
 
+          <div class="ctrl" style="display:flex;flex-direction:row;align-items:center;justify-content:space-between;">
+            <label for="toggleShearThickening" data-i18n="shear_thickening">非牛顿模式（剪切增稠）</label>
+            <label class="toggle-switch"><input type="checkbox" id="toggleShearThickening"><span class="toggle-slider"></span></label>
+            <small hidden data-i18n="shear_hint">慢拉时保持原手感，快速拍打时局部变硬，停下后恢复。</small>
+          </div>
+
           <div class="ctrl">
-            <label data-i18n="plasticity">塑性 (永久形变)</label>
+            <label for="plasticMode" data-i18n="plastic_mode">形变方式</label>
+            <select id="plasticMode">
+              <option value="off" data-i18n="plastic_off">关闭塑性</option>
+              <option value="clay" data-i18n="plastic_clay">软陶 · 局部定型</option>
+              <option value="foam" data-i18n="plastic_foam">记忆海绵 · 缓慢回弹</option>
+              <option value="dough" data-i18n="plastic_dough">面团 · 整体重塑</option>
+            </select>
+          </div>
+          <div class="ctrl">
+            <label data-i18n="plasticity">塑性强度</label>
             <span id="valPlasticity">0</span>
             <input type="range" id="sliderPlasticity" min="0" max="100" value="0">
           </div>
@@ -730,6 +779,19 @@
               <option value="pearl" data-i18n="mat_pearl">珍珠母贝</option>
               <option value="gummyBear" data-i18n="mat_gummy">软糖熊</option>
               <option value="iceCrystal" data-i18n="mat_ice">冰晶</option>
+              <option value="waterGel" data-i18n="mat_waterGel">水润凝胶</option>
+              <option value="aloeGel" data-i18n="mat_aloeGel">芦荟冻</option>
+              <option value="milkJelly" data-i18n="mat_milkJelly">半透奶冻</option>
+              <option value="yogurtCream" data-i18n="mat_yogurtCream">酸奶慕斯</option>
+              <option value="sugarFrost" data-i18n="mat_sugarFrost">绵糖霜</option>
+              <option value="softWax" data-i18n="mat_softWax">柔蜡</option>
+              <option value="siliconeSoft" data-i18n="mat_siliconeSoft">软硅胶</option>
+              <option value="glazedCandy" data-i18n="mat_glazedCandy">糖衣釉面</option>
+              <option value="velvetPlush" data-i18n="mat_velvetPlush">短绒玩偶</option>
+              <option value="cottonFabric" data-i18n="mat_cottonFabric">棉布玩偶</option>
+              <option value="satinPlush" data-i18n="mat_satinPlush">缎面玩偶</option>
+              <option value="opalGel" data-i18n="mat_opalGel">柔光欧泊冻</option>
+
             </select>
           </div>
 
@@ -1066,6 +1128,12 @@
               <option value="ceramic" data-i18n="plate_mat_ceramic">陶瓷（推荐）</option>
               <option value="porcelain" data-i18n="plate_mat_porcelain">白瓷</option>
               <option value="matte" data-i18n="plate_mat_matte">哑光</option>
+              <option value="peach" data-i18n="plate_mat_peach">蜜桃糖釉</option>
+              <option value="celadon" data-i18n="plate_mat_celadon">薄荷青瓷</option>
+              <option value="pearl" data-i18n="plate_mat_pearl">香芋珠光</option>
+              <option value="butter" data-i18n="plate_mat_butter">黄油缎釉</option>
+              <option value="enamel" data-i18n="plate_mat_enamel">晴空搪瓷</option>
+              <option value="clay" data-i18n="plate_mat_clay">奶茶粗陶</option>
             </select>
           </div>
 
@@ -1090,6 +1158,14 @@
               <option value="matcha" data-i18n="plate_pattern_matcha">抹茶时光</option>
               <option value="stars" data-i18n="plate_pattern_stars">星月糖霜</option>
               <option value="ribbon" data-i18n="plate_pattern_ribbon">蝴蝶结礼物</option>
+              <option value="bunny" data-i18n="plate_pattern_bunny">奶糖兔兔</option>
+              <option value="bear" data-i18n="plate_pattern_bear">蜂蜜小熊</option>
+              <option value="paw" data-i18n="plate_pattern_paw">猫爪棉花糖</option>
+              <option value="pudding" data-i18n="plate_pattern_pudding">焦糖布丁</option>
+              <option value="macaron" data-i18n="plate_pattern_macaron">彩虹马卡龙</option>
+              <option value="donut" data-i18n="plate_pattern_donut">糖针甜甜圈</option>
+              <option value="tulip" data-i18n="plate_pattern_tulip">郁金香花园</option>
+              <option value="cloud" data-i18n="plate_pattern_cloud">晚安云朵</option>
             </select>
           </div>
           <div class="props-hint" id="platePatternHint" data-i18n="plate_pattern_hint">花纹围在盘沿，关闭后恢复素色；不会改变果冻花纹。</div>
@@ -1147,6 +1223,13 @@
               <option value="sakuraDrift" data-i18n="window_preset_sakura">樱吹雪</option>
               <option value="auroraPudding" data-i18n="window_preset_aurora">极光布丁</option>
               <option value="dawnMilk" data-i18n="window_preset_dawn">晨雾奶昔</option>
+              <option value="springSakura" data-i18n="window_preset_springSakura">春日樱粉</option>
+              <option value="mintClear" data-i18n="window_preset_mintClear">薄荷晴空</option>
+              <option value="orangeDusk" data-i18n="window_preset_orangeDusk">橘子晚霞</option>
+              <option value="grapeStarlight" data-i18n="window_preset_grapeStarlight">紫葡萄星夜</option>
+              <option value="winterBlue" data-i18n="window_preset_winterBlue">冬日蓝雪</option>
+              <option value="newYearLantern" data-i18n="window_preset_newYearLantern">新春暖灯夜</option>
+
             </select>
           </div>
 
@@ -1179,6 +1262,11 @@
               <option value="petals" data-i18n="window_scene_style_petals">樱花飘落</option>
               <option value="fireflies" data-i18n="window_scene_style_fireflies">夏夜萤火</option>
               <option value="lanterns" data-i18n="window_scene_style_lanterns">许愿灯升空</option>
+              <option value="newyear" data-i18n="window_scene_style_newyear">新春灯笼金纸</option>
+              <option value="christmas" data-i18n="window_scene_style_christmas">圣诞雪花星光</option>
+              <option value="valentine" data-i18n="window_scene_style_valentine">心动爱心花雨</option>
+              <option value="birthday" data-i18n="window_scene_style_birthday">生日气球彩纸</option>
+
             </select>
           </div>
 
@@ -1186,6 +1274,16 @@
             <button type="button" class="mini-btn" id="windowSceneLaunch" data-i18n="window_fireworks_launch" style="width:100%;padding:8px;font-size:12px;">放一场烟花</button>
           </div>
 
+          <div class="ctrl" style="display:flex;flex-direction:row;align-items:center;justify-content:space-between;">
+            <label for="toggleWindowSpeechReact" data-i18n="window_speech_react">窗外节目台词反应</label>
+            <label class="toggle-switch"><input type="checkbox" id="toggleWindowSpeechReact" checked><span class="toggle-slider"></span></label>
+          </div>
+          <div class="ctrl" style="display:flex;flex-direction:row;align-items:center;justify-content:space-between;">
+            <label for="toggleWindowFaceReact" data-i18n="window_face_react">窗外节目表情反应</label>
+            <label class="toggle-switch"><input type="checkbox" id="toggleWindowFaceReact" checked><span class="toggle-slider"></span></label>
+          </div>
+
+          <div class="ctrl"><label for="windowFacePreset" data-i18n="window_face_selected">所选节目的开场表情</label><select id="windowFacePreset"></select></div>
           <div class="props-hint" data-i18n="window_scenes_group">窗外小剧场 · 挑一个场景，按下面的按钮，窗外就开始演出</div>
 
           <div class="props-hint" data-i18n="window_hint">换个窗外风景 · 预设自带雨雪、极光、晨雾，浓度可以单独调</div>
@@ -1324,6 +1422,8 @@
                 <span class="toggle-slider"></span>
               </label>
             </div>
+            <div class="ctrl"><label for="idleEmotionMode" data-i18n="idle_emotion_mode">待机叫声风格</label><select id="idleEmotionMode"><option value="auto" data-i18n="idle_emotion_auto">跟随五官情绪</option><option value="random" data-i18n="idle_emotion_random">随机情绪</option><option value="basic" data-i18n="idle_emotion_basic">日常轻声</option><option value="happy" data-i18n="idle_emotion_happy">开心轻叫</option><option value="fun" data-i18n="idle_emotion_fun">调皮咕哝</option><option value="love" data-i18n="idle_emotion_love">软萌撒娇</option><option value="sad" data-i18n="idle_emotion_sad">委屈呜咽</option><option value="angry" data-i18n="idle_emotion_angry">生气哼哼</option><option value="shock" data-i18n="idle_emotion_shock">惊讶轻呼</option></select></div>
+            <div class="ctrl"><button type="button" class="mini-btn" id="previewIdleEmotion" data-i18n="idle_emotion_preview">试听一声</button></div>
             <div class="ctrl">
               <label data-i18n="sfx_idle_vol">待机音量</label>
               <span id="valSfxIdleVol">80</span>
@@ -1757,10 +1857,10 @@
                 <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingBearGlaze)" stroke="#d7a5a2" stroke-width="1"/>
                 <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingBearShine)"/>
                 <ellipse cx="23" cy="58" rx="5" ry="2.2" transform="rotate(-32 23 58)" fill="#fff" opacity=".85"/>
-                <ellipse cx="26" cy="82" rx="6.2" ry="8.2" fill="#493f43"/><ellipse cx="62" cy="82" rx="6.2" ry="8.2" fill="#493f43"/>
-                <ellipse cx="24.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="27" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
-                <ellipse cx="60.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="63" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
-                <ellipse cx="17" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/><ellipse cx="71" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/>
+                <ellipse cx="26" cy="82" rx="5.8" ry="7.2" fill="#51444c"/><ellipse cx="62" cy="82" rx="5.8" ry="7.2" fill="#51444c"/>
+                <ellipse cx="24.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="27" cy="84.5" rx="2.3" ry="1.4" fill="#fff" opacity=".9"/>
+                <ellipse cx="60.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="63" cy="84.5" rx="2.3" ry="1.4" fill="#fff" opacity=".9"/>
+                <ellipse cx="15.5" cy="93" rx="5.8" ry="3" fill="#f5b2c4" opacity=".72"/><ellipse cx="72.5" cy="93" rx="5.8" ry="3" fill="#f5b2c4" opacity=".72"/>
                 <path d="M38 88Q41 93 44 89Q47 93 50 88" fill="none" stroke="#df8fa5" stroke-width="2.2" stroke-linecap="round"/>
               </symbol>
               <symbol id="loadingJellyBunny" viewBox="0 0 88 112">
@@ -1770,11 +1870,11 @@
                 <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingBunnyGlaze)" stroke="#d4b194" stroke-width="1"/>
                 <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingBunnyShine)"/>
                 <ellipse cx="23" cy="58" rx="5" ry="2.2" transform="rotate(-32 23 58)" fill="#fff" opacity=".85"/>
-                <ellipse cx="26" cy="82" rx="6.2" ry="8.2" fill="#493f43"/><ellipse cx="62" cy="82" rx="6.2" ry="8.2" fill="#493f43"/>
-                <ellipse cx="24.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="27" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
-                <ellipse cx="60.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="63" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
-                <ellipse cx="17" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/><ellipse cx="71" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/>
-                <path d="M38 88Q41 93 44 89Q47 93 50 88" fill="none" stroke="#df8fa5" stroke-width="2.2" stroke-linecap="round"/>
+                <ellipse cx="26" cy="82" rx="5.8" ry="7.2" fill="#51444c"/><ellipse cx="62" cy="82" rx="5.8" ry="7.2" fill="#51444c"/>
+                <ellipse cx="24.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="27" cy="84.5" rx="2.3" ry="1.4" fill="#fff" opacity=".9"/>
+                <ellipse cx="60.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="63" cy="84.5" rx="2.3" ry="1.4" fill="#fff" opacity=".9"/>
+                <ellipse cx="15.5" cy="93" rx="5.8" ry="3" fill="#f5b2c4" opacity=".72"/><ellipse cx="72.5" cy="93" rx="5.8" ry="3" fill="#f5b2c4" opacity=".72"/>
+                <path d="M40 89C39 88 38 89 39 92C41 97 47 97 49 92C50 89 49 88 48 89Q44 91 40 89Z" fill="#bc728b"/><path d="M42 94Q44 92 46 94" fill="none" stroke="#f3a7bc" stroke-width="1.6" stroke-linecap="round"/>
               </symbol>
               <symbol id="loadingJellyCat" viewBox="0 0 88 112">
                 <path d="M15 54C15 47 16 39 19 34C20 32 23 32 25 34C30 37 34 43 36 49Z" fill="#f3c19d" stroke="#d8b28f" stroke-width="1.2" stroke-linejoin="round"/>
@@ -1784,12 +1884,11 @@
                 <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingCatGlaze)" stroke="#d8b28f" stroke-width="1"/>
                 <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingCatShine)"/>
                 <ellipse cx="23" cy="58" rx="5" ry="2.2" transform="rotate(-32 23 58)" fill="#fff" opacity=".85"/>
-                <ellipse cx="26" cy="82" rx="6.2" ry="8.2" fill="#493f43"/><ellipse cx="62" cy="82" rx="6.2" ry="8.2" fill="#493f43"/>
-                <ellipse cx="24.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="27" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
-                <ellipse cx="60.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="63" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
-                <ellipse cx="17" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/><ellipse cx="71" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/>
+                <ellipse cx="26" cy="82" rx="5.8" ry="7.2" fill="#51444c"/><ellipse cx="62" cy="82" rx="5.8" ry="7.2" fill="#51444c"/>
+                <ellipse cx="24.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="27" cy="84.5" rx="2.3" ry="1.4" fill="#fff" opacity=".9"/>
+                <ellipse cx="60.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="63" cy="84.5" rx="2.3" ry="1.4" fill="#fff" opacity=".9"/>
+                <ellipse cx="15.5" cy="93" rx="5.8" ry="3" fill="#f5b2c4" opacity=".72"/><ellipse cx="72.5" cy="93" rx="5.8" ry="3" fill="#f5b2c4" opacity=".72"/>
                 <path d="M38 88Q41 93 44 89Q47 93 50 88" fill="none" stroke="#df8fa5" stroke-width="2.2" stroke-linecap="round"/>
-                <path d="M36 90Q30 95 24 92M52 90Q58 95 64 92" fill="none" stroke="#e0a982" stroke-width="1.6" stroke-linecap="round" opacity=".8"/>
               </symbol>
               <symbol id="loadingJellyDeer" viewBox="0 0 88 112">
                 <defs>
@@ -1805,10 +1904,10 @@
                 <path d="M6 94C8 75 11 61 20 52C31 40 57 40 68 52C77 61 80 75 82 94C84 107 4 107 6 94Z" fill="url(#loadingDeerShine)"/>
                 <circle cx="34" cy="62" r="2.6" fill="#fff8ea" opacity=".9"/><circle cx="52" cy="58" r="2.2" fill="#fff8ea" opacity=".9"/><circle cx="44" cy="72" r="2" fill="#fff8ea" opacity=".85"/>
                 <ellipse cx="23" cy="58" rx="5" ry="2.2" transform="rotate(-32 23 58)" fill="#fff" opacity=".85"/>
-                <ellipse cx="26" cy="82" rx="6.2" ry="8.2" fill="#493f43"/><ellipse cx="62" cy="82" rx="6.2" ry="8.2" fill="#493f43"/>
-                <ellipse cx="24.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="27" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
-                <ellipse cx="60.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="63" cy="85" rx="2.8" ry="1.7" fill="#fff" opacity=".9"/>
-                <ellipse cx="17" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/><ellipse cx="71" cy="91" rx="7.5" ry="4" fill="#f5b2c4" opacity=".72"/>
+                <ellipse cx="26" cy="82" rx="5.8" ry="7.2" fill="#51444c"/><ellipse cx="62" cy="82" rx="5.8" ry="7.2" fill="#51444c"/>
+                <ellipse cx="24.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="27" cy="84.5" rx="2.3" ry="1.4" fill="#fff" opacity=".9"/>
+                <ellipse cx="60.5" cy="78.5" rx="2.3" ry="1.8" fill="#fff"/><ellipse cx="63" cy="84.5" rx="2.3" ry="1.4" fill="#fff" opacity=".9"/>
+                <ellipse cx="15.5" cy="93" rx="5.8" ry="3" fill="#f5b2c4" opacity=".72"/><ellipse cx="72.5" cy="93" rx="5.8" ry="3" fill="#f5b2c4" opacity=".72"/>
                 <path d="M38 88Q41 93 44 89Q47 93 50 88" fill="none" stroke="#df8fa5" stroke-width="2.2" stroke-linecap="round"/>
               </symbol>
             </svg>

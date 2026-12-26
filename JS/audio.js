@@ -12,6 +12,60 @@
 
 import { VOICE_PROFILES, VOICE_DEFAULTS, HUMMED_TUNES } from './voice.profiles.js';
 
+// Speech-like gestures only: continuous, irregular glides, never notes or tunes.
+// Each mood has five different articulations (duration, mouth shape, air and pulses).
+const IDLE_EMOTIONS = {
+  basic: [
+    { id: 'sleepy-mumble', dur: 0.65, fm: 530, air: 0.5, voiced: 0.62, bend: -0.19, attack: 0.22, pulses: 2, gain: .78 },
+    { id: 'soft-question', dur: 0.34, fm: 950, air: 0.25, voiced: 0.75, bend: 0.25, attack: 0.12, pulses: 1, gain: .78 },
+    { id: 'soft-hum', dur: 0.48, fm: 470, air: 0.22, voiced: 0.8, bend: -0.10, attack: 0.19, pulses: 1, hum: true },
+    { id: 'quiet-exhale', dur: 0.64, fm: 750, air: 1, voiced: 0.08, bend: -0.18, attack: 0.24, pulses: 1 },
+    { id: 'curious-murmur', dur: 0.32, fm: 840, air: 0.3, voiced: 0.85, bend: 0.19, attack: 0.12, pulses: 1 },
+  ],
+  happy: [
+    { id: 'joyful-squeal', dur: 0.36, fm: 1500, air: 0.32, voiced: 0.82, bend: 0.42, attack: 0.12, pulses: 1, gain: .78 },
+    { id: 'bubbly-chuckle', dur: 0.56, fm: 1150, air: 0.55, voiced: 0.7, bend: -0.12, attack: 0.12, pulses: 4, gain: .78 },
+    { id: 'bright-chuckle', dur: 0.43, fm: 1120, air: 0.48, voiced: 0.9, bend: -0.13, attack: 0.08, pulses: 3 },
+    { id: 'pleased-squeak', dur: 0.25, fm: 1380, air: 0.2, voiced: 1, bend: 0.31, attack: 0.08, pulses: 1 },
+    { id: 'smiling-exhale', dur: 0.52, fm: 970, air: 0.9, voiced: 0.32, bend: -0.14, attack: 0.16, pulses: 1 },
+  ],
+  fun: [
+    { id: 'cheeky-squeal', dur: 0.3, fm: 1380, air: 0.45, voiced: 0.75, bend: 0.34, attack: 0.1, pulses: 2, gain: .78 },
+    { id: 'wobbly-mutter', dur: 0.48, fm: 680, air: 0.6, voiced: 0.65, bend: -0.18, attack: 0.13, pulses: 3, gain: .78 },
+    { id: 'playful-snicker', dur: 0.38, fm: 1240, air: 0.55, voiced: 0.72, bend: 0.15, attack: 0.07, pulses: 3 },
+    { id: 'raspberry-puff', dur: 0.29, fm: 620, air: 0.85, voiced: 0.5, bend: -0.23, attack: 0.05, pulses: 5 },
+    { id: 'impish-yelp', dur: 0.23, fm: 1510, air: 0.22, voiced: 1, bend: -0.3, attack: 0.06, pulses: 1 },
+  ],
+  love: [
+    { id: 'tiny-coo', dur: 0.45, fm: 650, air: 0.4, voiced: 0.65, bend: 0.16, attack: 0.2, pulses: 1, gain: .78 },
+    { id: 'shy-squeak', dur: 0.28, fm: 1240, air: 0.35, voiced: 0.72, bend: 0.27, attack: 0.12, pulses: 1, gain: .78 },
+    { id: 'bashful-murmur', dur: 0.53, fm: 540, air: 0.5, voiced: 0.7, bend: 0.08, attack: 0.23, pulses: 1, hum: true },
+    { id: 'tender-sigh', dur: 0.73, fm: 810, air: 1, voiced: 0.24, bend: -0.22, attack: 0.26, pulses: 1 },
+    { id: 'shy-giggle', dur: 0.36, fm: 1090, air: 0.65, voiced: 0.63, bend: -0.09, attack: 0.10, pulses: 2 },
+  ],
+  sad: [
+    { id: 'trembling-cry', dur: 0.72, fm: 770, air: 0.7, voiced: 0.67, bend: -0.24, attack: 0.2, pulses: 3, gain: .78 },
+    { id: 'small-whine', dur: 0.56, fm: 620, air: 0.5, voiced: 0.73, bend: -0.3, attack: 0.2, pulses: 1, gain: .78 },
+    { id: 'weary-sigh', dur: 0.79, fm: 690, air: 1, voiced: 0.28, bend: -0.27, attack: 0.22, pulses: 1 },
+    { id: 'small-sob', dur: 0.57, fm: 870, air: 0.65, voiced: 0.7, bend: -0.16, attack: 0.13, pulses: 3 },
+    { id: 'wavering-whimper', dur: 0.61, fm: 570, air: 0.35, voiced: 0.9, bend: -0.12, attack: 0.24, pulses: 1 },
+  ],
+  angry: [
+    { id: 'protesting-yelp', dur: 0.3, fm: 1130, air: 0.65, voiced: 0.78, bend: -0.28, attack: 0.1, pulses: 2, gain: .78 },
+    { id: 'pouty-grunt', dur: 0.41, fm: 510, air: 0.5, voiced: 0.85, bend: -0.2, attack: 0.12, pulses: 2, gain: .78 },
+    { id: 'sharp-huff', dur: 0.22, fm: 1050, air: 1, voiced: 0.32, bend: -0.24, attack: 0.05, pulses: 1 },
+    { id: 'low-grumble', dur: 0.55, fm: 430, air: 0.4, voiced: 1, bend: -0.15, attack: 0.10, pulses: 1 },
+    { id: 'impatient-snort', dur: 0.34, fm: 790, air: 0.85, voiced: 0.53, bend: 0.12, attack: 0.05, pulses: 2 },
+  ],
+  shock: [
+    { id: 'tiny-scream', dur: 0.42, fm: 1650, air: 0.55, voiced: 0.85, bend: 0.45, attack: 0.12, pulses: 1, gain: .78 },
+    { id: 'quivering-squeal', dur: 0.51, fm: 1400, air: 0.55, voiced: 0.78, bend: 0.28, attack: 0.15, pulses: 3, gain: .78 },
+    { id: 'quick-gasp', dur: 0.26, fm: 1710, air: 1, voiced: 0.22, bend: 0.33, attack: 0.13, pulses: 1 },
+    { id: 'startled-yip', dur: 0.19, fm: 1470, air: 0.35, voiced: 1, bend: -0.32, attack: 0.04, pulses: 1 },
+    { id: 'shaky-inhale', dur: 0.47, fm: 1260, air: 0.9, voiced: 0.48, bend: 0.21, attack: 0.23, pulses: 3 },
+  ],
+};
+
 export class PuddingAudio {
   constructor() {
     this.ctx = null;
@@ -26,6 +80,7 @@ export class PuddingAudio {
     this.lastVoice = 0;
     this.idleTimer = 6 + Math.random() * 8;
     this.idleRate = 0.5;           // 待机音频率（0 = 不出声，1 = 很勤快），UI 会覆盖
+    this.lastIdleEmotion = null;   // 最近一次待机发声 / 试听结果（不包含角色声道）
     this.ready = false;
     this.profile = Object.assign({}, VOICE_DEFAULTS.basic);
     // 正在播放的角色声（用于「同一句话里表情变了就实时调整」）
@@ -1234,50 +1289,123 @@ export class PuddingAudio {
     this.idleTimer -= dt;
     if (this.idleTimer > 0) return;
     this.idleTimer = this._idleGap();
-    if (!this._can('idle')) return;
+    return this.playIdleEmotion(opts.mood, opts.profile, opts);
+  }
 
-    const ctx = this.ctx;
-    const t = ctx.currentTime + 0.02 + this.voiceDelay * 0.5;
-    const rnd = (a, b) => a + Math.random() * (b - a);
-    // 画面上有音符特效时不要轻哼，否则听起来就像「特效在哼小调」
-    const allowHum = opts.allowHum !== false;
-    const kind = allowHum ? Math.random() : 0.45 + Math.random() * 0.55;
-    // 待机音本来就轻，这里给足增益，否则在正常环境下几乎听不到
-    const g = ctx.createGain();
-    g.gain.value = 0.42;
-    g.connect(this.ch.idle);
+  /**
+   * Play one non-verbal idle gesture; returns whether sound was scheduled.
+   * mode: auto (mood follows the face), random, or a fixed mood ID.
+   * Explicit preview bypasses only the idle timer/rate, never mute or visibility.
+   * lastIdleEmotion describes this attempt, including blocked attempts.
+   */
+  playIdleEmotion(mood = 'basic', profile, opts = {}) {
+    const moods = Object.keys(IDLE_EMOTIONS);
+    const validMood = id => Object.hasOwn(IDLE_EMOTIONS, id);
+    const mode = opts.mode === 'random' || validMood(opts.mode) ? opts.mode : 'auto';
+    const selected = mode === 'random' ? moods[Math.floor(Math.random() * moods.length)]
+      : mode === 'auto' ? (validMood(mood) ? mood : 'basic') : mode;
+    const reject = reason => {
+      this.lastIdleEmotion = { played: false, reason, mode, mood: selected };
+      return false;
+    };
+    // Do not unlock audio, build nodes, or queue a preview while it is inaudible.
+    if (!this.enabled.master) return reject('master-muted');
+    if (!this.enabled.idle) return reject('idle-muted');
+    if (!(this.volume.idle > 0)) return reject('idle-volume-zero');
+    if (this.jellyVisible && !this.jellyVisible()) return reject('hidden');
+    if (!this.ensure() || this.ctx.state !== 'running' || !this._can('idle')) return reject('audio-unavailable');
 
-    if (kind < 0.45) {
-      const o = ctx.createOscillator();
-      o.type = 'sine';
-      const f0 = rnd(170, 215) * this.pitch;
-      o.frequency.setValueAtTime(f0, t);
-      o.frequency.linearRampToValueAtTime(f0 * 0.94, t + 0.45);
-      const e = ctx.createGain();
-      e.gain.setValueAtTime(0.0001, t);
-      e.gain.linearRampToValueAtTime(1.0, t + 0.14);
-      e.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = rnd(380, 520);
-      bp.Q.value = 4.0;
-      o.connect(bp).connect(e).connect(g);
-      o.start(t); o.stop(t + 0.6);
-    } else if (kind < 0.8) {
-      this._breathNoise(t, 0.6, rnd(700, 1000), rnd(300, 420), 0.9, rnd(0.7, 1.0), 'idle');
-    } else {
-      const o = ctx.createOscillator();
-      o.type = 'sine';
-      const f0 = rnd(60, 90);
-      o.frequency.setValueAtTime(f0 * 1.4, t);
-      o.frequency.exponentialRampToValueAtTime(f0, t + 0.5);
-      const e = ctx.createGain();
-      e.gain.setValueAtTime(0.0001, t);
-      e.gain.linearRampToValueAtTime(0.8, t + 0.18);
-      e.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
-      o.connect(e).connect(g);
-      o.start(t); o.stop(t + 0.75);
+    const finite = (value, fallback, lo, hi) => Number.isFinite(value) ? Math.max(lo, Math.min(hi, value)) : fallback;
+    // Fixed/random modes default to their own profile, not an unrelated face.
+    // An explicit profile always overrides defaults for callers testing a voice.
+    const p = Object.assign({}, VOICE_DEFAULTS[selected] || VOICE_DEFAULTS.basic,
+      profile || (mode === 'auto' ? this.profile : null));
+    const voicePitch = finite(p.pitch, 0, -3, 3);
+    const rate = finite(p.rate, 1, 0.55, 1.8);
+    const volume = finite(p.volume, 1, 0, 2);
+    const breath = finite(p.breath, 1, 0, 10);
+    const tremolo = finite(p.tremolo, 0, 0, 10);
+    if (volume === 0) return reject('profile-volume-zero');
+    const choices = IDLE_EMOTIONS[selected].filter(v => opts.allowHum !== false || !v.hum);
+    // Avoid immediate repeats, while leaving all variants reachable on later calls.
+    const candidates = choices.filter(v => v.id !== this.lastIdleEmotion?.variant);
+    const v = candidates[Math.floor(Math.random() * candidates.length)];
+    const rnd = (lo, hi) => lo + Math.random() * (hi - lo);
+    const ctx = this.ctx, t = ctx.currentTime + 0.02;
+    const duration = v.dur / rate * rnd(0.91, 1.09);
+    const base = 202 * Math.pow(1.16, voicePitch) * finite(this.pitch, 1, 0.05, 3) * rnd(0.93, 1.07);
+    const formantHz = Math.min(ctx.sampleRate * 0.4, v.fm * rnd(0.92, 1.08));
+    const airLevel = v.air * (0.7 + breath * 0.10);
+    const mix = ctx.createGain();
+    mix.gain.value = 0.42 * volume * (v.gain ?? 1);
+    mix.connect(this.ch.idle);
+    const nodes = [mix], sources = [];
+    const envelope = (at, dur, peak) => {
+      const env = ctx.createGain();
+      env.gain.setValueAtTime(0.0001, at);
+      env.gain.linearRampToValueAtTime(Math.max(0.0002, peak), at + dur * v.attack);
+      env.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      env.connect(mix);
+      nodes.push(env);
+      return env;
+    };
+    // Irregular breath pulses are articulations of one utterance, not a beat.
+    const weights = Array.from({ length: v.pulses }, () => rnd(0.72, 1.28));
+    const weightSum = weights.reduce((sum, w) => sum + w, 0);
+    let offset = 0;
+    for (const weight of weights) {
+      const span = duration * weight / weightSum;
+      const at = t + offset, dur = span * (v.pulses > 1 ? rnd(0.66, 0.85) : 1);
+      const env = envelope(at, dur, v.voiced);
+      const fm = ctx.createBiquadFilter();
+      fm.type = 'bandpass'; fm.Q.value = v.hum ? 4.5 : 2.4;
+      fm.frequency.setValueAtTime(formantHz, at);
+      fm.frequency.linearRampToValueAtTime(formantHz * rnd(0.78, 1.22), at + dur);
+      const tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass'; tone.frequency.value = p.extra === 'husky' ? 1200 : 2200;
+      fm.connect(tone).connect(env);
+      nodes.push(fm, tone);
+      for (let i = 0; i < 2; i++) {
+        const osc = ctx.createOscillator();
+        osc.type = i === 0 ? 'sine' : 'triangle';
+        const f = base * (i ? 1.006 : 1) * rnd(0.98, 1.02);
+        const curve = new Float32Array(25);
+        for (let j = 0; j < curve.length; j++) {
+          const x = j / (curve.length - 1);
+          curve[j] = Math.max(8, f * (1 + v.bend * x + rnd(-0.018, 0.018)
+            + Math.sin(x * 19.7) * (0.006 + tremolo * 0.004)));
+        }
+        osc.frequency.setValueCurveAtTime(curve, at, dur);
+        osc.connect(fm);
+        osc.start(at); osc.stop(at + dur + 0.025);
+        nodes.push(osc); sources.push(osc);
+      }
+      if (this.noiseBuf) {
+        const air = ctx.createBufferSource();
+        air.buffer = this.noiseBuf; air.loop = true;
+        air.playbackRate.value = rnd(0.8, 1.3);
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'bandpass'; filter.Q.value = 0.9;
+        filter.frequency.setValueAtTime(formantHz * 1.8, at);
+        filter.frequency.exponentialRampToValueAtTime(Math.max(120, formantHz * (selected === 'shock' ? 2.3 : 0.65)), at + dur);
+        const airEnv = envelope(at, dur, airLevel * 0.38);
+        air.connect(filter).connect(airEnv);
+        air.start(at); air.stop(at + dur + 0.025);
+        nodes.push(air, filter); sources.push(air);
+      }
+      offset += span;
     }
+    let remaining = sources.length;
+    for (const source of sources) source.onended = () => {
+      if (--remaining === 0) for (const node of nodes) node.disconnect();
+    };
+    this.lastIdleEmotion = {
+      played: true, reason: null, mode, mood: selected, variant: v.id,
+      pitch: base, duration, formant: formantHz, breath: airLevel,
+      pulses: v.pulses, voiced: v.voiced, bend: v.bend, rate,
+      tremolo, volume, channel: 'idle', startedAt: t, endAt: t + duration + 0.025,
+    };
+    return true;
   }
 
   /* =========================================================

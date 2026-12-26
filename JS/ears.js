@@ -19,6 +19,12 @@ const PRESETS = {
   codeSheep:     {shape:'petal',w:.34,len:1.04,thick:.22,x:2.08,y:.81,angle:-1.85},
   codeCow:       {shape:'petal',w:.42,len:1.12,thick:.22,x:1.97,y:.82,angle:-1.40},
   codeDeer:      {shape:'petal',w:.32,len:1.18,thick:.20,x:1.80,y:.86,angle:-.85},
+  codeKoala:     {shape:'ruff',x:1.83,y:.83,inset:.18,angle:-.83,len:1.50,w:.88,thick:.41,patch:[.22,.84,.68,.36]},
+  codeFennec:    {shape:'sail',x:1.19,y:.93,inset:.30,angle:-.52,len:2.10,w:.79,thick:.32,patch:[.19,.87,.76,.27]},
+  codeSquirrel:  {shape:'tuft',x:1.44,y:.91,inset:.24,angle:-.23,len:1.64,w:.49,thick:.31,patch:[.20,.71,.64,.32]},
+  codeElephant:  {shape:'fan',x:2.16,y:.75,angle:-1.54,len:1.90,w:1.06,thick:.34,patch:[.21,.86,.71,.35]},
+  codeAlpaca:    {shape:'curl',x:.93,y:.955,inset:.25,angle:-.34,len:1.55,w:.39,thick:.26,patch:[.18,.86,.61,.35]},
+  codeSpaniel:   {shape:'drop',x:2.40,y:.67,angle:-2.16,len:1.92,w:.60,thick:.36,patch:[.32,.89,.63,.35]},
 };
 
 const sectionRadius = t => Math.sqrt(Math.max(0, 4*t*(1-t)));
@@ -32,6 +38,41 @@ function petal(length,width,thickness) {
   return (t,u,v) => {
     const r=sectionRadius(t);
     return [r*u*width*(.8+.2*Math.sin(Math.PI*t)),t*length,r*v*thickness];
+  };
+}
+// Vary the width and the centre of each disk, not its winding. The same
+// profile drives the coloured inset, skin and solid on both sides.
+function sculptedEar(cfg,side) {
+  return (t,u,v) => {
+    const r=sectionRadius(t);
+    let width=1,bend=0,forward=0;
+    switch(cfg.shape) {
+      case 'ruff': // Koala: three soft scallops on a round puff.
+        width=1-.10*Math.cos(6*Math.PI*t);
+        break;
+      case 'sail': // Fennec: broad bowl narrowing to a swept tip.
+        width=1.36-.93*t;
+        bend=.40*t*t;
+        break;
+      case 'tuft': // Squirrel: plump base and a slim flick of fur.
+        width=1.11-.82/(1+Math.exp(-22*(t-.65)));
+        bend=.34*t**4;
+        break;
+      case 'fan': // Elephant: flared upper and lower lobes, tucked rim.
+        width=.73+.48*t-.16*Math.exp(-100*(t-.56)**2);
+        forward=.22*t*t;
+        break;
+      case 'curl': // Alpaca: banana ears with tips turned back in.
+        bend=.31*Math.sin(Math.PI*t);
+        width=1.19-.44*t;
+        break;
+      case 'drop': // Spaniel: a narrow neck and a heavy, forward curl.
+        width=.39+1.20*t;
+        bend=-.46*t*(1-t);
+        forward=.38*t*t;
+        break;
+    }
+    return [side*bend+r*u*cfg.w*width,t*cfg.len,r*v*cfg.thick+forward];
   };
 }
 function capsule(radius,stem,widthScale=()=>1,depthScale=1,base=0) {
@@ -85,14 +126,13 @@ function hangingEar(side,rabbit) {
     // Reverse the section coordinate with the mirrored centerline so both
     // sides retain outward surface winding, including their colour patches.
     u*=-side;
-    // Reference silhouette: a short, broad oval lobe beside the lower head.
-    // A straight diagonal axis and symmetric section give a rounded lower end,
-    // not a long hooked/tapered tail resembling a ponytail.
-    const r=sectionRadius(t),dx=1.08,dy=-1.65;
-    const length=Math.hypot(dx,dy);
-    const width=r*.62,thickness=r*.28;
-    return [side*(dx*t-dy/length*width*u),dy*t+dx/length*width*u,
-      thickness*v+.06*Math.sin(Math.PI*t)];
+    // Start inside the cheek, not in front of the dome. Keep the first
+    // sections nearly horizontal, then turn down into a broad rounded lobe.
+    const x=3.12*t-1.42*t*t, y=-.42*t-1.58*t*t;
+    const dx=3.12-2.84*t, dy=-.42-3.16*t, length=Math.hypot(dx,dy);
+    const r=sectionRadius(t), width=r*(.45+.38*t);
+    return [side*(x-dy/length*width*u),y+dx/length*width*u,
+      .52*t+r*.34*v];
   };
   // Broad upper-side puppy lobes have a full rounded base and short soft crown.
   // Both animals retain the same closed swept-disk surface and coarse solid.
@@ -291,10 +331,13 @@ export function buildEars(type,h,surfaceOffset=()=>0) {
     if(hanging) {
       const lop=type==='codeLopRabbit';
       map=placed(hangingEar(side,lop),0,
-        side*(lop?2.48:1.65),h*(lop?.65:.80),lop?.72:.40);
-      patch=lop?[.14,.88,.69,.25]:[.18,.82,.58,.25];
+        side*(lop?1.93:1.65),h*(lop?.69:.80),lop?.32:.40);
+      patch=lop?[.22,.86,.54,.35]:[.18,.82,.58,.25];
     } else {
-      if(type==='codeRabbit') {
+      if(cfg.patch) {
+        map=sculptedEar(cfg,side);
+        patch=cfg.patch;
+      } else if(type==='codeRabbit') {
         map=capsule(.62,.98,t=>.77+.23*Math.sin(Math.min(1,t*1.6)*Math.PI*.5),.58);
         patch=[.24/2.22,1-.24/2.22,.64,.25];
       } else if(cfg.shape==='round') {
@@ -304,14 +347,21 @@ export function buildEars(type,h,surfaceOffset=()=>0) {
       } else {
         map=petal(cfg.len,cfg.w,cfg.thick);patch=[.10,.88,.62,.20];
       }
-      map=placed(map,cfg.angle*side,side*cfg.x,h*cfg.y,0);
+      // Keep the root embedded by a fixed depth as the body grows taller.
+      // On the shortest bodies let the spaniel ears fan out clear of the plate.
+      const angle=cfg.shape==='drop' ? Math.max(cfg.angle,-1.38-.21*h) : cfg.angle;
+      map=placed(map,angle*side,side*cfg.x,h*cfg.y-(cfg.inset||0),0);
     }
     // Upright point/petal ears (cat, pig, sheep, cow, deer) protrude far enough
     // that without body contact they can swing straight into the jelly.
-    const standing = !hanging && (cfg.shape === 'point' || cfg.shape === 'petal');
+    const standing = !hanging && cfg.shape !== 'round';
     // Standing ears are firm at the root and fade to soft at the tip. Round
     // ears (bear, panda, mouse, hamster, tiger) keep the plain soft jelly feel.
     const earScale = standing ? decayingStiffness(.30, .72) : 1;
+    if (type === 'codeLopRabbit') {
+      append(map,{patch,steps:12,rootLimit:.42,bodyContact:true,complianceScale:decayingStiffness(.16,.60)});
+      continue;
+    }
     append(map,{patch,rootLimit:hanging?.34:cfg.shape==='round'?.34:.24,bodyContact:hanging||standing,complianceScale:earScale});
     if(type==='codeCow')append(placed(cowHorn(side),0,side*1.28,h*.92,.02),{steps:5,segments:6,bodyContact:true,complianceScale:decayingStiffness(.04,.24)});
     if(type==='codeDeer') {

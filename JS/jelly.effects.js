@@ -7,9 +7,9 @@ const TAU = Math.PI * 2;
 const STYLES = [
   'none', 'sparkles', 'hearts', 'bubbles', 'petals',
   'candies', 'strawberries', 'cherries', 'puddings', 'marshmallows',
-  'ribbons', 'notes', 'confetti', 'donuts',
+  'ribbons', 'notes', 'confetti', 'donuts', 'creamBunnies', 'macarons', 'sugarFlowers', 'teaParty',
 ];
-const COUNTS = [0, 28, 24, 24, 28, 24, 22, 22, 20, 22, 20, 20, 28, 20];
+const COUNTS = [0, 28, 24, 24, 28, 24, 22, 22, 20, 22, 20, 20, 28, 20, 14, 16, 20, 18];
 // Use a power-of-two atlas width (16 cells) so mipmaps stay safe on every backend.
 const CELL = 128;
 const ATLAS_COLS = 16;
@@ -23,14 +23,17 @@ const PALETTES = [
   ['#c7f5ff', '#e7d7ff', '#d9fff2'],
   ['#ffbfd6', '#ffe0e9', '#fff0d1'],
   ['#ffc4dc', '#c7f5ff', '#fff2a8'],
-  ['#ff8fa3', '#ffa6b8', '#ffb8c8'],
-  ['#ff7a93', '#ff95ad', '#ffb3c4'],
-  ['#ffe6a8', '#ffd98a', '#fff0c4'],
+  // Keep fruit leaves green and the caramel custard golden.
+  ['#ffffff'], ['#ffffff'], ['#ffffff'],
   ['#ffffff', '#ffe0ec', '#e7d7ff'],
   ['#ffb3d1', '#e7d7ff', '#ffc4dc'],
   ['#cdb8ff', '#c7f5ff', '#ffd6a5'],
   ['#ffb3c1', '#ffe680', '#b8e6ff', '#c8f5d4', '#f0c4ff'],
   ['#ffd1dc', '#ffe0b2', '#ffe6f0'],
+  ['#fff5ec', '#fffaff', '#ffe3eb'],
+  ['#ffbddc', '#c4f6e0', '#dec5ff', '#ffe5a7'],
+  ['#ffcae5', '#ffefb5', '#fffaff', '#e2d2ff'],
+  ['#fff3de', '#ffc5df', '#e2ceff', '#bff7e0', '#ffffff'],
 ];
 // Per-style motion settings. Styles 1-4 keep their original motion; the newer
 // dessert-themed icons rise gently with a soft rocking tilt instead of tumbling.
@@ -49,263 +52,231 @@ const MOTION = [
   { mode: 'rise', speed: 0.12, size: 1.4, rock: 0.4 },
   { mode: 'rise', speed: 0.14, size: 1.7, rock: 0, spin: 1.2 },
   { mode: 'rise', speed: 0.075, size: 1.5, rock: 0.25 },
+  { speed: .085, size: 2.05, rock: .19, hop: true },
+  { speed: .073, size: 1.96, rock: .42 },
+  { speed: .082, size: 1.62, spin: .52, drift: true },
+  { speed: .094, size: 1.84, rock: .28, cells: [13, 14, 15, 14, 13, 15] },
 ];
 const NO_RAYCAST = () => {};
 
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
+// Each drawing uses a 128px square centred at (0, 0). Broad rims and small
+// white reflections keep the silhouettes legible after mipmap filtering.
+function stops(gradient, colors) {
+  colors.forEach((color, i) => gradient.addColorStop(i / (colors.length - 1), color));
+  return gradient;
 }
-
-function drawCandy(ctx, cx, cy) {
-  // wrapper, center, wrapper
-  ctx.beginPath(); ctx.ellipse(cx, cy, 30, 22, 0, 0, TAU); ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(cx - 27, cy); ctx.lineTo(cx - 54, cy - 24);
-  ctx.quadraticCurveTo(cx - 46, cy, cx - 54, cy + 24);
-  ctx.closePath(); ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(cx + 27, cy); ctx.lineTo(cx + 54, cy - 24);
-  ctx.quadraticCurveTo(cx + 46, cy, cx + 54, cy + 24);
-  ctx.closePath(); ctx.fill();
-  // stripes cut out of the center
-  ctx.save();
-  ctx.beginPath(); ctx.ellipse(cx, cy, 29, 21, 0, 0, TAU); ctx.clip();
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.strokeStyle = '#000'; ctx.lineWidth = 5;
-  for (const ox of [-14, 0, 14]) {
-    ctx.beginPath(); ctx.moveTo(cx + ox - 10, cy - 26); ctx.lineTo(cx + ox + 10, cy + 26); ctx.stroke();
+function wash(ctx, top, bottom, ...colors) {
+  return stops(ctx.createLinearGradient(0, top, 0, bottom), colors);
+}
+function gloss(ctx, x, y, radius, ...colors) {
+  return stops(ctx.createRadialGradient(x, y, 0, x, y, radius), colors);
+}
+function paint(ctx, path, fill, edge, width = 5) {
+  if (typeof path === 'string') path = new Path2D(path);
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill(path, 'evenodd');
   }
-  ctx.restore();
-}
-
-function drawStrawberry(ctx, cx, cy) {
-  ctx.beginPath();
-  ctx.moveTo(cx, cy + 50);
-  ctx.bezierCurveTo(cx - 48, cy + 20, cx - 44, cy - 22, cx - 6, cy - 30);
-  ctx.bezierCurveTo(cx + 40, cy - 22, cx + 48, cy + 18, cx, cy + 50);
-  ctx.closePath(); ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(cx - 34, cy - 30);
-  ctx.quadraticCurveTo(cx - 18, cy - 52, cx, cy - 38);
-  ctx.quadraticCurveTo(cx + 18, cy - 52, cx + 34, cy - 30);
-  ctx.quadraticCurveTo(cx + 10, cy - 22, cx, cy - 32);
-  ctx.quadraticCurveTo(cx - 10, cy - 22, cx - 34, cy - 30);
-  ctx.closePath(); ctx.fill();
-  ctx.save();
-  ctx.globalCompositeOperation = 'destination-out';
-  const seeds = [[-18, 6], [0, 12], [18, 6], [-10, -8], [10, -8], [-22, 26], [0, 30], [22, 26], [10, 44], [-8, 44]];
-  for (const [sx, sy] of seeds) {
-    ctx.beginPath(); ctx.ellipse(cx + sx, cy + sy, 3, 4.5, 0, 0, TAU); ctx.fill();
+  if (edge) {
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = width;
+    ctx.stroke(path);
   }
-  ctx.restore();
+  return path;
 }
-
-function drawCherry(ctx, cx, cy) {
-  ctx.strokeStyle = '#fff'; ctx.lineWidth = 6; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(cx - 16, cy + 22); ctx.quadraticCurveTo(cx - 8, cy - 22, cx + 4, cy - 44); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(cx + 16, cy + 16); ctx.quadraticCurveTo(cx + 14, cy - 20, cx + 4, cy - 44); ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(cx + 24, cy - 44, 16, 8, -0.45, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.arc(cx - 18, cy + 28, 24, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.arc(cx + 18, cy + 22, 24, 0, TAU); ctx.fill();
-  ctx.save();
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.beginPath(); ctx.arc(cx - 26, cy + 20, 5, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.arc(cx + 10, cy + 14, 5, 0, TAU); ctx.fill();
-  ctx.restore();
+function oval(ctx, x, y, rx, ry, fill, edge, width, tilt = 0) {
+  const p = new Path2D();
+  p.ellipse(x, y, rx, ry, tilt, 0, TAU);
+  return paint(ctx, p, fill, edge, width);
 }
-
-function drawPudding(ctx, cx, cy) {
-  ctx.beginPath();
-  ctx.moveTo(cx - 40, cy + 38);
-  ctx.bezierCurveTo(cx - 38, cy + 6, cx - 34, cy - 14, cx - 26, cy - 24);
-  ctx.bezierCurveTo(cx - 8, cy - 46, cx + 8, cy - 46, cx + 26, cy - 24);
-  ctx.bezierCurveTo(cx + 34, cy - 14, cx + 38, cy + 6, cx + 40, cy + 38);
-  ctx.quadraticCurveTo(cx, cy + 46, cx - 40, cy + 38);
-  ctx.closePath(); ctx.fill();
-  // wavy caramel line + a little highlight
-  ctx.save();
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.strokeStyle = '#000'; ctx.lineWidth = 4; ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(cx - 30, cy - 12);
-  ctx.quadraticCurveTo(cx - 18, cy - 2, cx - 6, cy - 12);
-  ctx.quadraticCurveTo(cx + 6, cy - 22, cx + 18, cy - 12);
-  ctx.quadraticCurveTo(cx + 26, cy - 5, cx + 32, cy - 12);
-  ctx.stroke();
-  ctx.beginPath(); ctx.ellipse(cx - 18, cy + 12, 4, 10, 0.25, 0, TAU); ctx.fill();
-  ctx.restore();
+function shine(ctx, x, y, size = 1) {
+  oval(ctx, x, y, 9*size, 5*size, '#fff', null, 0, -.65);
+  oval(ctx, x+13*size, y-5*size, 3*size, 3*size, '#fff');
 }
-
-function drawMarshmallow(ctx, cx, cy) {
-  ctx.beginPath();
-  ctx.moveTo(cx - 28, cy - 24);
-  ctx.lineTo(cx + 28, cy - 24);
-  ctx.lineTo(cx + 28, cy + 28);
-  ctx.quadraticCurveTo(cx + 28, cy + 42, cx, cy + 42);
-  ctx.quadraticCurveTo(cx - 28, cy + 42, cx - 28, cy + 28);
-  ctx.closePath(); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(cx, cy - 24, 28, 14, 0, 0, TAU); ctx.fill();
-  ctx.save();
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.beginPath(); ctx.ellipse(cx - 14, cy - 24, 8, 5, 0, 0, TAU); ctx.fill();
-  ctx.restore();
-}
-
-function drawRibbon(ctx, cx, cy) {
-  // two tails
-  ctx.beginPath(); ctx.moveTo(cx - 4, cy + 4); ctx.lineTo(cx - 22, cy + 48); ctx.lineTo(cx - 6, cy + 40); ctx.lineTo(cx + 2, cy + 16); ctx.closePath(); ctx.fill();
-  ctx.beginPath(); ctx.moveTo(cx + 4, cy + 4); ctx.lineTo(cx + 22, cy + 48); ctx.lineTo(cx + 6, cy + 40); ctx.lineTo(cx - 2, cy + 16); ctx.closePath(); ctx.fill();
-  // loops
-  ctx.beginPath();
-  ctx.moveTo(cx, cy + 2);
-  ctx.bezierCurveTo(cx - 34, cy - 40, cx - 58, cy - 12, cx - 45, cy + 10);
-  ctx.bezierCurveTo(cx - 34, cy + 28, cx - 14, cy + 16, cx, cy + 2);
-  ctx.closePath(); ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(cx, cy + 2);
-  ctx.bezierCurveTo(cx + 34, cy - 40, cx + 58, cy - 12, cx + 45, cy + 10);
-  ctx.bezierCurveTo(cx + 34, cy + 28, cx + 14, cy + 16, cx, cy + 2);
-  ctx.closePath(); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(cx, cy + 2, 11, 13, 0, 0, TAU); ctx.fill();
-  ctx.save();
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.beginPath(); ctx.ellipse(cx - 30, cy - 6, 8, 12, -0.5, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(cx + 30, cy - 6, 8, 12, 0.5, 0, TAU); ctx.fill();
-  ctx.restore();
-}
-
-function drawNotes(ctx, cx, cy) {
-  ctx.beginPath(); ctx.ellipse(cx - 24, cy + 28, 16, 11, -0.35, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(cx + 16, cy + 20, 16, 11, -0.35, 0, TAU); ctx.fill();
-  ctx.fillRect(cx - 13, cy - 34, 6, 64);
-  ctx.fillRect(cx + 27, cy - 44, 6, 64);
-  ctx.beginPath();
-  ctx.moveTo(cx - 13, cy - 34); ctx.lineTo(cx + 33, cy - 44);
-  ctx.lineTo(cx + 33, cy - 26); ctx.lineTo(cx - 13, cy - 16);
-  ctx.closePath(); ctx.fill();
-}
-
-function drawConfetti(ctx, cx, cy) {
-  ctx.save();
-  ctx.translate(cx, cy); ctx.rotate(Math.PI / 4);
-  roundRect(ctx, -32, -11, 64, 22, 11); ctx.fill();
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.fillRect(-8, -8, 16, 16);
-  ctx.restore();
-}
-
-function drawDonut(ctx, cx, cy) {
-  ctx.beginPath(); ctx.arc(cx, cy, 44, 0, TAU); ctx.fill();
-  ctx.save();
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.beginPath(); ctx.arc(cx, cy, 17, 0, TAU); ctx.fill();
-  // wavy icing boundary
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  for (let i = 0; i <= 24; i++) {
-    const a = i / 24 * TAU;
-    const rr = 30 + Math.sin(a * 6) * 4;
-    const px = cx + Math.cos(a) * rr, py = cy + Math.sin(a) * rr;
-    if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+function smile(ctx, y) {
+  const cocoa = '#733c49';
+  for (const side of [-1, 1]) {
+    oval(ctx, side*26, y+8, 8, 5, '#ff91a9');
+    oval(ctx, side*16, y, 4.5, 6, cocoa);
+    oval(ctx, side*16-1, y-2, 1.6, 1.6, '#fff');
   }
-  ctx.stroke();
-  // sprinkles
-  for (let i = 0; i < 10; i++) {
-    const a = i / 10 * TAU + 0.3;
-    const px = cx + Math.cos(a) * 36, py = cy + Math.sin(a) * 36;
-    ctx.save(); ctx.translate(px, py); ctx.rotate(a + 0.8);
-    ctx.fillRect(-4, -1.4, 8, 2.8);
+  ctx.save();
+  ctx.translate(0, y);
+  paint(ctx, 'M-6 5 Q0 13 6 5', null, cocoa, 3.5);
+  ctx.restore();
+}
+function drawSparkle(ctx) {
+  paint(ctx, 'M-5 -47 Q0 -57 5 -47 C13 -17 17 -13 46 -5 Q56 0 46 5 C17 13 13 17 5 47 Q0 57 -5 47 C-13 17 -17 13 -46 5 Q-56 0 -46 -5 C-17 -13 -13 -17 -5 -47Z',
+    gloss(ctx, -6, -10, 52, '#fffef5', '#ffeb83', '#ffad55'), '#ed8544');
+  paint(ctx, 'M0 -28 Q2 -3 23 0 Q2 3 0 28 Q-3 3 -23 0 Q-3 -3 0 -28Z', '#fffef0');
+  oval(ctx, 31, -31, 7, 7, '#fffabf', '#ffab58', 3);
+}
+function drawHeart(ctx) {
+  paint(ctx, 'M0 -24 C-21 -56 -56 -36 -49 -4 Q-44 19 -6 44 Q0 48 6 44 Q44 19 49 -4 C56 -36 21 -56 0 -24Z',
+    gloss(ctx, -18, -24, 76, '#fff7ee', '#ff92ad', '#ec4378'), '#bd4068');
+  paint(ctx, 'M8 32 Q37 11 39 -6', null, '#ffb3ca', 5);
+  shine(ctx, -30, -19, 1.25);
+}
+function drawBubble(ctx) {
+  const film = gloss(ctx, 0, 0, 50, '#fff6ff0a', '#aff5ff22', '#c9edff54', '#fffaffee');
+  oval(ctx, 0, 0, 48, 48, film, wash(ctx, -48, 48, '#7eb8fb', '#7adbdc', '#ce8ee8', '#ff91bd'), 6);
+  paint(ctx, 'M-36 -12 Q-30 -32 -10 -36', null, '#fff', 8);
+  paint(ctx, 'M-13 37 Q17 46 35 16', null, '#fffac9', 6);
+  oval(ctx, 9, -36, 5, 5, '#fff');
+  oval(ctx, 24, 14, 6, 6, '#fff');
+}
+function drawPetal(ctx) {
+  paint(ctx, 'M0 49 C-41 28 -47 -21 -19 -45 Q-9 -52 0 -32 Q9 -52 19 -45 C47 -21 41 28 0 49Z',
+    wash(ctx, -46, 46, '#fff8ee', '#ffb0c7', '#ef5989'), '#d55584');
+  paint(ctx, 'M0 44 Q-23 1 0 -24 Q-5 11 0 44Z', '#fff4e6');
+  paint(ctx, 'M4 31 Q7 2 22 -14', null, '#ffdaeb', 4);
+  shine(ctx, -22, -23, .75);
+}
+function drawCandy(ctx) {
+  for (const side of [-1, 1]) {
+    ctx.save(); ctx.scale(side, 1);
+    paint(ctx, 'M20 0 L45 -24 Q52 -27 51 -17 L48 0 L51 17 Q52 27 45 24Z',
+      wash(ctx, -22, 22, '#f4ffff', '#80efe1', '#40bccc'), '#448ca9');
+    paint(ctx, 'M28 0 L43 -7 M28 0 L43 7', null, '#fff8ee', 4);
     ctx.restore();
   }
+  const shell = oval(ctx, 0, 0, 30, 29, wash(ctx, -29, 29, '#ffbec8', '#ff6797', '#cf4175'));
+  ctx.save(); ctx.clip(shell);
+  paint(ctx, 'M-38 -30 L-10 30 M-14 -30 L14 30 M10 -30 L38 30', null,
+    wash(ctx, -29, 29, '#fff', '#fff8d9', '#ffb990'), 11);
   ctx.restore();
+  paint(ctx, shell, null, '#b94164');
+  shine(ctx, -14, -15);
 }
-
+function drawStrawberry(ctx) {
+  paint(ctx, 'M0 51 C-16 51 -42 16 -42 -8 C-42 -47 42 -47 42 -8 C42 16 16 51 0 51Z',
+    gloss(ctx, -19, -14, 68, '#ffb499', '#ff546a', '#d91d52'), '#af2949');
+  for (const [x,y] of [[-27,4],[-10,-5],[11,-5],[28,4],[-14,17],[14,17],[0,32]]) {
+    oval(ctx, x, y, 3, 5, '#fff0a7', null, 0, x*.014);
+  }
+  paint(ctx, 'M-2 -38 Q0 -46 6 -50', null, '#39855c', 7);
+  paint(ctx, 'M0 -36 Q-18 -48 -33 -36 L-20 -30 L-34 -19 Q-17 -17 -9 -24 Q-6 -15 0 -12 Q6 -15 9 -24 Q17 -17 34 -19 L20 -30 L33 -36 Q18 -48 0 -36Z',
+    wash(ctx, -42, -14, '#d4fb83', '#75cf63', '#2daf76'), '#328553', 4);
+  shine(ctx, -28, -10, .7);
+}
+function drawCherry(ctx) {
+  const stems = 'M-26 14 Q1 -10 4 -45 Q6 -24 24 9';
+  paint(ctx, stems, null, '#33764e', 9);
+  paint(ctx, stems, null, '#9ed85a', 4);
+  paint(ctx, 'M3 -40 Q-24 -60 -40 -30 Q-15 -23 3 -40Z',
+    wash(ctx, -48, -28, '#c3f579', '#37be71'), '#35865d', 4);
+  for (const [x,y] of [[23,14],[-23,24]]) {
+    oval(ctx, x, y, 26, 25, gloss(ctx, x-10, y-12, 40, '#ffb996', '#ff486a', '#bd144b'), '#9f2849');
+    shine(ctx, x-12, y-10, .85);
+  }
+}
+function drawPudding(ctx) {
+  paint(ctx, 'M-35 -24 Q0 -43 35 -24 L46 25 C52 54 -52 54 -46 25Z',
+    wash(ctx, -20, 44, '#ffb652', '#fff3ad', '#ffc058'), '#b55a34');
+  paint(ctx, 'M-36 -24 C-33 -47 33 -47 36 -24 L39 -9 Q39 2 30 0 C21 -2 29 -14 14 -10 Q-2 -6 -20 -12 Q-25 -4 -39 -9Z',
+    wash(ctx, -42, 0, '#ffcb76', '#c86432', '#95412e'), '#9d442c', 4);
+  paint(ctx, 'M-23 -27 Q-13 -33 3 -32', null, '#ffe7b5', 5);
+  smile(ctx, 13);
+}
+function drawMarshmallow(ctx) {
+  ctx.rotate(-.16);
+  paint(ctx, 'M-38 -26 H38 V27 C38 52 -38 52 -38 27Z',
+    stops(ctx.createLinearGradient(-38, 0, 38, 0), ['#ffb9cf','#fffdf3','#fff0f9','#deb0eb']), '#b66897');
+  oval(ctx, 0, -26, 38, 16, wash(ctx, -42, -10, '#ffe2ed', '#fffdf7'), '#b66897');
+  oval(ctx, -4, -26, 19, 6, '#ffc9de');
+  shine(ctx, -20, -28, .7);
+  smile(ctx, 11);
+}
+function drawRibbon(ctx) {
+  for (const side of [-1, 1]) {
+    ctx.save(); ctx.scale(side, 1);
+    paint(ctx, 'M2 -6 Q9 27 18 44 L27 31 L43 34 Q23 12 19 -8Z',
+      wash(ctx, 0, 43, '#bc346f', '#ff9ab6'), '#ac3564');
+    paint(ctx, 'M4 -12 C41 -51 52 -41 49 -7 C48 25 31 20 4 2Z',
+      wash(ctx, -36, 17, '#ffe1da', '#ff8eb0', '#e94687'), '#ac3564');
+    paint(ctx, 'M12 -6 Q41 -18 38 0 Q30 8 12 -6Z', '#b73468');
+    paint(ctx, 'M24 -18 Q31 -24 38 -25', null, '#fff6ed', 5);
+    ctx.restore();
+  }
+  oval(ctx, 0, -6, 14, 15, gloss(ctx, -5, -12, 22, '#fffeba', '#ffad56'), '#bb4e54', 4);
+}
+function drawNotes(ctx) {
+  paint(ctx, 'M-26 26 V-25 Q-26 -31 -20 -32 L33 -44 Q40 -45 40 -38 V15 H26 V-20 L-12 -12 V26Z',
+    wash(ctx, -44, 25, '#88f6ff', '#aa94ff', '#ee80cf'), '#704da9');
+  paint(ctx, 'M-17 -24 L30 -35', null, '#fff', 4);
+  for (const [x,y] of [[-30,30],[22,18]]) {
+    oval(ctx, x, y, 21, 15, wash(ctx, y-15, y+15, '#ffcaeb', '#ce64c9'), '#854694', 5, -.38);
+    shine(ctx, x-8, y-5, .65);
+  }
+}
+function drawConfetti(ctx) {
+  ctx.rotate(Math.PI / 4);
+  paint(ctx, 'M-26 -15 H26 A15 15 0 0 1 26 15 H-26 A15 15 0 0 1 -26 -15Z',
+    wash(ctx, -15, 15, '#fff', '#fff8fa', '#d396b6'), '#b76085');
+  paint(ctx, 'M-27 -7 H13', null, '#fff', 5);
+}
+function drawDonut(ctx) {
+  // Compound paths leave a true opening through both pastry and frosting.
+  paint(ctx, 'M-49 0 A49 49 0 1 0 49 0 A49 49 0 1 0 -49 0Z M-15 0 A15 15 0 1 0 15 0 A15 15 0 1 0 -15 0Z',
+    wash(ctx, -49, 49, '#ffe6a8', '#ffb452', '#df763a'), '#ab5137');
+  paint(ctx, 'M-44 -7 Q-45 -28 -27 -33 Q-16 -48 1 -43 Q21 -48 29 -31 Q47 -26 43 -6 C51 7 34 10 34 20 Q33 34 18 29 Q11 27 7 36 Q-3 48 -14 34 Q-18 25 -27 29 Q-41 30 -39 14 Q-50 7 -44 -7Z M-18 -3 A18 17 0 1 0 18 -3 A18 17 0 1 0 -18 -3Z',
+    wash(ctx, -44, 39, '#ffdce2', '#ff86ad', '#e84c87'), '#bc4862', 4);
+  paint(ctx, 'M-30 -13 L-24 -21 M13 -31 L21 -26 M6 24 L-2 29', null, '#fffad7', 6);
+  paint(ctx, 'M-9 -32 L-6 -25 M28 -6 L34 0 M-28 12 L-22 17', null, '#55dfdc', 6);
+}
+function drawCreamBunny(ctx) {
+  for (const side of [-1, 1]) {
+    oval(ctx, side*19, -22, 14, 29, '#fff7eb', '#b96d76', 5, side*.23);
+    oval(ctx, side*20, -26, 6, 17, '#ff9ebb', null, 0, side*.23);
+  }
+  oval(ctx, 0, 15, 45, 34, wash(ctx, -19, 49, '#fff', '#fff9e9', '#ffd3cc'), '#b96d76');
+  smile(ctx, 13);
+  oval(ctx, 0, 17, 3.5, 2.5, '#aa5064');
+}
+function drawMacaron(ctx) {
+  oval(ctx, 0, 15, 46, 22, wash(ctx, 12, 37, '#be648a', '#ffb2ce'), '#9c496a');
+  oval(ctx, 0, 3, 48, 15, wash(ctx, 3, 18, '#ffe0ab', '#fffcea'), '#b96275', 4);
+  paint(ctx, 'M-48 -6 C-48 -49 48 -49 48 -6 Q48 7 0 7 Q-48 7 -48 -6Z',
+    wash(ctx, -39, 7, '#fff', '#ffcade', '#e97ba7'), '#ac507a');
+  for (let i=-3; i<=3; i++) oval(ctx, i*12, -1-i*i*.55, 5, 3, '#fff0df');
+  paint(ctx, 'M-27 -21 Q-16 -29 -5 -28', null, '#fff', 6);
+}
+function drawSugarFlower(ctx) {
+  for (let i=0; i<5; i++) {
+    ctx.save(); ctx.rotate(TAU*i/5);
+    paint(ctx, 'M0 0 C-42 -19 -19 -51 0 -51 C19 -51 42 -19 0 0Z',
+      wash(ctx, -51, 0, '#fffaf0', '#ffdfed', '#f384ad'), '#c5668d', 4);
+    shine(ctx, -9, -36, .72);
+    ctx.restore();
+  }
+  oval(ctx, 0, 0, 18, 18, gloss(ctx, -7, -7, 26, '#fff6b6', '#ffb835', '#f87831'), '#ba6037', 4);
+  shine(ctx, -7, -6, .62);
+}
 const ICON_DRAWERS = [
-  null,
-  null, null, null, null,
+  drawSparkle, drawHeart, drawBubble, drawPetal,
   drawCandy, drawStrawberry, drawCherry, drawPudding, drawMarshmallow,
   drawRibbon, drawNotes, drawConfetti, drawDonut,
+  drawCreamBunny, drawMacaron, drawSugarFlower,
 ];
 
-// White artwork carries alpha; the batch supplies each particle's pastel tint.
 function makeAtlas() {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_W;
   canvas.height = CELL;
   const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff';
-
-  // ---- cell 0: star ----
-  ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const angle = i * Math.PI / 4 - Math.PI / 2;
-    const radius = i % 2 ? 13 : 49;
-    const x = 64 + Math.cos(angle) * radius;
-    const y = 64 + Math.sin(angle) * radius;
-    if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-  }
-  ctx.closePath();
-  ctx.fill();
-
-  // ---- cell 1: heart ----
-  ctx.beginPath();
-  ctx.moveTo(192, 109);
-  ctx.bezierCurveTo(111, 60, 151, 5, 192, 38);
-  ctx.bezierCurveTo(233, 5, 273, 60, 192, 109);
-  ctx.closePath();
-  ctx.fill();
-
-  // ---- cell 2: bubble ----
-  const glow = ctx.createRadialGradient(308, 43, 3, 320, 64, 48);
-  glow.addColorStop(0, 'rgba(255,255,255,0.12)');
-  glow.addColorStop(0.8, 'rgba(255,255,255,0.035)');
-  glow.addColorStop(1, 'rgba(255,255,255,0.24)');
-  ctx.fillStyle = glow;
-  ctx.beginPath(); ctx.arc(320, 64, 47, 0, TAU); ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-  ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.arc(320, 64, 47, 0, TAU); ctx.stroke();
-  ctx.strokeStyle = '#fff';
-  ctx.lineWidth = 5;
-  ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.arc(320, 64, 36, Math.PI * 1.12, Math.PI * 1.43); ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.8)';
-  ctx.beginPath(); ctx.arc(343, 88, 4, 0, TAU); ctx.fill();
-
-  // ---- cell 3: petal ----
-  ctx.fillStyle = '#fff';
-  ctx.beginPath();
-  ctx.moveTo(448, 15);
-  ctx.bezierCurveTo(503, 36, 495, 95, 448, 113);
-  ctx.bezierCurveTo(401, 95, 393, 36, 448, 15);
-  ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(448, 99); ctx.quadraticCurveTo(432, 61, 448, 30); ctx.stroke();
-
-  // ---- cells 4..12: dessert icons ----
-  for (let s = 5; s < STYLES.length; s++) {
-    const drawer = ICON_DRAWERS[s];
-    if (!drawer) continue;
-    ctx.fillStyle = '#fff';
-    ctx.strokeStyle = '#fff';
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = 1;
-    drawer(ctx, (s - 1) * CELL + 64, 64);
-    ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = 1;
-  }
-
-  const texture = linearMipmap(new THREE.CanvasTexture(canvas));
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ICON_DRAWERS.forEach((draw, cell) => {
+    ctx.save();
+    ctx.translate((cell + .5) * CELL, CELL / 2);
+    ctx.beginPath();
+    ctx.rect(-56, -56, 112, 112);
+    ctx.clip();
+    draw(ctx);
+    ctx.restore();
+  });
+  const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  linearMipmap(texture);
-  return texture;
+  return linearMipmap(texture);
 }
 
 /** Ambient world-space ornaments, independent of facial decals and physics.
@@ -365,15 +336,18 @@ export class JellyEffects {
     this.mesh.visible = false;
     this.geometry.setDrawRange(0, COUNTS[next] * 6);
     if (!next) return;
-    // Half-pixel inset prevents neighboring atlas cells leaking at their edges.
-    const left = ((next - 1) * CELL + 0.5) / ATLAS_W;
-    const right = (next * CELL - 0.5) / ATLAS_W;
+    // Sample inside the transparent gutter, including when filtering smaller mips.
+    const inset = 4;
+    const cells = MOTION[next].cells;
     for (let i = 0; i < COUNTS[next]; i++) {
+      const cell = cells ? cells[i % cells.length] : next - 1;
+      const left = (cell * CELL + inset) / ATLAS_W;
+      const right = ((cell + 1) * CELL - inset) / ATLAS_W;
       const j = i * 8;
-      this.uvs[j] = left; this.uvs[j + 1] = 0.5 / CELL;
-      this.uvs[j + 2] = right; this.uvs[j + 3] = 0.5 / CELL;
-      this.uvs[j + 4] = right; this.uvs[j + 5] = (CELL - 0.5) / CELL;
-      this.uvs[j + 6] = left; this.uvs[j + 7] = (CELL - 0.5) / CELL;
+      this.uvs[j] = left; this.uvs[j + 1] = inset / CELL;
+      this.uvs[j + 2] = right; this.uvs[j + 3] = inset / CELL;
+      this.uvs[j + 4] = right; this.uvs[j + 5] = (CELL - inset) / CELL;
+      this.uvs[j + 6] = left; this.uvs[j + 7] = (CELL - inset) / CELL;
     }
     this.geometry.attributes.uv.needsUpdate = true;
   }
@@ -473,7 +447,15 @@ export class JellyEffects {
         alpha = Math.min(1, cycle * 8, (1 - cycle) * 8);
         angle = sway * (cfg.rock || 0);
         width = height = size * (cfg.size || 1.45);
-        if (cfg.heart) {
+        if (cfg.hop) {
+          const hop = Math.abs(Math.sin(3*t + phase));
+          y += hop * unit * .16;
+          height *= .88 + .16 * hop;
+        } else if (cfg.drift && i % 6 !== 0) {
+          y = halfH * .35 - y;
+          x += unit * .14 * Math.sin(1.3*t + phase);
+          angle = phase + t * cfg.spin * side;
+        } else if (cfg.heart) {
           x += side * cycle * unit * 0.15;
           alpha *= 0.8;
           width *= 0.85 + cycle * 0.2;

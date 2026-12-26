@@ -135,9 +135,60 @@ export function buildYardUnit() {
     blob(x, lawnY + 0.78, 0.80, 0.46, 0.40, 0.46, C.mint);
     blob(x - 0.12, lawnY + 1.08, 0.80, 0.22, 0.23, 0.22, C.pink);
   }
-  // 壁灯与糖果招牌位于门洞两旁，不横穿门洞。
-  box(2.00, 2.40, 3.65, 4.22, 0.24, 0.66, C.wood);
-  blob(2.20, 3.91, 0.70, 0.20, 0.25, 0.14, C.yellow);
+  // 镜头推到门前时只剩门两侧的一小段墙。布丁灯贴近门柱，花藤沿外侧绕开灯罩。
+  // 小配件用低分段椭球，随院子一起烘焙，不额外开灯或投影。
+  const bead = (x, y, z, rx, ry, rz, color, tilt = 0) => {
+    const g = new THREE.SphereGeometry(1, 8, 6);
+    g.scale(rx, ry, rz).rotateZ(tilt);
+    add(g, x, y, z, color);
+  };
+  const caramel = 0xc57c59;
+  for (const s of [-1, 1]) {
+    const x = s * (halfDoor + 0.84);
+    const y = 3.80;
+    blob(x, y, skin + 0.10, 0.39, 0.45, 0.10, C.wood);
+    blob(x, y - 0.26, 0.58, 0.46, 0.095, 0.35, C.pink);
+    blob(x, y - 0.21, 0.58, 0.44, 0.075, 0.34, C.cream);
+    add(new THREE.CylinderGeometry(0.25, 0.35, 0.43, 16), x, y + 0.035, 0.58, 0xffe6a3);
+    blob(x, y + 0.25, 0.58, 0.275, 0.065, 0.275, caramel);
+    bead(x - 0.09, y + 0.20, 0.83, 0.05, 0.09, 0.03, caramel);
+    bead(x, y + 0.35, 0.58, 0.15, 0.09, 0.14, C.cream);
+    bead(x + 0.04, y + 0.46, 0.58, 0.095, 0.095, 0.095, 0xf06e85);
+    for (const side of [-1, 1]) {
+      bead(x + side * 0.115, y + 0.035, 0.86, 0.029, 0.043, 0.023, 0x804d47);
+      bead(x + side * 0.19, y - 0.035, 0.83, 0.052, 0.026, 0.022, C.pink);
+    }
+
+    // 藤从盆栽背后攀到雨棚，向两侧垂成花环。整条藤在墙腰线（z=0.255）外。
+    const vine = new THREE.CatmullRomCurve3([
+      [2.70, 0.50], [2.02, 1.48], [2.46, 2.33], [1.94, 2.94],
+      [2.95, 3.68], [2.66, 4.52], [1.96, 5.10], [2.11, 6.08],
+      [3.54, 5.26], [4.84, 5.06], [6.00, 5.70],
+    ].map(([u, v]) => new THREE.Vector3(s * u, v, 0.31)));
+    add(new THREE.TubeGeometry(vine, 64, 0.043, 6, false), 0, 0, 0, C.mintDeep);
+    for (const p of [vine.points[0], vine.points[7], vine.points[10]]) {
+      bead(p.x, p.y, skin + 0.06, 0.085, 0.085, 0.06, C.wood);
+    }
+    for (let i = 0; i < 25; i++) {
+      const p = vine.getPointAt((i + 0.5) / 25);
+      const dir = i % 2 ? -s : s;
+      bead(p.x + dir * 0.12, p.y + 0.08, 0.34, 0.20, 0.085, 0.055,
+        i % 2 ? C.mint : C.mintDeep, dir * 0.59);
+    }
+    for (const [t, r, color] of [[0.10, 0.23, C.pink], [0.20, 0.18, C.cream],
+      [0.28, 0.21, C.pinkSoft], [0.46, 0.24, C.pink], [0.56, 0.17, C.cream],
+      [0.65, 0.26, C.pink], [0.76, 0.19, C.cream], [0.88, 0.25, C.pink], [1, 0.17, C.pinkSoft]]) {
+      const p = vine.getPointAt(t);
+      for (let i = 0; i < 5; i++) {
+        const a = i * Math.PI * 2 / 5 + s * t;
+        bead(p.x + r * 0.55 * Math.cos(a), p.y + r * 0.55 * Math.sin(a), 0.41,
+          r * 0.52, r * 0.40, r * 0.32, color, a);
+      }
+      bead(p.x, p.y, 0.47, r * 0.36, r * 0.36, r * 0.27, C.yellow);
+    }
+  }
+
+  // 门楣糖果招牌。
   box(-0.92, 0.92, DOOR.height + 0.24, DOOR.height + 0.55, 0.24, 0.36, C.wood);
   for (const [x, c] of [[-0.45, C.pink], [0, C.mint], [0.45, C.yellow]]) {
     blob(x, DOOR.height + 0.40, 0.39, 0.12, 0.11, 0.06, c);

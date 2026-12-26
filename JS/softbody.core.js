@@ -106,6 +106,9 @@ export function createSolver(raw) {
   // Reused across iterations; material settings and masses are fixed within a
   // solveSubstep, so each edge's compliance/weight only needs one evaluation.
   const edgeAlpha = new Float64Array(edgeCount);
+  // Temporary shear resistance, separate from the permanent plastic rest shape.
+  const thickening = new Float32Array(edgeCount);
+  let thickeningActive = false;
   const edgeWeight = new Float64Array(edgeCount);
   const edgeStiffness = new Float64Array(edgeCount);
   let cachedEdgeAlphaE = NaN, cachedEdgeAlphaB = NaN;
@@ -301,22 +304,109 @@ export function createSolver(raw) {
   }
   let plasticAmount = 0, plasticRecovering = false, plasticLearning = false;
   let plasticContact = null;
-  function beginPlasticContact(ids, weights = null) {
-    const influence = new Float64Array(n);
-    for (let j = 0; j < ids.length; j++) {
-      const i = ids[j];
-      if (Number.isInteger(i) && i >= 0 && i < n && !plasticProtected[i] && invMass[i] > 0) {
-        influence[i] = Math.max(influence[i], weights ? Math.max(0, Math.min(1, weights[j] || 0)) : 1);
+  // A stroke is measured relative to the surrounding body, not the pointer's
+  // world position. Track two material axes so translating/rolling is not a dent.
+  const bodyN = raw.bodyNodeCount ?? n;
+  const bodyScale = Math.cbrt(restVol.subarray(0, bodyTetCount).reduce((s,v)=>s+v,0));
+  const frame = new Float64Array(12);
+  let stroke = null;
+  function measureFrame(q, f) {
+    f.fill(0);
+    let total = 0;
+    for (let i=0; i<bodyN; i++) {
+      const j=3*i, w=baseMass[i];
+      total += w;
+      for (let k=0;k<3;k++) {
+        const u=w*q[j+k];
+        f[k]+=u; f[3+k]+=u*x0[j]; f[6+k]+=u*x0[j+1];
       }
     }
-    const baseline = new Float64Array(edgeCount), target = new Float64Array(restLen);
-    const peak = new Float64Array(edgeCount), edgeInfluence = new Float64Array(edgeCount);
-    for (let e = 0; e < edgeCount; e++) {
-      const a = edges[e*2], b = edges[e*2+1], a3=a*3, b3=b*3;
-      baseline[e] = Math.hypot(x[a3]-x[b3],x[a3+1]-x[b3+1],x[a3+2]-x[b3+2]);
-      if (!plasticProtected[a] && !plasticProtected[b]) edgeInfluence[e] = Math.max(influence[a], influence[b]);
+    if (!total) return false;
+    for (let k=0;k<3;k++) {
+      f[k]/=total;
+      f[3+k]-=f[k]*axisX; f[6+k]-=f[k]*axisY;
     }
-    plasticContact = { age: 0, baseline, target, peak, edgeInfluence };
+    const len=Math.hypot(f[3],f[4],f[5]);
+    if (!(len>EPS)) return false;
+    for (let k=3;k<6;k++) f[k]/=len;
+    const dot=f[3]*f[6]+f[4]*f[7]+f[5]*f[8];
+    for (let k=6;k<9;k++) f[k]-=dot*f[k-3];
+    const height=Math.hypot(f[6],f[7],f[8]);
+    if (!(height>EPS)) return false;
+    for (let k=6;k<9;k++) f[k]/=height;
+    f[9]=f[4]*f[8]-f[5]*f[7]; f[10]=f[5]*f[6]-f[3]*f[8]; f[11]=f[3]*f[7]-f[4]*f[6];
+    return true;
+  }
+  let axisX=0, axisY=0;
+  for (let i=0;i<bodyN;i++) { axisX+=baseMass[i]*x0[3*i]; axisY+=baseMass[i]*x0[3*i+1]; }
+  const materialFrame=new Float64Array(12);
+  measureFrame(x0,materialFrame);
+  function patchOffset(s, out) {
+    if (!measureFrame(x,frame)) return false;
+    let a=0,b=0,c=0;
+    for (const [j,w] of s.patch) { a+=w*x[j]; b+=w*x[j+1]; c+=w*x[j+2]; }
+    a-=frame[0]; b-=frame[1]; c-=frame[2];
+    out.fill(0);
+    for (let j=3;j<12;j+=3) {
+      const dot=a*frame[j]+b*frame[j+1]+c*frame[j+2];
+      for (let k=0;k<3;k++) out[k]+=dot*materialFrame[j+k];
+    }
+    return true;
+  }
+  function startStroke(ids, weights, radius) {
+    const patch=[];
+    let total=0;
+    for (let j=0;j<ids.length;j++) {
+      const i=ids[j], w=weights?.[j] ?? 1;
+      if (i<bodyN && !plasticProtected[i] && invMass[i]>0 && w>0) { patch.push([3*i,w]); total+=w; }
+    }
+    if (!total) return null;
+    const center=[0,0,0];
+    for (const entry of patch) {
+      entry[1]/=total;
+      for(let k=0;k<3;k++) center[k]+=restPos[entry[0]+k]*entry[1];
+    }
+    let spread=0;
+    for(const [j,w] of patch) for(let k=0;k<3;k++) spread+=w*(restPos[j+k]-center[k])**2;
+    const width=Math.max(radius||0, Math.sqrt(spread)*1.4, bodyScale*.235);
+    const s={patch,center,width,base:restPos.slice(),origin:[0,0,0],delta:[0,0,0],peak:[0,0,0]};
+    return patchOffset(s,s.origin) ? s : null;
+  }
+  function sculpt(s, mode, strength, dt, pulse) {
+    if (!patchOffset(s,s.delta)) return;
+    const d=s.delta;
+    for(let k=0;k<3;k++) d[k]-=s.origin[k];
+    if (pulse) {
+      const h=s.peak;
+      if (d[0]*h[0]+d[1]*h[1]+d[2]*h[2]>=0 && Math.hypot(...d)>Math.hypot(...h)) {
+        for(let k=0;k<3;k++) h[k]=d[k];
+      }
+      for(let k=0;k<3;k++) d[k]=h[k];
+    }
+    const dough=mode==='dough', foam=mode==='foam';
+    const radius=s.width*(dough?2.45:foam?1.55:1.25);
+    const len=Math.hypot(...d);
+    const gain=strength*Math.min(pulse?1.65:1.1, .58*radius/Math.max(len,EPS));
+    const rate=-Math.expm1(-(pulse?24:foam?7:13)*dt);
+    for (let i=0;i<bodyN;i++) if (plasticMovable[i]) {
+      const j=i*3, a=s.base[j]-s.center[0], b=s.base[j+1]-s.center[1], c=s.base[j+2]-s.center[2];
+      const r2=(a*a+b*b+c*c)/(radius*radius);
+      if(r2>=2.25) continue;
+      const w=(1-r2/2.25)**3 * gain;
+      // Pushing into the centre spreads material sideways; pulling draws it in.
+      // Foam compresses instead. Dough transfers more of the push to its rim.
+      const dot=a*d[0]+b*d[1]+c*d[2];
+      const flow=(foam?0:dough?1.35:.65)*dot/(radius*radius);
+      const axial=dot/Math.max(len*len,EPS);
+      for(let k=0;k<3;k++) {
+        const target=s.base[j+k]+w*(d[k]+flow*(s.base[j+k]-s.center[k]-axial*d[k]));
+        plasticCandidate[j+k]+=(target-restPos[j+k])*rate;
+      }
+    }
+  }
+  function beginPlasticContact(ids, weights = null, radius = 0) {
+    const brush=startStroke(ids,weights,radius);
+    plasticContact=brush ? { age:0, brush } : null;
   }
 
   function updatePlasticity(dt, p) {
@@ -335,8 +425,11 @@ export function createSolver(raw) {
     for (let i = 0; i < n; i++) plasticMovable[i] = !plasticProtected[i] && invMass[i] > 0 ? 1 : 0;
     // While held, learn the imposed shape; recovery starts when released. This
     // avoids recovery fighting a stationary hand and makes the two controls independent.
-    if (plasticLearning) {
-      const creep = -Math.expm1(-3 * strength * dt);
+    if (plasticLearning && (contact || stroke)) {
+      sculpt(contact?.brush ?? stroke, p.plasticMode, strength, dt, !!contact);
+    } else if (plasticLearning) {
+      // External drivers without a contact patch supply a full deformed mesh.
+      const creep = -Math.expm1(-9 * strength * dt);
       let changed = false;
       for (let e = 0; e < edgeCount; e++) {
         const a = edges[e * 2], b = edges[e * 2 + 1];
@@ -344,20 +437,6 @@ export function createSolver(raw) {
         if (!plasticMovable[a] || !plasticMovable[b]) continue;
         const a3 = a * 3, b3 = b * 3;
         const len = Math.hypot(x[a3] - x[b3], x[a3+1] - x[b3+1], x[a3+2] - x[b3+2]);
-        if (contact) {
-          const weight = contact.edgeInfluence[e];
-          if (!(weight > 0)) continue;
-          const delta = len - contact.baseline[e], old = contact.peak[e];
-          // Lock the first significant direction; ringing cannot erase the dent
-          // or capture a later opposite peak. Baseline removes pre-existing sag.
-          if (old === 0) {
-            if (Math.abs(delta) > originalRestLen[e] * 0.008) contact.peak[e] = delta;
-          } else if (delta * old > 0 && Math.abs(delta) > Math.abs(old)) contact.peak[e] = delta;
-          const target = contact.target[e] + contact.peak[e] * strength * weight * 0.9;
-          plasticLengths[e] = Math.max(originalRestLen[e] * 0.55, Math.min(originalRestLen[e] * 1.8, target));
-          changed = changed || Math.abs(plasticLengths[e] - restLen[e]) > EPS;
-          continue;
-        }
         if (Math.abs(len / Math.max(EPS, restLen[e]) - 1) < 0.025) continue;
         // Bounded material strain, not a progressively moving limit. Repeated
         // manipulation cannot consume the whole rest shape or make infinite fibers.
@@ -376,7 +455,7 @@ export function createSolver(raw) {
             const dx = plasticCandidate[b3] - plasticCandidate[a3];
             const dy = plasticCandidate[b3+1] - plasticCandidate[a3+1];
             const dz = plasticCandidate[b3+2] - plasticCandidate[a3+2];
-            const len = Math.hypot(dx, dy, dz);
+            const len = Math.sqrt(dx*dx + dy*dy + dz*dz);
             if (len < EPS) continue;
             const s = (len - plasticLengths[e]) / len * 0.4;
             plasticCandidate[a3] += dx * s; plasticCandidate[a3+1] += dy * s; plasticCandidate[a3+2] += dz * s;
@@ -391,18 +470,46 @@ export function createSolver(raw) {
         for (let k = 0; k < 3; k++) plasticCandidate[o+k] += (x0[o+k] - plasticCandidate[o+k]) * recover;
       }
     }
-    // Preserve excluded/root/pinned targets exactly. Reject a candidate that
-    // would invert or collapse an authored cell. Physical bulk volume stays original.
-    for (let t = 0; t < tetCount; t++) {
-      if (sliverTet[t]) continue;
-      const a = tets[t*4]*3, b = tets[t*4+1]*3, c = tets[t*4+2]*3, d = tets[t*4+3]*3;
-      const q = plasticCandidate;
-      const bx=q[b]-q[a], by=q[b+1]-q[a+1], bz=q[b+2]-q[a+2];
-      const cx=q[c]-q[a], cy=q[c+1]-q[a+1], cz=q[c+2]-q[a+2];
-      const dx=q[d]-q[a], dy=q[d+1]-q[a+1], dz=q[d+2]-q[a+2];
-      const vol=(bx*(cy*dz-cz*dy)+by*(cz*dx-cx*dz)+bz*(cx*dy-cy*dx))/6;
-      if (!(vol >= restVol[t] * 0.2)) {
-        if (contact && contact.age >= 0.3) plasticContact = null;
+    // Limit only offending cells. Recheck neighbours after every correction;
+    // on the final passes revert those vertices, never accept an unchecked fit.
+    const q=plasticCandidate;
+    for (let attempt=0;attempt<12;attempt++) {
+      let valid=true;
+      for(let e=0;e<bendStart;e++) {
+        const a=edges[2*e], b=edges[2*e+1], i=a*3, j=b*3;
+        const dx=q[j]-q[i], dy=q[j+1]-q[i+1], dz=q[j+2]-q[i+2];
+        const r2=dx*dx+dy*dy+dz*dz, l=originalRestLen[e];
+        if(r2>=.55*.55*l*l && r2<=1.8*1.8*l*l) continue;
+        if(!plasticMovable[a] && !plasticMovable[b]) continue;
+        valid=false;
+        const r=Math.sqrt(r2);
+        const scale=(1-(r<l ? .57 : 1.78)*l/Math.max(EPS,r))/(plasticMovable[a]+plasticMovable[b]);
+        for(let k=0;k<3;k++) {
+          const shift=scale*(q[j+k]-q[i+k]);
+          if(plasticMovable[a]) q[i+k]=attempt<6?q[i+k]+shift:restPos[i+k];
+          if(plasticMovable[b]) q[j+k]=attempt<6?q[j+k]-shift:restPos[j+k];
+        }
+      }
+      for(let t=0;t<tetCount;t++) {
+        if(sliverTet[t] && !raw.delaunay) continue;
+        const j=t*4;
+        const vol=volumeOf(tets[j],tets[j+1],tets[j+2],tets[j+3],q);
+        if(vol>=restVol[t]*(sliverTet[t] ? .04 : .2)) continue;
+        valid=false;
+        // Correct along the volume gradient, so even a nearly flat cell can
+        // slide tangentially and recover instead of freezing its four vertices.
+        tetGradients(tets[j],tets[j+1],tets[j+2],tets[j+3],_g,q);
+        let norm=0;
+        for(let k=0;k<12;k++) if(plasticMovable[tets[j+(k/3|0)]]) norm+=_g[k]*_g[k];
+        const step=(restVol[t]*(sliverTet[t] ? .06 : .22)-vol)/Math.max(norm,EPS);
+        for(let k=0;k<12;k++) {
+          const id=tets[j+(k/3|0)], o=id*3+k%3;
+          if(plasticMovable[id]) q[o]=attempt<6 ? q[o]+step*_g[k] : restPos[o];
+        }
+      }
+      if(valid) break;
+      if(attempt===11) {
+        if(contact && contact.age>=.3) plasticContact=null;
         return;
       }
     }
@@ -552,20 +659,20 @@ export function createSolver(raw) {
   } else restFreeVol = restTotalVol;
 
   // ---------- 工具 ----------
-  function volumeOf(p1, p2, p3, p4) {
-    const ax = x[p2 * 3] - x[p1 * 3], ay = x[p2 * 3 + 1] - x[p1 * 3 + 1], az = x[p2 * 3 + 2] - x[p1 * 3 + 2];
-    const bx = x[p3 * 3] - x[p1 * 3], by = x[p3 * 3 + 1] - x[p1 * 3 + 1], bz = x[p3 * 3 + 2] - x[p1 * 3 + 2];
-    const cx = x[p4 * 3] - x[p1 * 3], cy = x[p4 * 3 + 1] - x[p1 * 3 + 1], cz = x[p4 * 3 + 2] - x[p1 * 3 + 2];
+  function volumeOf(p1, p2, p3, p4, q = x) {
+    const ax = q[p2 * 3] - q[p1 * 3], ay = q[p2 * 3 + 1] - q[p1 * 3 + 1], az = q[p2 * 3 + 2] - q[p1 * 3 + 2];
+    const bx = q[p3 * 3] - q[p1 * 3], by = q[p3 * 3 + 1] - q[p1 * 3 + 1], bz = q[p3 * 3 + 2] - q[p1 * 3 + 2];
+    const cx = q[p4 * 3] - q[p1 * 3], cy = q[p4 * 3 + 1] - q[p1 * 3 + 1], cz = q[p4 * 3 + 2] - q[p1 * 3 + 2];
     // (b x c) · a / 6
     return ((by * cz - bz * cy) * ax + (bz * cx - bx * cz) * ay + (bx * cy - by * cx) * az) / 6;
   }
 
   /** 体积约束梯度：写入 gArr（4*3） */
-  function tetGradients(i0, i1, i2, i3, gArr) {
-    const p0x = x[i0 * 3], p0y = x[i0 * 3 + 1], p0z = x[i0 * 3 + 2];
-    const ax = x[i1 * 3] - p0x, ay = x[i1 * 3 + 1] - p0y, az = x[i1 * 3 + 2] - p0z;
-    const bx = x[i2 * 3] - p0x, by = x[i2 * 3 + 1] - p0y, bz = x[i2 * 3 + 2] - p0z;
-    const cx = x[i3 * 3] - p0x, cy = x[i3 * 3 + 1] - p0y, cz = x[i3 * 3 + 2] - p0z;
+  function tetGradients(i0, i1, i2, i3, gArr, q = x) {
+    const p0x = q[i0 * 3], p0y = q[i0 * 3 + 1], p0z = q[i0 * 3 + 2];
+    const ax = q[i1 * 3] - p0x, ay = q[i1 * 3 + 1] - p0y, az = q[i1 * 3 + 2] - p0z;
+    const bx = q[i2 * 3] - p0x, by = q[i2 * 3 + 1] - p0y, bz = q[i2 * 3 + 2] - p0z;
+    const cx = q[i3 * 3] - p0x, cy = q[i3 * 3 + 1] - p0y, cz = q[i3 * 3 + 2] - p0z;
 
     // g1 = (b × c) / 6, g2 = (c × a)/6, g3 = (a × b)/6, g0 = -(g1+g2+g3)
     const g1x = (by * cz - bz * cy) / 6, g1y = (bz * cx - bx * cz) / 6, g1z = (bx * cy - by * cx) / 6;
@@ -1079,6 +1186,25 @@ export function createSolver(raw) {
       cachedEdgeAlphaE = alphaE;
       cachedEdgeAlphaB = alphaB;
     }
+    // Rate of extension along each material edge. Translation and rigid spin
+    // have zero projection. Keep the normal material cache intact when off.
+    if (p.shearThickening) {
+      thickeningActive = true;
+      const release = Math.exp(-dt / .085);
+      for (let e = 0; e < edgeCount; e++) {
+        const a = edges[2*e], b = edges[2*e+1];
+        if (a >= materialNodes || b >= materialNodes) continue;
+        const i = a*3, j = b*3;
+        const dx = prev[i]-prev[j], dy = prev[i+1]-prev[j+1], dz = prev[i+2]-prev[j+2];
+        const rate = Math.abs(dx*(v[i]-v[j]) + dy*(v[i+1]-v[j+1]) + dz*(v[i+2]-v[j+2]))
+          / Math.max(EPS, dx*dx + dy*dy + dz*dz);
+        const t = Math.max(0, Math.min(1, (rate - .45) / 5));
+        thickening[e] = Math.max(thickening[e] * release, t*t*(3-2*t));
+      }
+    } else if (thickeningActive) {
+      thickening.fill(0);
+      thickeningActive = false;
+    }
     restLambda.fill(0);
     tetLambda.fill(0);
     compressionLambda.fill(0);
@@ -1150,7 +1276,7 @@ export function createSolver(raw) {
         const C = len - restLen[e];
         const wSum = edgeWeight[e];
         if (wSum < EPS) continue;
-        const alphaLay = edgeAlpha[e];
+        const alphaLay = thickeningActive ? edgeAlpha[e] / (1 + 18 * thickening[e]) : edgeAlpha[e];
         const lam = edgeLambda[e];
         const dLam = (-C - alphaLay * lam) / (wSum + alphaLay);
         edgeLambda[e] = lam + dLam;
@@ -1168,7 +1294,7 @@ export function createSolver(raw) {
         const C = len - restLen[e];
         const wSum = edgeWeight[e];
         if (wSum < EPS) continue;
-        const alphaLay = edgeAlpha[e];
+        const alphaLay = thickeningActive ? edgeAlpha[e] / (1 + 18 * thickening[e]) : edgeAlpha[e];
         const lam = edgeLambda[e];
         const dLam = (-C - alphaLay * lam) / (wSum + alphaLay);
         edgeLambda[e] = lam + dLam;
@@ -1226,7 +1352,7 @@ export function createSolver(raw) {
             const C = len - restLen[e];
             const wSum = edgeWeight[e];
             if (wSum < EPS) continue;
-            const alphaLay = edgeAlpha[e];
+            const alphaLay = thickeningActive ? edgeAlpha[e] / (1 + 18 * thickening[e]) : edgeAlpha[e];
             const lam = edgeLambda[e];
             const dLam = (-C - alphaLay * lam) / (wSum + alphaLay);
             edgeLambda[e] = lam + dLam;
@@ -1640,11 +1766,13 @@ export function createSolver(raw) {
     const gr = grabs[slot];
     if (!active) {
       gr.active = false;
+      if (slot===0) stroke=null;
       gr.count = 0;
       grabWeight.fill(0);
       return;
     }
     const rebind = !gr.active || gr.count !== Math.min(nodeIds.length, GRAB_NODES) || nodeIds.some((id,j) => j < GRAB_NODES && id !== gr.ids[j]);
+    if (slot===0 && rebind) { stroke=startStroke(nodeIds,weights); plasticContact=null; }
     gr.active = true;
     grabWeight.fill(0);
     gr.count = Math.min(nodeIds.length, GRAB_NODES);
@@ -1727,6 +1855,8 @@ export function createSolver(raw) {
    *      所以这里必须把 restPos 一并写回**建模原始形状**（x0）。
    */
   function resetToRest() {
+    thickening.fill(0);
+    thickeningActive = false;
     x.set(x0);
     prev.set(x0);
     restPos.set(x0);
@@ -1734,6 +1864,7 @@ export function createSolver(raw) {
     v.fill(0);
     grabWeight.fill(0);
     for (let g = 0; g < GRAB_MAX; g++) { grabs[g].active = false; grabs[g].count = 0; }
+    stroke=null;
     plasticAmount = 0;
     plasticRecovering = false;
     plasticLearning = false;

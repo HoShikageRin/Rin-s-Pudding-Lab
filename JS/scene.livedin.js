@@ -8,6 +8,7 @@ import { linearMipmap } from './tex.filters.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROOM } from './scene.room.config.js';
+import { addWallSweets } from './scene.wall.sweets.js';
 
 const DRAWING_FILE = 'kids-drawing-bear.webp';
 // The original artwork is 1792 × 1344, so the sheet keeps a true 4:3 ratio and the
@@ -41,7 +42,10 @@ export async function buildLivedInRoom({ basePath = './assets/textures/', anisot
     build();
     const bounds = new THREE.Box3(), p = new THREE.Vector3();
     for (const geo of parts.slice(first)) { const a = geo.attributes.position; for (let i = 0; i < a.count; i++) bounds.expandByPoint(p.fromBufferAttribute(a, i)); }
-    items.push({ name, min: bounds.min.toArray(), max: bounds.max.toArray(), support, floorGap: bounds.min.y - ROOM.floorY, wallGap: bounds.min.z - ROOM.backZ });
+    const wallGap = options.wall === 'left' ? bounds.min.x + ROOM.halfX
+      : options.wall === 'right' ? ROOM.halfX - bounds.max.x
+      : options.wall === 'front' ? ROOM.frontZ - bounds.max.z : bounds.min.z - ROOM.backZ;
+    items.push({ name, min: bounds.min.toArray(), max: bounds.max.toArray(), support, floorGap: bounds.min.y - ROOM.floorY, wallGap });
   }
   // A local frame for sub-assemblies, so each object can be turned on its own.
   const frame = (x, y, z, yaw) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), new THREE.Vector3(1, 1, 1));
@@ -208,6 +212,8 @@ export async function buildLivedInRoom({ basePath = './assets/textures/', anisot
   // Paper grain: a small deterministic noise tile used as micro-bump and roughness
   // variation so the sheet catches light like fibrous paper instead of a smooth
   // plastic panel. The drawing texture itself already carries the crayon strokes.
+  addWallSweets({ item, part });
+
   function makePaperGrain(size = 256) {
     const data = new Uint8Array(size * size * 4);
     let seed = 0x9e3779b9;

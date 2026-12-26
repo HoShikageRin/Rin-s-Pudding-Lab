@@ -1,9 +1,6 @@
 import { CanvasTexture, SRGBColorSpace } from 'three';
 
-const THEMES = new Set([
-  'strawberry', 'cherry', 'candy', 'sakura', 'daisy',
-  'lemon', 'blueberry', 'matcha', 'stars', 'ribbon',
-]);
+import { extraPlateArt } from './plate.motifs.js';
 const PALETTES = {
   strawberry: { rim: '#efd3db', dot: '#e2bac9' },
   cherry: { rim: '#efd3db', dot: '#e2bac9' },
@@ -15,6 +12,14 @@ const PALETTES = {
   matcha: { rim: '#d5dfc6', dot: '#a7ba95' },
   stars: { rim: '#dfd6ed', dot: '#dabd80' },
   ribbon: { rim: '#e8cfdc', dot: '#c8b5d6' },
+  bunny: { rim: '#f1cada', dot: '#df96ab' },
+  bear: { rim: '#ebd1b4', dot: '#d7a163' },
+  paw: { rim: '#e9cedd', dot: '#cba0bf' },
+  pudding: { rim: '#efd3b9', dot: '#d29772' },
+  macaron: { rim: '#decfea', dot: '#81b9ae' },
+  donut: { rim: '#f2ced8', dot: '#da9f77' },
+  tulip: { rim: '#d0e3ca', dot: '#df91a6' },
+  cloud: { rim: '#c4d9f1', dot: '#d6b071' },
 };
 const SIZE = 1024;
 
@@ -277,9 +282,10 @@ function ribbon(ctx, index) {
   circle(ctx, 0, 0, 5, '#bd8ca8');
 }
 
-const ART = { strawberry, cherry, candy, sakura, daisy, lemon, blueberry, matcha, stars, ribbon };
+const ART = { strawberry, cherry, candy, sakura, daisy, lemon, blueberry, matcha, stars, ribbon, ...extraPlateArt };
+const THEMES = new Set(Object.keys(ART));
 
-/** Draw in cap UV space: CylinderGeometry maps the top disk to a unit square. */
+/** The top disk uses a square planar UV projection. */
 function makePatternTexture(theme) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = SIZE;
@@ -316,7 +322,7 @@ function makePatternTexture(theme) {
 }
 
 /**
- * Keeps decoration in the plate's opaque glaze. Cylinder material groups are
+ * Keeps decoration in the plate's opaque glaze. Plate material groups are
  * 0: side, 1: top cap, 2: bottom cap, so the rim artwork never wraps on the side.
  * Owns only its cloned top material and lazily cached textures. The caller owns
  * base materials and must call setMaterial(nextBase) before disposing the old one.
@@ -352,8 +358,17 @@ export function createPlateAppearance({ plate, config, root = document }) {
       if ('transmission' in top) top.transmission = 0;
     }
     const theme = THEMES.has(config.platePattern) ? config.platePattern : 'strawberry';
-    if (!textures.has(theme)) textures.set(theme, makePatternTexture(theme));
-    top.map = textures.get(theme);
+    // Each full-size canvas costs 4 MiB before GPU upload. Keep only the last
+    // three selections, even when previewing every pattern in the menu.
+    const texture = textures.get(theme) ?? makePatternTexture(theme);
+    textures.delete(theme);
+    textures.set(theme, texture);
+    top.map = texture;
+    if (textures.size > 3) {
+      const oldest = textures.keys().next().value;
+      textures.get(oldest).dispose();
+      textures.delete(oldest);
+    }
     top.needsUpdate = true;
     plate.material = [base, top, base];
   }
