@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { linearMipmap } from './tex.filters.js';
-import { attribute, texture, uv } from 'three/tsl';
+import { attribute, texture, uv, uniform, bumpMap } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { i18nData } from './i18n.js';
@@ -79,6 +79,8 @@ window.addEventListener('error', function(e) {
 // ==========================================
 // 多语言管理逻辑
 // ==========================================
+import { initPhotoFilters } from './photo.filters.js';
+let photoFilters;
 let currentLang = localStorage.getItem('pudding_lang') || 'zh-CN';
 let dynamicFaceStatusKey = 'face_status_none';
 let entranceFace = null;
@@ -103,6 +105,7 @@ function syncWindowSceneButton() {
 
 function updateLanguage(lang) {
   currentLang = lang;
+  photoFilters?.translate(lang);
   localStorage.setItem('pudding_lang', lang);
   const dict = i18nData[lang];
   document.documentElement.lang = lang;
@@ -1426,6 +1429,14 @@ patternTexture.wrapT = THREE.RepeatWrapping;
 patternTexture.anisotropy = maxAnisotropy();
 patternTexture.needsUpdate = true;
 
+// Use coverage, not brightness: changing the ink colour must not invert relief.
+const printDepth = uniform(0);
+const patternDepth = {
+  skinGroove: -.22, grid: -.10, paw: -.15, zigzag: -.09,
+  skinRidge: .21, sprinkle: .19, bubble: .12, cherry: .14, lemon: .11,
+  flower: .09, sakura: .08, clover: .09, confetti: .06,
+};
+
 // 车削几何的 UV：u 绕身体一圈（≈20.7 个世界单位），v 只覆盖一条剖面
 // （≈9.06 个世界单位）。两者尺度差 2.3 倍，所以平铺时纵向要少铺一点，
 // 否则花纹会被拉成竖条。1 / 2.28 就是这两个值的比值。
@@ -1552,7 +1563,7 @@ const skinNormalLoads = new Map();
 function ensureSkinNormal(kind) {
   if (kind === 'none' || kind === 'custom' || skinNormalTextures[kind]) return;
   if (PROCEDURAL_SKIN[kind]) {
-    skinNormalTextures[kind] = makeSeamlessNormalMap(...PROCEDURAL_SKIN[kind]);
+    skinNormalTextures[kind] = makeSeamlessNormalMap(...PROCEDURAL_SKIN[kind], kind);
     return;
   }
   if (!SKIN_NORMAL_FILES[kind] || skinNormalLoads.has(kind)) return;
@@ -1606,7 +1617,7 @@ function ensureSkinNormal(kind) {
  * 看起来像磨砂。现在改成：先统计高度场的梯度 RMS，再按目标坡度自动归一化，
  * 参数就是「这张图该有多皱」，与格点数无关。
  */
-function makeSeamlessNormalMap(size, cells, seed, targetSlope) {
+function makeSeamlessNormalMap(size, cells, seed, targetSlope, kind) {
   let s = seed >>> 0 || 1;
   const rnd = () => {
     // xorshift32：够随机、无分配
@@ -1643,9 +1654,34 @@ function makeSeamlessNormalMap(size, cells, seed, targetSlope) {
       }
     }
   };
-  addOctave(cells, 1.0);
-  addOctave(cells * 2, 0.40);
-  addOctave(cells * 4, 0.16);
+  if (kind === 'ripple') {
+    // Integer frequencies close both seams. Crests and troughs straddle zero.
+    for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
+      const u=x*2*Math.PI/size, v=y*2*Math.PI/size;
+      height[y*size+x]=Math.sin(cells*v+1.4*Math.sin(2*u+v))+.36*Math.sin(4*u-7*v);
+    }
+  } else if (kind === 'bubble' || kind === 'pebble') {
+    // Periodic scattered centres: bubble pits with a lip, or domed stones
+    // separated by lower seams. Wrap the centres, not the distance samples.
+    const points=Array.from({length:cells*cells},()=>[.25+rnd()*.5,.25+rnd()*.5,.27+rnd()*.17]);
+    for (let y=0; y<size; y++) for (let x=0; x<size; x++) {
+      const u=x*cells/size, v=y*cells/size, ix=Math.floor(u), iy=Math.floor(v);
+      let near=Infinity, second=Infinity, q=Infinity;
+      for(let j=iy-1;j<=iy+1;j++) for(let i=ix-1;i<=ix+1;i++) {
+        const [a,b,r]=points[((j+cells)%cells)*cells+(i+cells)%cells];
+        const d=(u-i-a)**2+(v-j-b)**2;
+        if(d<near){second=near;near=d;}else if(d<second)second=d;
+        q=Math.min(q,d/(r*r));
+      }
+      height[y*size+x]=kind==='bubble'
+        ? Math.max(0,1-q)**2*(4*q-1)
+        : Math.exp(-2*near)*(1-Math.exp(-5*(second-near)));
+    }
+  } else {
+    addOctave(cells, 1.0);
+    addOctave(cells * 2, 0.40);
+    addOctave(cells * 4, 0.16);
+  }
 
   // 先量这张高度场「本身有多陡」，再缩放到目标坡度：
   //   gx = (h[x+1] - h[x-1]) / 2   ← 每个像素的高度差（周期差分）
@@ -1683,7 +1719,7 @@ function makeSeamlessNormalMap(size, cells, seed, targetSlope) {
       const dhx = (height[y * size + xR] - height[y * size + xL]) * 0.5;
       const dhy = (height[yDn * size + x] - height[yUp * size + x]) * 0.5;
       let nx = -dhx * k;
-      let ny = -dhy * k;
+      let ny = dhy * k; // Canvas rows run opposite to texture V.
       const nz = 1.0;
       const len = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
       nx /= len; ny /= len;
@@ -2034,6 +2070,7 @@ function redrawFace(opts = {}) {
   // 花纹：全身印花（和本体共用几何，铺一整圈）
   applyPatternDensity(FaceState.patternScale == null ? 4 : FaceState.patternScale);
   // 全身花纹：透明底的印花层，铺在果冻表面（前后左右 + 顶盖 + 底盘都有）
+  printDepth.value = patternDepth[FaceState.patternStyle] ?? 0;
   drawWrapPattern(patternCanvas, {
     style: FaceState.patternStyle || 'none',
     color: FaceState.patternColor || '#FFFFFF',
@@ -2552,6 +2589,7 @@ function buildAnimal(type) {
       // 传了 uv() 会把花纹密度滑块的 repeat 绕过，所以这里用默认 UV。
       const printSample = texture(patternTexture);
       overlayMat.colorNode = printSample.rgb;
+      overlayMat.normalNode = bumpMap(printSample.a, printDepth);
       overlayMat.opacityNode = printSample.a.mul(attribute('isBody', 'float'));
       const overlay = new THREE.Mesh(bodyEntry.mesh.geometry, overlayMat);
       overlay.raycast = () => {};
@@ -3436,6 +3474,7 @@ function applySceneBgColor(hex) {
   sceneBgColor = hex || '#F8F3F5';
   if (canvasWrapEl) canvasWrapEl.style.background = sceneBgColor;
   if (jellyExporter) jellyExporter.bgColor = sceneBgColor;
+  photoFilters?.refresh();
 }
 const toggleRoomEl = document.getElementById('toggleRoom');
 if (toggleRoomEl) {
@@ -7475,6 +7514,7 @@ function ensureCaptureTools() {
     const exporter = new JellyExporter({
       renderer,
       bgColor: sceneBgColor,
+      applyPhotoFilter: (ctx,w,h) => photoFilters.apply(ctx,w,h),
       filePrefix: 'jelly-lab',
       createAudioCapture: () => puddingAudio.createRecordingStream(),
       onStatus: (key, a, b) => { setCaptureStatus(key, a, b); recordingUI?.sync(); },
@@ -7601,6 +7641,8 @@ function refreshCaptureStatus() {
 }
 
 function initExportUI() {
+  photoFilters = initPhotoFilters(renderer.domElement, () => sceneBgColor);
+  photoFilters.translate(currentLang);
   document.getElementById('sliderRecCountdown').addEventListener('input', refreshCaptureStatus);
   const shotBtn = document.getElementById('btnShotJpg');
   const group = shotBtn?.closest('details');

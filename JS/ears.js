@@ -134,14 +134,13 @@ function hangingEar(side,rabbit) {
     return [side*(x-dy/length*width*u),y+dx/length*width*u,
       .52*t+r*.34*v];
   };
-  // Broad upper-side puppy lobes have a full rounded base and short soft crown.
-  // Both animals retain the same closed swept-disk surface and coarse solid.
+  // Short folded puppy ears: a high shoulder rolls forward into a round tip.
+  // Fixed oblique cross sections keep the inside of the bend from folding over.
   return (t,u,v) => {
-    u*=-side;
-    const r=sectionRadius(t),dx=.90,dy=.92,length=Math.hypot(dx,dy);
-    const width=r*(1.02-.12*t);
-    return [side*(dx*t-dy/length*width*u),dy*t+dx/length*width*u,
-      r*v*.40+.05*Math.sin(Math.PI*t)];
+    const r=sectionRadius(t), across=-side*u*r*(.58+.37*t);
+    const x=2.45*t-.92*t*t, y=.48*t-1.53*t*t;
+    return [side*(x+.65*across), y+.76*across,
+      .71*t+r*(.38+.12*t)*v];
   };
 }
 // A softly curved, tapered tube with hemispherical ends. Its section stays
@@ -331,8 +330,8 @@ export function buildEars(type,h,surfaceOffset=()=>0) {
     if(hanging) {
       const lop=type==='codeLopRabbit';
       map=placed(hangingEar(side,lop),0,
-        side*(lop?1.93:1.65),h*(lop?.69:.80),lop?.32:.40);
-      patch=lop?[.22,.86,.54,.35]:[.18,.82,.58,.25];
+        side*(lop?1.93:1.76),h*(lop?.69:.81),lop?.32:.54);
+      patch=lop?[.22,.86,.54,.35]:[.30,.89,.56,.32];
     } else {
       if(cfg.patch) {
         map=sculptedEar(cfg,side);
@@ -358,6 +357,10 @@ export function buildEars(type,h,surfaceOffset=()=>0) {
     // Standing ears are firm at the root and fade to soft at the tip. Round
     // ears (bear, panda, mouse, hamster, tiger) keep the plain soft jelly feel.
     const earScale = standing ? decayingStiffness(.30, .72) : 1;
+    if (type === 'codeDog') {
+      append(map,{patch,steps:11,rootLimit:.36,bodyContact:true,complianceScale:decayingStiffness(.19,.72)});
+      continue;
+    }
     if (type === 'codeLopRabbit') {
       append(map,{patch,steps:12,rootLimit:.42,bodyContact:true,complianceScale:decayingStiffness(.16,.60)});
       continue;

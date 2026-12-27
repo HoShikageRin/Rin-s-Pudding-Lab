@@ -95,6 +95,7 @@ export class JellyExporter {
   constructor(opts) {
     this.renderer = opts.renderer;
     this.bgColor = opts.bgColor || '#F8F3F5';
+    this.applyPhotoFilter = opts.applyPhotoFilter;
     this.filePrefix = opts.filePrefix || 'jelly-lab';
     this.onStatus = opts.onStatus || (() => {});
     // Provider owns its audio tracks and releases only its recording branch.
@@ -191,6 +192,7 @@ export class JellyExporter {
     g.drawImage(cv, 0, 0, w, h);
     // 3D 画面画完之后叠上网页覆盖层（台词气泡），顺序不能反：
     // 气泡在屏幕上是盖在果冻上面的，先画它就会被 3D 画面糊掉。
+    this.applyPhotoFilter?.(g, w, h);
     this._drawOverlay(g, w, h);
     return c;
   }

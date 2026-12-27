@@ -40,7 +40,7 @@ function derive(sd, rd, w, h) {
       const bl = gray[yn + xl], bc = gray[yn + x], br = gray[yn + xr];
       const dx = (tr + 2 * mr + br) - (tl + 2 * ml + bl);
       const dy = (bl + 2 * bc + br) - (tl + 2 * tc + tr);
-      const nx = -dx * 2.2, ny = -dy * 2.2;
+      const nx = -dx * 2.2, ny = dy * 2.2;
       const il = 1 / Math.sqrt(nx * nx + ny * ny + 1);
       const j = (yc + x) * 4;
       np[j] = (nx * il * 0.5 + 0.5) * 255 + 0.5 | 0;

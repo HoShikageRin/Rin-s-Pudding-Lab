@@ -1750,6 +1750,20 @@
         <summary><i class="fa-solid fa-camera-retro"></i> <span data-i18n="group_capture">截图与录制</span></summary>
         <div class="ui-group-content">
           <div class="ctrl">
+            <label for="photoFilter" data-i18n="photo_filter">拍照滤镜</label>
+            <select id="photoFilter"><option value="none" data-i18n="photo_none">原图 · 无滤镜</option></select>
+          </div>
+          <div class="ctrl">
+            <label for="photoStrength" data-i18n="photo_strength">滤镜强度</label>
+            <span id="photoPercent">75%</span>
+            <input type="range" id="photoStrength" min="0" max="100" value="75" disabled>
+          </div>
+          <div class="ctrl" style="display:flex;flex-direction:row;align-items:center;justify-content:space-between">
+            <label for="photoCompare" data-i18n="photo_compare">临时查看原图</label>
+            <label class="toggle-switch"><input type="checkbox" id="photoCompare" disabled><span class="toggle-slider"></span></label>
+          </div>
+          <div class="props-hint" data-i18n="photo_hint">JPG 按当前预览保存。滤镜不影响 GIF 和视频录制。</div>
+          <div class="ctrl">
             <button type="button" class="jelly-btn" id="btnShotJpg" style="width:100%;padding:9px;font-size:12px;">
               <i class="fa-solid fa-camera"></i> <span data-i18n="cap_shot">存一张 JPG 截图</span>
             </button>
@@ -2022,7 +2036,7 @@
       document.getElementById('langSelect').addEventListener('change', event => translate(event.target.value));
     })();
   </script>
-  <script type="module" src="./JS/twemoji.js?v=2"></script>
+  <script type="module" src="./JS/twemoji.js?v=3"></script>
   <script type="module">
     // 冷启动时 CDN（three.js）偶尔会慢一拍，浏览器就把整张模块图判成 “Failed to fetch”。
     // 这种情况重试一次基本就好；真正的语法/运行错误不重试，直接交给失败界面。

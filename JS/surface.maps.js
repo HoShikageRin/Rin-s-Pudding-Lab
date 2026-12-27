@@ -104,7 +104,7 @@ function makeNormalCanvas(heightCanvas, w, h) {
                - (at(x - 1, y - 1) + 2 * at(x - 1, y) + at(x - 1, y + 1));
       const dy = (at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1))
                - (at(x - 1, y - 1) + 2 * at(x, y - 1) + at(x + 1, y - 1));
-      let nx = -dx * 2.2, ny = -dy * 2.2, nz = 1;
+      let nx = -dx * 2.2, ny = dy * 2.2, nz = 1;
       const len = Math.hypot(nx, ny, nz); nx /= len; ny /= len; nz /= len;
       const j = (y * w + x) * 4;
       od[j] = Math.round((nx * 0.5 + 0.5) * 255);

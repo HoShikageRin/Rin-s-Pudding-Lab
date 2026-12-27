@@ -319,6 +319,12 @@ export const EYE_STYLES = [
   { id: 'cherryInk', names: names('樱桃绒结', '櫻桃絨結', 'Cherries & Bow'), cat: 'love' },
   { id: 'musicInk', names: names('耳机小调', '耳機小調', 'Headphones & Notes'), cat: 'fun' },
   { id: 'rainInk', names: names('雨伞水滴', '雨傘水滴', 'Umbrella & Drops'), cat: 'fun' },
+  { id: 'pupInk', names: names('汪汪饼干', '汪汪餅乾', 'Puppy & Bone'), cat: 'fun' },
+  { id: 'beeInk', names: names('蜂蜜罐罐', '蜂蜜罐罐', 'Bee & Honey'), cat: 'fun' },
+  { id: 'sailInk', names: names('鲸鱼小船', '鯨魚小船', 'Whale & Boat'), cat: 'fun' },
+  { id: 'candyInk', names: names('糖果旋旋', '糖果旋旋', 'Candy & Lollipop'), cat: 'fun' },
+  { id: 'bunnyInk', names: names('兔兔萝卜', '兔兔蘿蔔', 'Bunny & Carrot'), cat: 'love' },
+  { id: 'keyInk', names: names('心锁密钥', '心鎖密鑰', 'Heart & Key'), cat: 'love' },
   { id: 'sparkle',  names: names('闪光眼', '閃光眼', 'Sparkle') },
   { id: 'bubble',   names: names('气泡眼', '氣泡眼', 'Bubbles') , cat: 'happy' },
   { id: 'swirl',    names: names('圈圈眼', '圈圈眼', 'Swirl') },
@@ -771,7 +777,7 @@ function inkEye(ctx, o, rnd, opts = {}) {
   fillPupil(ctx, o, cx, cy, rx, ry);
   ctx.shadowBlur = 0;
   ctx.shadowColor = 'transparent';
-  if (opts.sketch) drawSketchPupil(ctx, o, rx, ry, opts.sketch);
+  if (opts.sketch) withReliefTag(.98, false, () => drawSketchPupil(ctx, o, rx, ry, opts.sketch));
   else drawHighlight(ctx, cx, cy + (opts.highlightY || 0), rx, ry * (opts.highlightHeight || 1), o);
   ctx.restore();
 }
@@ -1089,16 +1095,66 @@ function drawSketchPupil(ctx, o, rx, ry, style) {
   };
   // Thin reflection along the rim; pencil hatching across the lower iris.
   line(.88,.56,()=>ctx.ellipse(0,.1,6.57,7.6,-.07,3.75,5.53));
-  for(let j=0;j<4;j++) {
-    const w=[2.65,4.26,4.01,2.87][j], y=1.34+j*1.03;
-    line(.34,.21,()=>{ctx.moveTo(-w,y+.55);ctx.quadraticCurveTo(0,y-.25,w,y-.61);});
-  }
+  // Pencil marks sit below the iris glaze, not below the whole eyeball.
+  withReliefTag(.72, false, () => {
+    for(let j=0;j<4;j++) {
+      const w=[2.65,4.26,4.01,2.87][j], y=1.34+j*1.03;
+      line(.34,.21,()=>{ctx.moveTo(-w,y+.55);ctx.quadraticCurveTo(0,y-.25,w,y-.61);});
+    }
+  });
   ctx.translate(0,-2.25); ctx.scale(o.hlScale,o.hlScale);
   const dot = (x,y,w,h=w,angle=0) => {
     ctx.globalAlpha=.94; ctx.beginPath(); ctx.ellipse(x,y,w,h,angle,0,TAU); ctx.fill();
   };
   const trace = path => line(.94,.42,path);
-  if (style==='sunInk' && left) {
+  if (style==='pupInk' && left) {
+    trace(()=>ctx.ellipse(0,.15,2.24,1.94,0,0,TAU));
+    for(const s of [-1,1]) { dot(s*2.43,-.37,.75,1.53,s*.42);dot(s*.9,-.1,.26); }
+    dot(0,.67,.48,.33);
+  } else if (style==='pupInk') {
+    ctx.save();ctx.rotate(-.52);
+    trace(()=>{ctx.moveTo(-2,0);ctx.lineTo(2,0);});
+    for(const s of [-1,1]) for(const y of [-.52,.52]) dot(s*2.05,y,.77);
+    ctx.restore(); heart(2.66,1.54,1.03);
+  } else if (style==='beeInk' && left) {
+    trace(()=>ctx.ellipse(0,.62,2.22,1.39,0,0,TAU));
+    for(const x of [-1,.07]) trace(()=>{ctx.moveTo(x,-.52);ctx.lineTo(x,1.78);});
+    dot(1.19,.44,.26);dot(-.9,-1.42,.65,1.13,-.65);dot(.48,-1.46,.61,1,.57);
+    star(3.15,-1,.78);
+  } else if (style==='beeInk') {
+    trace(()=>{roundRectPath(ctx,-2.32,-1.49,4.64,4.03,1.18);});
+    trace(()=>{ctx.moveTo(-2.28,-2.14);ctx.lineTo(2.28,-2.14);});
+    heart(0,.61,1.33);
+  } else if (style==='sailInk' && left) {
+    trace(()=>{ctx.moveTo(-1.9,.33);ctx.bezierCurveTo(-.66,-2.55,3.66,-1.39,3.04,.82);ctx.bezierCurveTo(2.6,2.68,-1.59,2.68,-1.9,.33);});
+    dot(-2.61,-.12,1,.53,.57);dot(-1.89,-.66,.52,.88);dot(1.89,.35,.27);
+    dot(.46,-2.11,.21,.54,-.48);dot(1.44,-2.09,.21,.51,.48);
+  } else if (style==='sailInk') {
+    trace(()=>{ctx.moveTo(-2.9,.72);ctx.lineTo(2.9,.72);ctx.bezierCurveTo(2.43,3.18,-2.43,3.18,-2.9,.72);});
+    trace(()=>{ctx.moveTo(-.32,.02);ctx.lineTo(-.32,-2.68);ctx.quadraticCurveTo(1.95,-1.27,2.07,.02);ctx.closePath();});star(-2.36,-1.2,.95);
+  } else if (style==='candyInk' && left) {
+    trace(()=>ctx.arc(0,0,1.69,0,TAU));
+    for(const s of [-1,1]) dot(s*2.58,0,.67,1.17);
+    trace(()=>{ctx.moveTo(-.68,1.37);ctx.lineTo(.68,-1.37);});
+  } else if (style==='candyInk') {
+    trace(()=>{ctx.moveTo(.58,.76);ctx.lineTo(2.26,2.72);});
+    trace(()=>{for(let j=0;j<=60;j++){const a=j*.175,r=.12+j*.033;ctx.lineTo(-.6+r*Math.cos(a),-.54+r*Math.sin(a));}});star(2.7,-1.44,.82);
+  } else if (style==='bunnyInk' && left) {
+    trace(()=>ctx.ellipse(0,.83,2.15,1.61,0,0,TAU));
+    for(const s of [-1,1]) {dot(s*.98,-1.69,.57,1.36,s*.19);dot(s*.87,.71,.25);}
+    dot(0,1.16,.29,.19);
+  } else if (style==='bunnyInk') {
+    ctx.save();ctx.rotate(.62);
+    trace(()=>{ctx.moveTo(0,2.95);ctx.bezierCurveTo(-.86,2.95,-3.35,-1.75,0,-1.75);ctx.bezierCurveTo(3.35,-1.75,.86,2.95,0,2.95);});
+    for(const s of [-1,1])dot(s*.52,-2.24,.37,.86,s*.56);
+    trace(()=>{ctx.moveTo(-1.37,-.14);ctx.lineTo(-.41,-.14);ctx.moveTo(.95,1.02);ctx.lineTo(.37,1.02);});ctx.restore();
+  } else if (style==='keyInk' && left) {
+    trace(()=>{roundRectPath(ctx,-2.19,-.6,4.38,3.24,.76);});
+    trace(()=>{ctx.arc(0,-1.04,1.36,Math.PI,TAU);});heart(0,1.06,1.18);
+  } else if (style==='keyInk') {
+    ctx.save();ctx.rotate(-.53);trace(()=>ctx.arc(-1.65,0,1.37,0,TAU));
+    trace(()=>{ctx.moveTo(-.28,0);ctx.lineTo(2.94,0);ctx.lineTo(2.94,1.23);ctx.moveTo(1.86,0);ctx.lineTo(1.86,.84);});ctx.restore();star(2.54,1.46,1);
+  } else if (style==='sunInk' && left) {
     dot(0,0,1.36);
     for(let i=0;i<8;i++) {
       const a=i*TAU/8;
@@ -1957,6 +2013,7 @@ function drawOneEyeImpl(ctx, o, style, blink) {
       icingDot(ctx, x - .32, end - .46, .46, .51, '#fff');
       break;
     }
+    case 'pupInk': case 'beeInk': case 'sailInk': case 'candyInk': case 'bunnyInk': case 'keyInk':
     case 'sunInk': case 'pawInk': case 'bloomInk': case 'cherryInk': case 'musicInk': case 'rainInk':
     case 'orbitInk': case 'moonInk': case 'loveInk': case 'nightInk':
       inkEye(ctx, o, o.rnd, { sketch: style, ryScale: 1.08, wobble: .028 }); break;
