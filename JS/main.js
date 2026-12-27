@@ -33,8 +33,9 @@ import {
   EXPRESSION_CATEGORIES,
   getPreset,
   renderFace,
-  localized
-} from './emotion.js';
+  localized,
+  drawItemThumbnail,
+} from './emotion.js?v=gallery-2';
 import { PATTERN_LIST, drawWrapPattern } from './pattern.wrap.js';
 import { attachSurfaceDecal, buildLatheProfile } from './decowrap.js';
 import { applyDerivedMapsToScene, refreshDerivedMaps } from './surface.maps.js';
@@ -65,7 +66,7 @@ import { LandingEffects } from './landing.effects.js';
 import { WetFootprints } from './wet.footprints.js';
 import { buildDoorUnit } from './scene.door.js';
 import { buildYardUnit } from './scene.yard.js';
-import { createDoorIntro } from './scene.intro.js';
+import { createDoorIntro } from './scene.intro.js?v=walk-1';
 import { enhanceEmojiSelect, enhanceEmojiSelects, refreshEmojiSelects } from './ui.emoji.select.js';
 import { createJellyFillings } from './jelly.fillings.js';
 
@@ -343,6 +344,7 @@ const Config = {
   fillingTypes: {
     pearl: false, boba: false, redbean: false, nata: false, strawberry: false,
     halfStrawberry: false, halfPeach: false, heart: false, star: false, flower: false,
+    bunny: false, bear: false, paw: false, donut: false, macaron: false, matcha: false, pudding: false, cookie: false, candy: false, dango: false, cherry: false, blueberry: false,
   },
   fillingDensity: 55,     // 0~100，映射到内馅数量
   fillingScale: 100,      // 50~160（%），内馅大小
@@ -913,6 +915,16 @@ const doorIntro = createDoorIntro({
   // 用户开了「减少动态效果」就整段跳过（镜头运动是纯装饰）
   allow: () => introPlays,
   onRestore: () => {
+    document.body.classList.replace('intro-pending', 'intro-reveal');
+    const reveals = ['ui', 'mobileMenuBtn'].flatMap(id => document.getElementById(id).getAnimations())
+      .filter(a => a.animationName === 'reveal-sidebar' || a.animationName === 'reveal-menu');
+    const finishReveal = () => {
+      document.body.classList.remove('intro-reveal');
+      resizeToContainer();
+    };
+    // A breakpoint change can cancel the animation. Restore the viewport either way.
+    if (reveals.length) Promise.allSettled(reveals.map(a => a.finished)).then(finishReveal);
+    else finishReveal();
     ZOOM.target = zoomRadiusNow();
     ZOOM.current = ZOOM.target;
   },
@@ -1431,11 +1443,36 @@ patternTexture.needsUpdate = true;
 
 // Use coverage, not brightness: changing the ink colour must not invert relief.
 const printDepth = uniform(0);
-const patternDepth = {
-  skinGroove: -.22, grid: -.10, paw: -.15, zigzag: -.09,
-  skinRidge: .21, sprinkle: .19, bubble: .12, cherry: .14, lemon: .11,
-  flower: .09, sakura: .08, clover: .09, confetti: .06,
+const printRoughness = uniform(.55);
+const printAmount = uniform(.3);
+// Signed depth and roughness. Natural markings lie flush with the skin.
+const printFinish = {
+  none: [0,.55], tiger: [0,.46], cow: [0,.46], leopard: [0,.46], marble: [0,.25],
+  checker: [0,.64], plaid: [0,.72], rainbow: [0,.48], stripe: [0,.55],
+  skinGroove: [-.18,.70], grid: [-.07,.74], paw: [-.12,.69], zigzag: [-.06,.66],
+  spiral: [-.07,.63], wave: [-.05,.42], ring: [-.06,.58],
+  skinRidge: [.16,.32], sprinkle: [.13,.40], bubble: [.07,.16], cherry: [.10,.23],
+  lemon: [.07,.31], flower: [.06,.56], sakura: [.05,.58], clover: [.06,.52],
+  confetti: [.04,.74], dots: [.05,.38], heart: [.07,.32], star: [.07,.34],
+  moon: [.06,.36], cloud: [.05,.62], lightning: [.06,.33], diamond: [.06,.26], triangle: [.04,.5],
 };
+let printedTile = '';
+function syncPrint() {
+  const { patternStyle: style, patternColor: color, patternAlpha: amount, patternScale } = FaceState;
+  const [depth, roughness] = printFinish[style] ?? printFinish.none;
+  printDepth.value = depth;
+  printRoughness.value = roughness;
+  printAmount.value = amount;
+  const key = style + ':' + color;
+  if (key !== printedTile) {
+    // Full coverage gives a clean cutout even when the print is nearly transparent.
+    drawWrapPattern(patternCanvas, { style, color, alpha: 1, transparent: true });
+    patternTexture.needsUpdate = true;
+    printedTile = key;
+  }
+  applyPatternDensity(patternScale);
+  if (currentBody?.patternOverlay) currentBody.patternOverlay.visible = style !== 'none' && amount > .001;
+}
 
 // 车削几何的 UV：u 绕身体一圈（≈20.7 个世界单位），v 只覆盖一条剖面
 // （≈9.06 个世界单位）。两者尺度差 2.3 倍，所以平铺时纵向要少铺一点，
@@ -1449,11 +1486,7 @@ const PATTERN_ASPECT = 1 / 2.28;
 function applyPatternDensity(density) {
   const d = Math.max(0.25, Math.min(12, density || 4));
   patternTexture.repeat.set(d, d * PATTERN_ASPECT);
-  // 装饰 / 特效只铺一次：绕身体一整圈正好是一份表情贴图
-  decoTexture.repeat.set(1, 1);
-  // 密度是贴图属性，改了不用重建管线，只要标记脏
-  patternTexture.needsUpdate = true;
-  decoTexture.needsUpdate = true;
+  patternTexture.updateMatrix();
 }
 
 // ============================================================
@@ -1751,6 +1784,7 @@ function makeSeamlessNormalMap(size, cells, seed, targetSlope, kind) {
 
 const FACE_EYE_CLOSED = CLOSED_EYES;
 
+const printDefaults = { patternStyle: 'none', patternColor: '#F2B8C6', patternAlpha: .30, patternScale: 4 };
 const FaceState = {
   presetId: DEFAULT_FACE_STATE.presetId,
   eyeStyle: null,
@@ -1765,13 +1799,7 @@ const FaceState = {
   highlightScale: DEFAULT_FACE_STATE.highlightScale,
   highlightStyle: 'eight',
   lashStyle: 'none',
-  patternStyle: 'none',
-  // 【第 34 轮】默认不再是纯白：花纹现在是叠在果冻上的印花层，
-  // 纯白 + 低浓淡在浅色果冻上等于看不见（这也是「选了花纹没反应」的原因之一）。
-  patternColor: '#F2B8C6',
-  patternAlpha: 0.30,
-  // 花纹密度 = 绕身体一圈铺几枚花纹（1 = 整块一枚大花纹）
-  patternScale: 4.0,
+  ...printDefaults,
   // 表皮肌理（第 33 轮）：直接选一张导入的法线贴图
   //   'none' 光滑 ｜ 'smooth' 细腻 ｜ 'gentle' 柔和起伏 ｜ 'light' 轻度起伏
   // smooth 是程序的现算图（导入那张平铺会露方格），其余两张在 assets/textures/Surface_*.webp。
@@ -2067,29 +2095,7 @@ function redrawFace(opts = {}) {
   if (currentBody && currentBody.bandMesh) currentBody.bandMesh.visible = bandOn;
   if (currentBody && currentBody.blushMesh) currentBody.blushMesh.visible = blushAmt > 0.01;
 
-  // 花纹：全身印花（和本体共用几何，铺一整圈）
-  applyPatternDensity(FaceState.patternScale == null ? 4 : FaceState.patternScale);
-  // 全身花纹：透明底的印花层，铺在果冻表面（前后左右 + 顶盖 + 底盘都有）
-  printDepth.value = patternDepth[FaceState.patternStyle] ?? 0;
-  drawWrapPattern(patternCanvas, {
-    style: FaceState.patternStyle || 'none',
-    color: FaceState.patternColor || '#FFFFFF',
-    alpha: FaceState.patternAlpha,
-    scale: 1,
-    // 透明模式：花纹自己带 alpha，叠在果冻上，不再靠「白色相乘」
-    transparent: true,
-  });
-  applyPatternDensity(FaceState.patternScale == null ? 4 : FaceState.patternScale);
-  patternTexture.needsUpdate = true;
-  // （全身花纹走 patternTexture / patternOverlay，和 decoTexture 无关；这里原先多写了一次
-  //  decoTexture.needsUpdate，导致每次眨眼都把装饰层再上传一遍，已去掉）
-
-  if (currentBody && currentBody.patternOverlay) {
-    const styleNow = FaceState.patternStyle || 'none';
-    currentBody.patternOverlay.visible = styleNow !== 'none' && FaceState.patternAlpha > 0.001;
-    const om = currentBody.patternOverlay.material;
-    if (om) om.roughness = Config.roughness;
-  }
+  syncPrint();
   if (currentBody && currentBody.decoMesh) {
     currentBody.decoMesh.visible = FaceState.source === 'generated';
   }
@@ -2590,7 +2596,8 @@ function buildAnimal(type) {
       const printSample = texture(patternTexture);
       overlayMat.colorNode = printSample.rgb;
       overlayMat.normalNode = bumpMap(printSample.a, printDepth);
-      overlayMat.opacityNode = printSample.a.mul(attribute('isBody', 'float'));
+      overlayMat.roughnessNode = printRoughness;
+      overlayMat.opacityNode = printSample.a.mul(printAmount).mul(attribute('isBody', 'float'));
       const overlay = new THREE.Mesh(bodyEntry.mesh.geometry, overlayMat);
       overlay.raycast = () => {};
       overlay.frustumCulled = false;
@@ -3669,7 +3676,7 @@ function hslHex(h, s, l) {
 }
 
 // ---- 果冻内馅 UI（可多选自由搭配）----
-const FILLING_KINDS = ['pearl', 'boba', 'redbean', 'nata', 'strawberry', 'halfStrawberry', 'halfPeach', 'heart', 'star', 'flower'];
+const FILLING_KINDS = Object.keys(Config.fillingTypes);
 const fillingCheckboxes = [];
 for (const kind of FILLING_KINDS) {
   const chk = document.getElementById(`fillingChk_${kind}`);
@@ -4178,7 +4185,7 @@ function initGlassesAndEffectUI() {
     });
   };
   bindSelect('lashStyleSelect', 'lashStyle', 'none');
-  bindSelect('patternStyleSelect', 'patternStyle', 'none');
+
 
   const bindRange = (id, valId, apply) => {
     const el = document.getElementById(id);
@@ -4193,25 +4200,7 @@ function initGlassesAndEffectUI() {
     });
   };
   bindRange('sliderBlushSize', 'valBlushSize', v => { FaceState.blushSize = v / 100; });
-  bindRange('sliderPatternAlpha', 'valPatternAlpha', v => { FaceState.patternAlpha = v / 100; });
-  // 花纹密度：只改贴图 repeat，不需要重画贴图 / 不需要让果冻静置，
-  // 所以不走 bindRange（那条路会整张重画并冻结物理 1.2 秒）
-  {
-    const dens = document.getElementById('sliderPatternDensity');
-    const densLab = document.getElementById('valPatternDensity');
-    if (dens) {
-      dens.value = String(FaceState.patternScale == null ? 4 : FaceState.patternScale);
-      if (densLab) densLab.innerText = String(FaceState.patternScale == null ? 4 : FaceState.patternScale);
-      dens.addEventListener('input', (e) => {
-        const v = parseFloat(e.target.value) || 4;
-        FaceState.patternScale = v;
-        if (densLab) densLab.innerText = String(v);
-        ensureGeneratedFace();
-        applyPatternDensity(v);
-        redrawFace();
-      });
-    }
-  }
+
   bindRange('sliderSkinStrength', 'valSkinStrength', v => { FaceState.skinStrength = v / 100; });
 
   // 表皮肌理选择（第 33 轮）：四个选项对应 assets/textures/ 里的三张成品法线图（外加「无」）
@@ -4356,17 +4345,6 @@ function initGlassesAndEffectUI() {
       if ((FaceState.skinTexture || 'none') === 'custom' && !skinNormalTextures.custom) fileInput.click();
     });
     syncCustomRows();
-  }
-
-  // 花纹颜色（花纹是本体材质上的一层，天然位于表情下方，颜色可单独调）
-  const patternColorEl = document.getElementById('colorPattern');
-  if (patternColorEl) {
-    patternColorEl.value = FaceState.patternColor || '#FFFFFF';
-    patternColorEl.addEventListener('input', (e) => {
-      ensureGeneratedFace();
-      FaceState.patternColor = e.target.value;
-      redrawFace({ blink: FaceState.blinkValue });
-    });
   }
 
   const pokePresetSelect = document.getElementById('pokePresetSelect');
@@ -4599,7 +4577,8 @@ function ownEffects() {
 /** 加一个同类实例；返回新实例 */
 function addInstance(kind, sid) {
   if (kind === 'fx') ownEffects();
-  const it = createInstance(kind, sid);
+  const charm = kind === 'acc' && ACCESSORY_STYLES.find(ac => ac.id === sid && ac.tint);
+  const it = createInstance(kind, sid, charm ? {x: FaceState.accInstances.length % 2 ? -15 : 15, y: -14} : null);
   instanceStore(kind).push(it);
   selectedUid[kind] = it.uid;
   return it;
@@ -4777,7 +4756,7 @@ function renderAccDrawer() {
   card.appendChild(sliders);
 
   // 颜色
-  if (ITEM_TINT_KEYS[sel.sid]) {
+  if (ITEM_TINT_KEYS[sel.sid] || (isAcc && ACCESSORY_STYLES.some(ac => ac.id === sel.sid && ac.tint))) {
     const row = document.createElement('div');
     row.className = 'drawer-row';
     const lb = document.createElement('label');
@@ -4918,18 +4897,35 @@ function initAccDrawer() {
   });
 }
 
+const itemThumbnails = new Map();
+function itemThumbnail(kind, id) {
+  const key = kind + ':' + id;
+  if (!itemThumbnails.has(key)) {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 88;
+    canvas.setAttribute('aria-hidden', 'true');
+    drawItemThumbnail(canvas, kind, id);
+    itemThumbnails.set(key, canvas);
+  }
+  return itemThumbnails.get(key);
+}
+
 /** 配饰面板：点一下 = 新建一个带 ID 的实例 */
 function buildAccessoryGrid() {
   const host = document.getElementById('accessoryGrid');
   if (!host) return;
   host.innerHTML = '';
-  ACCESSORY_STYLES.forEach(ac => {
+  // Keep the new charms first, with no category breaks.
+  ACCESSORY_STYLES.filter(ac => ac.tint).forEach(addChip);
+  ACCESSORY_STYLES.filter(ac => !ac.tint).forEach(addChip);
+  function addChip(ac) {
     const n = countByStyle('acc', ac.id);
     const chip = document.createElement('button');
     chip.type = 'button';
     chip.className = 'expr-chip expr-chip-mini' + (n > 0 ? ' active' : '');
     chip.title = localized(ac.names, currentLang);
     chip.dataset.accessory = ac.id;
+    chip.append(itemThumbnail('acc', ac.id));
     const label = document.createElement('span');
     label.textContent = localized(ac.names, currentLang) + (n > 0 ? ` ×${n}` : '');
     chip.append(label);
@@ -4942,7 +4938,7 @@ function buildAccessoryGrid() {
       if (document.getElementById('accDrawer')?.classList.contains('open')) renderAccDrawer();
     });
     host.appendChild(chip);
-  });
+  }
 }
 
 function buildEffectGrid() {
@@ -4956,6 +4952,7 @@ function buildEffectGrid() {
     chip.className = 'expr-chip expr-chip-mini' + (n > 0 ? ' active' : '');
     chip.title = localized(ex.names, currentLang);
     chip.dataset.effect = ex.id;
+    chip.append(itemThumbnail('fx', ex.id));
     const label = document.createElement('span');
     label.textContent = localized(ex.names, currentLang) + (n > 0 ? ` ×${n}` : '');
     chip.append(label);
@@ -4986,6 +4983,29 @@ function syncEffectGrid() {
 }
 
 function initExpressionUI() {
+  // Bind once, not on every language change. Prints never replace uploaded faces.
+  const style = document.getElementById('patternStyleSelect');
+  const color = document.getElementById('colorPattern');
+  const amount = document.getElementById('sliderPatternAlpha');
+  const density = document.getElementById('sliderPatternDensity');
+  function updatePrintControls() {
+    style.value = FaceState.patternStyle;
+    color.value = FaceState.patternColor;
+    amount.value = Math.round(FaceState.patternAlpha * 100);
+    density.value = FaceState.patternScale;
+    document.getElementById('valPatternAlpha').textContent = amount.value;
+    document.getElementById('valPatternDensity').textContent = density.value;
+    syncPrint();
+  }
+  style.onchange = () => { FaceState.patternStyle = style.value; updatePrintControls(); refreshExpressionThumbs(); };
+  color.oninput = () => { FaceState.patternColor = color.value; updatePrintControls(); };
+  amount.oninput = () => { FaceState.patternAlpha = amount.valueAsNumber / 100; updatePrintControls(); };
+  density.oninput = () => { FaceState.patternScale = density.valueAsNumber; updatePrintControls(); };
+  document.getElementById('resetJellyPrint').onclick = () => {
+    Object.assign(FaceState, printDefaults);
+    updatePrintControls();
+    refreshExpressionThumbs();
+  };
   expressionGridEl = document.getElementById('expressionGrid');
   eyeStyleSelect = document.getElementById('eyeStyleSelect');
   mouthStyleSelect = document.getElementById('mouthStyleSelect');
@@ -5151,6 +5171,26 @@ function initExpressionUI() {
   bindFaceColor('colorFaceTongue', 'tongueColor');
   bindFaceColor('colorFaceHeteroR', 'heteroRight');
 
+  document.getElementById('randomEyeColor').onclick = () => {
+    ensureGeneratedFace();
+    const hue = Math.random() * 360;
+    const saturation = 48 + Math.random() * 30;
+    const lightness = 29 + Math.random() * 17;
+    FaceState.eyeColor = hslHex(hue, saturation, lightness);
+    if (FaceState.heteroOn) {
+      // Separate hues by at least 90 degrees but match their brightness.
+      FaceState.heteroRight = hslHex(hue + 90 + Math.random() * 180,
+        saturation + Math.random() * 10 - 5, lightness + Math.random() * 8 - 4);
+    } else if ((FaceState.eyeStyle || getFacePreset().eyes) === 'hetero') {
+      // This preset explicitly paints the second colour even with the switch off.
+      FaceState.heteroRight = FaceState.eyeColor;
+    }
+    document.getElementById('colorFaceEye').value = FaceState.eyeColor;
+    document.getElementById('colorFaceHeteroR').value = FaceState.heteroRight;
+    redrawFace({ blink: FaceState.blinkValue, settle: false });
+    refreshExpressionThumbs();
+    refreshFaceUI();
+  };
   const heteroToggle = document.getElementById('toggleHetero');
   if (heteroToggle) heteroToggle.addEventListener('change', (e) => {
     ensureGeneratedFace();
@@ -5948,7 +5988,9 @@ function expressionMoodNow() {
   const eyeShock = /^(wide|wideAngry|wideSad|wideCry|ring)$/.test(eye);
   const eyeSad = /^(teary|sadInk|droopy|cryArc|wideSad|wideCry)$/.test(eye);
   const mouthHappy = /^(smile|open|openTongue|teeth)$/.test(mouth);
-  if ((eyeShock || eyeSad) && mouthHappy) return 'fun'; // 惊讶/难过眼 + 笑嘴 = 勉强 / 尴尬
+  if (eyeSad && /^(angry|oneAngry)$/.test(brow)) return 'angry';
+  if (eyeSad && (fx.has('tears') || /^(sad|sadOne)$/.test(brow) || eye === 'wideCry')) return 'sad';
+  if (eyeShock && mouthHappy) return 'shock';
   if (/^(heart|hetero)$/.test(eye) && !/^(sad|sadOne|angry|oneAngry)$/.test(brow)) return 'love';
   if (/^(angry|oneAngry)$/.test(brow) && !mouthHappy && !/^(tongue|blep|smirk|puff)$/.test(mouth) && !eyeSad && !eyeShock) return 'angry';
   if (/^(sad|sadOne)$/.test(brow) && !mouthHappy && !eyeShock && /^(soft|half|dot|up|side|blank|flat)$/.test(eye)) return 'sad';
@@ -6046,6 +6088,8 @@ function expressionFlavorNow() {
 
 /** 当前表情属于哪个情绪大类：优先按当前五官搭配，其次才退回预设分类 / 预设 id */
 function speechCategoryNow() {
+  const exact = activePresetNow();
+  if (exact && facePartsMatchPresetNow(exact) && SPEECH_CATEGORIES.includes(exact.cat)) return exact.cat;
   const mood = expressionMoodNow();
   if (mood && SPEECH_CATEGORIES.indexOf(mood) >= 0) return mood;
   const preset = activePresetNow() || {};
@@ -6064,7 +6108,7 @@ function speechCategoryNow() {
 
 /** 挑一句台词（同一条在最近 8 句里不会被重复） */
 function pickSpeechLine(cat, kind, context = null) {
-  const presetId = String((activePresetNow() || {}).id || '');
+  const presetId = matchingSpeechFace(cat);
   const base = kind === 'window' ? windowReactionPool(currentLang, cat, context?.style) : kind === 'arrival' ? arrivalGreetingPool(currentLang) : speechPool(currentLang, cat, kind);
   const pool = kind === 'arrival' || kind === 'window' ? base : [...(base || []), ...extraSpeechPool(currentLang, cat, kind, presetId)];
   if (!pool || !pool.length) return null;
@@ -6246,9 +6290,9 @@ const KAOMOJI_BY_FACE = {
   shy:        ['(⁄ ⁄•⁄ω⁄•⁄ ⁄)', '(*/ω＼*)', '(๑•́ ₃ •̀๑)', '⸝⸝ᐢ. .ᐢ⸝⸝', '˶’ᵕ’˶', 'ƪ(˘⌣˘)ʃ'],
   sad:        ['(｡•́︿•̀｡)', '(｡╯︵╰｡)', '(｡•́︿•̀｡)', '(´-ω-`)', '(｡•́ ₃ •̀｡)', '˃̶͈̀﹏˂̶͈́'],
   cry:        ['(╥﹏╥)', '(இ﹏இ)', '(｡╯︵╰｡)', '｡ﾟ(ﾟ´ω`ﾟ)ﾟ｡', '(｡•́︿•̀｡)ゞ'],
-  angry:      ['(๑•̀ᴗ•́๑)', '(｡•̀﹏•́｡)♨', '(￣^￣)', '˃̶͈̀ε ˂̶ ͈', '(๑•̀-•́๑)♨'],
+  angry: ["(｀へ´)", "(｡•̀﹏•́｡)♨", "(＃￣ω￣)", "(๑•̀-•́๑)♨", "ヽ(｀Д´)ﾉ"],
   squeeze:    ['(＞﹏＜)', '(๑•́ω•̀๑)', '⸝⸝⸝ ╸▵╺⸝⸝⸝', '(＞人＜;)', '(＞﹏＜)♡'],
-  puff:       ['(๑•ᴗ•๑)♡', '( ˘ω˘ )', 'ᗜoᗜ', '๐•ᴗ•๐', '꒪¯꒳¯꒪'],
+  puff: ["(｡•ˇ₃ˇ•｡)", "(￣ε￣)", "(๑•̀ ₃ •́๑)"],
   surprised:  ['(๑°o°๑)', '(ﾟoﾟ)', '⦁o⦁', '(・o・)', '՞•･•՞'],
   scared:     ['(｡•́︿•̀｡)', '(｡>﹏<｡)', '╸▵╺', '˶⦁ ༝ ⦁˶', '(｡•́︿•̀｡)'],
   sleepy:     ['( ˘ω˘ ) zzZ', '(－ω－)', 'ᴗ.ᴗᶻ', '( ˘ω˘ )〜', '⌯･˕･⌯ಣ'],
@@ -6257,14 +6301,14 @@ const KAOMOJI_BY_FACE = {
   bubble:     ['(◍•ᴗ•◍)', '(｡•ᴗ•｡)♡', '๐•ᴗ•๐', '⦁o⦁', '⌯⁍̴̛ᴗ⁍̴̛⌯'],
   smug:       ['(￣▽￣)ゞ', '(￣ω￣)', '(⌯^o^⌯)', 'ᗜ - ᗜ', '(￣▽￣)☆'],
   blank:      ['(・_・)', '(´･_･`)', '- ˕ -', 'ㅍ_ㅍ', '⦁֊⦁'],
-  curious:    ['(・∀・)?', '(๑•́ ₃ •̀๑)?', '՞⩌⌯⩌՞', '(・_・)?', '⦁ . ⦁'],
-  blep:       ['(｡>ᴗ<｡)〜☆', '(๑>ᴗ<๑)ﾉ', '˶ᵔ ᵕ ᵔ˶♡', '꒰⑉･-･⑉ა', '(｡>ᴗ<｡)〜♡'],
+  curious: ["(・ω・)?", "(・_・)?", "(｡•ᴗ•｡)?"],
+  blep: ["(・ڡ・)", "(๑>؂<๑)", "(≧ڡ≦)"],
   gentle:     ['(｡･ω･｡)ﾉ♡', '( ˘⌣˘)♡', '₍ᐢ..ᐢ₎ᐝ', '˶ᵔ ᵕ ᵔ˶', 'ʃ♡ƪ'],
   dizzy:      ['(@_@)', '(◎_◎)', '⌯o-o⌯', '꒪¯꒳¯꒪', '(×_×)♨'],
   dejected:   ['(｡•́︿•̀｡)', '(´-ω-`)', '(｡╯︵╰｡)', '(｡•́︿•̀｡)', '- ˕ -'],
-  flustered:  ['(๑•̀﹏•́๑)', '(⁄ ⁄•⁄ω⁄•⁄ ⁄)', '˶’ᵕ’˶', '⁃̀ ̫ ⁃́', '⌯⁍̴̛ᴗ⁍̴̛⌯'],
-  temper:     ['(๑•̀ᴗ•́๑)♨', '(￣^￣)', '˃̶͈̀ε ˂̶ ͈', '⊙ ɷ ⊙', '(｡•̀﹏•́｡)'],
-  tongue:     ['(｡>ᴗ<｡)〜☆', '(๑•̀ᴗ-)〜♡', '૮>ᴗ<ა', '૮ ˶ᵔ ᵕ ᵔ˶ ა〜', '(｡>ᴗ<｡)〜'],
+  flustered: ["(⁄ ⁄>﹏<⁄ ⁄)♨", "(＃｀へ´)", "(｡•̀﹏•́｡)♨"],
+  temper: ["(╬｀ε´)", "(＃｀д´)", "(｀へ´)"],
+  tongue: ["(๑´ڡ`๑)", "(・ڡ・)", "(๑>؂<๑)"],
   hetero:     ['(◕‿◕)♡', '(｡•ᴗ•｡)♡', '˶⦁ ༝ ⦁˶', '⌯⁍̴̛ᴗ⁍̴̛⌯', '(◍•ᴗ•◍)'],
   tehepero:   ['(ﾉ´ヮ`)ﾉ', '(｡>ᴗ<｡)〜♡', '૮>ᴗ<ა', '꒰⑉･-･⑉ა', '(๑>ᴗ<๑)〜☆'],
   shock:      ['(⊙o⊙)', '(๑°o°๑)', '⦁o⦁', '(ﾟoﾟ)', '⦁ . ⦁ .ᐟ'],
@@ -6280,14 +6324,14 @@ const KAOMOJI_BY_FACE = {
   chuckle:    ['( ´ ▽ ` )♪', '(￣▽￣)♪', '˶ᵔ ᵕ ᵔ˶♪', "⌯'ㅅ'⌯♪", '(｡>ᴗ<｡)♪'],
   meow:       ['(=^･ω･^=)', '(ΦωΦ)♡', 'ฅ՞••՞ฅ', 'ʚ •͈˽•͈ ɞ', '(=^･ω･^=)♡'],
   blink:      ['(｡•̀ᴗ-)✧', '⌯˃~˂⌯', '(｡>ᴗ<｡)✧', 'ᐝ(◍•ᴗ•◍)', '(◍•ᴗ•◍)✧'],
-  sulk:       ['(￣^￣)', '(๑•̀-•́๑)♨', '⁃̀ ̫ ⁃́', '˶⦁ ༝ ⦁˶', '(｡•́︿•̀｡)'],
-  rage:       ['(╬ Ò﹏Ó)', '(｡•̀﹏•́｡)♨', '˃̶͈̀ε ˂̶ ͈♨', '⊙ ɷ ⊙', '(๑•̀ᴗ•́๑)♨'],
+  sulk: ["(￣^￣)", "(｀ε´)", "(｡•ˇ‸ˇ•｡)"],
+  rage: ["(╬ Ò﹏Ó)", "(╬ಠ益ಠ)", "ヽ(｀Д´)ﾉ"],
   melt:       ['(﹏﹏)', '(´-ω-`)♡', '(｡•́︿•̀｡)', '- ˕ - ♡', '(｡•́︿•̀｡)〜'],
   sob:        ['(╥﹏╥)', '(｡╯︵╰｡)', '(இ﹏இ)', '｡ﾟ(ﾟ´ω`ﾟ)ﾟ｡', '(╥﹏╥)ゞ'],
   smitten:    ['(♡ω♡)', '(♡˙︶˙♡)', 'ʚ •͈˽•͈ ɞ', '˶՞ ɞ̴.ɞ̴՞˶', '(づ｡◕‿‿◕｡)づ'],
   dumbfounded:['(・o・)', '(⊙□⊙)', '⦁ . ⦁', '(ﾟoﾟ)', '(・o・)!!'],
   gasp:       ['(ﾟoﾟ)', '(๑°o°๑)', '⦁o⦁ .ᐟ', '(・o・)!!', '⦁ . ⦁'],
-  panic:      ['(＞﹏＜)', '(｡>﹏<｡)', '⸝⸝⸝ ╸▵╺⸝⸝⸝', '˃̶͈̀◡˂̶͈́', '(＞﹏＜)ゞ'],
+  panic: ["(ﾟДﾟ;)", "Σ(°△°|||)", "(＞﹏＜;)"],
   tease:      ['(｡>ᴗ<｡)〜☆', '⌯˃~˂⌯', '˶ᵔ ᵕ ᵔ˶〜', '૮>ᴗ<ა〜', '(｡•̀ᴗ-)〜♡'],
   yawn:       ['(－ω－) zzZ', '( ˘ω˘ )〜', 'ᴗ.ᴗᶻ', '⌯･˕･⌯ಣ', '(－ω－)〜'],
   oops:       ['(￣▽￣;)', '(・_・)', '(＞人＜;)', '˶’ᵕ’ᵕ˶', '(￣ω￣;)'],
@@ -6295,12 +6339,12 @@ const KAOMOJI_BY_FACE = {
 };
 // 没写专属条目的表情（例如自建的组合脸）退回情绪大类
 const KAOMOJI_BY_CAT = {
-  basic: ['(｡･ω･｡)ﾉ♡', '( ˘ω˘ )', "⌯'ㅅ'⌯", '˶ᵔ ᵕ ᵔ˶', '(´｡• ᵕ •｡`)', '(๑•ᴗ•๑)'],
+  basic: ["(・ω・)", "(｡･ω･｡)", "( ˙꒳˙ )", "(｡･_･｡)"],
   happy: ['(๑>ᴗ<๑)', '(≧◡≦)✧', '૮ ˶ᵔ ᵕ ᵔ˶ ა', '(◍•ᴗ•◍)♡', '⸜(｡˃ ᵕ ˂ )⸝♡', '⁺◟( • ω • )◞⁺'],
   fun:   ['(ﾉ´ヮ`)ﾉ', '(๑>◡<๑)', '⌯˃~˂⌯', '૮>ᴗ<ა', '(｡•̀ᴗ-)✧', 'ᐝ(◍•ᴗ•◍)'],
   love:  ['(♡˙︶˙♡)', '(づ｡◕‿‿◕｡)づ', 'ʚ •͈˽•͈ ɞ', '(♡ω♡)', '˶՞ ɞ̴.ɞ̴՞˶', '૮ ˘ ᵕ ˘ ა♡'],
   sad:   ['(｡•́︿•̀｡)', '(｡╯︵╰｡)', '(｡•́︿•̀｡)', '(╥﹏╥)', '(´-ω-`)', '(இ﹏இ)'],
-  angry: ['(๑•̀ᴗ•́๑)', '(｡•̀﹏•́｡)♨', '(￣^￣)', '˃̶͈̀ε ˂̶ ͈', '(๑•̀-•́๑)♨', '⊙ ɷ ⊙'],
+  angry: ["(｀へ´)", "(｡•̀﹏•́｡)♨", "(＃￣ω￣)", "(๑•̀-•́๑)♨", "ヽ(｀Д´)ﾉ"],
   shock: ['(๑°o°๑)', '(⊙o⊙)', '⦁o⦁', '(ﾟoﾟ)', '(・o・)', '⦁ . ⦁ .ᐟ'],
 };
 // 所有颜文字摊平成一个集合：导出截图时要认出句子末尾那张脸，避免折行时把它劈开
@@ -6311,6 +6355,24 @@ const KAOMOJI_ALL = [...new Set([
   ...Object.values(EXTRA_KAOMOJI_BY_CAT).flat(),
   ...ARRIVAL_KAOMOJI,
 ])];
+
+// Only use preset-specific lines and faces while the visible expression matches.
+function matchingSpeechFace(cat) {
+  const p = activePresetNow();
+  return p && p.cat === cat && facePartsMatchPresetNow(p) ? p.id : '';
+}
+function chooseKaomoji(cat, picked, last) {
+  if (typeof picked !== 'string' && picked.kaomoji) return picked.kaomoji;
+  const id = matchingSpeechFace(cat);
+  const specific = [...(KAOMOJI_BY_FACE[id] || []), ...(EXTRA_KAOMOJI_BY_FACE[id] || [])];
+  const group = KAOMOJI_BY_CAT[cat] ? cat : 'basic';
+  const general = [...KAOMOJI_BY_CAT[group], ...(EXTRA_KAOMOJI_BY_CAT[group] || [])];
+  const broad = ['happy','laugh','beam','grin','love','smitten','angry','rage','temper','sad','cry','sob','surprised','shock','gasp','tease'];
+  const pool = !specific.length ? general : broad.includes(id) ? [...specific, ...general] : specific;
+  const fresh = pool.filter(k => k !== last);
+  const choices = fresh.length ? fresh : pool;
+  return choices[Math.floor(Math.random() * choices.length)];
+}
 
 /** 台词是纯文本（含颜文字），塞进 innerHTML 前只转义 HTML 特殊字符 */
 function escapeSpeechText(s) {
@@ -6347,21 +6409,7 @@ function sayLine(kind, force = false, context = null) {
   // 就会看到「缩一下 → 弹回来」，等于给换台词这件事一个交代。
   // 首次出现不加 bump：那时气泡本来就在从 0.86 放大到 1，再叠一次会抖。
   const wasShown = speechBubbleEl.classList.contains('show');
-  // 表在文件上方（KAOMOJI_BY_FACE / KAOMOJI_BY_CAT），这里只做「按脸取池子」
-  const kaomojiByFace = KAOMOJI_BY_FACE, kaomojiByCat = KAOMOJI_BY_CAT;
-  const faceNow = activePresetNow() || {};
-  const faceIdNow = facePartsMatchPresetNow(faceNow) ? String(faceNow.id || '') : '';
-  const facePool = faceIdNow
-    ? [...(kaomojiByFace[faceIdNow] || []), ...(EXTRA_KAOMOJI_BY_FACE[faceIdNow] || [])]
-    : [];
-  const faces = facePool.length
-    ? facePool
-    : [...(kaomojiByCat[cat] || []), ...(EXTRA_KAOMOJI_BY_CAT[cat] || []), ...(kaomojiByCat.basic || [])];
-  let face = typeof picked === 'string' ? faces[Math.floor(Math.random() * faces.length)] : picked.kaomoji;
-  // 普通台词避免连续同脸；入场问候保留预先配好的颜文字。
-  if (typeof picked === 'string' && faces.length > 1 && face === speechState.lastKaomoji) {
-    face = faces[(faces.indexOf(face) + 1) % faces.length];
-  }
+  const face = chooseKaomoji(cat, picked, speechState.lastKaomoji);
   speechState.lastKaomoji = face;
   // 颜文字用 nowrap 的 span 包起来：气泡变窄时整张脸一起挪到下一行，
   // 不会被折成「（づ。」+「 (◕‿◕)づ」两半。

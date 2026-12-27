@@ -201,6 +201,25 @@ html, body {
   overflow: hidden;
 }
 
+body.intro-pending :is(#ui, #mobileMenuBtn, #mobileBackdrop) { display: none !important; }
+
+@media (width > 1024px) and (prefers-reduced-motion: no-preference) {
+  .intro-reveal #ui { animation: reveal-sidebar .52s cubic-bezier(.22,.75,.24,1); }
+  /* Crop both sides evenly while the sidebar slides in. Resize the GPU buffer only once. */
+  .intro-reveal #threeContainer canvas { position: absolute; left: 50%; translate: -50% 0; }
+}
+@keyframes reveal-sidebar {
+  from { margin-left: -322px; opacity: 0; }
+  to { margin-left: 0; opacity: 1; }
+}
+@media (max-width: 1024px) and (prefers-reduced-motion: no-preference) {
+  .intro-reveal #mobileMenuBtn { animation: reveal-menu .42s ease-out; }
+}
+@keyframes reveal-menu {
+  from { opacity: 0; translate: 0 8px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
 #ui {
   width: 310px;
   flex: 0 0 310px;
@@ -898,6 +917,9 @@ select {
   gap: 5px;
 }
 
+:is(#accessoryGrid, #effectGrid) { grid-template-columns: repeat(4, minmax(0,1fr)); }
+:is(#accessoryGrid, #effectGrid) canvas { width: min(44px, 100%); height: auto; pointer-events: none; }
+:is(#accessoryGrid, #effectGrid) span { white-space: normal; overflow-wrap: anywhere; line-height: 1.25; }
 .expr-chip-mini {
   padding: 5px 2px 6px;
   border-radius: 9px;
@@ -2016,9 +2038,8 @@ select {
 }
 .filling-opt span {
   min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .filling-opt input {
   flex: 0 0 auto;

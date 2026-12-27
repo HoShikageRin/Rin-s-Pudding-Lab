@@ -892,8 +892,8 @@ function drawCatMouth(ctx, o, style) {
       if (!small) icingDot(ctx, 0, h, 1.93, 1.34, o.tongue, -.08, .38);
     } else if (style === 'puppyPant' || style === 'blep') {
       const puppy = style === 'puppyPant';
-      if (!puppy) ctx.translate(1.07, 0);
-      const w = puppy ? 1.53 : 1.12, h = puppy ? 4.38 : 3.02;
+      if (!puppy) ctx.translate(.68, 0);
+      const w = puppy ? 1.53 : .96, h = puppy ? 4.38 : 2.26;
       ctx.beginPath(); ctx.moveTo(-w, 0); ctx.lineTo(w, 0);
       ctx.bezierCurveTo(w, h*.79, w*.88, h, 0, h);
       ctx.bezierCurveTo(-w*.88, h, -w, h*.79, -w, 0);
@@ -912,11 +912,16 @@ function drawCatMouth(ctx, o, style) {
       if (fox) roundRectPath(ctx, 1.28, -.1, 1.32, h+.1, .65);
       else roundRectPath(ctx, -1.31, -.1, 2.62, h+.1, .64);
       ctx.fillStyle = '#fffaf6'; withReliefTag(.92, false, () => ctx.fill());
-      ctx.strokeStyle = withAlpha(o.mouth, .65); ctx.lineWidth = .29;
-      withReliefTag(.2, false, () => ctx.stroke());
+      // Enamel stands proud of the lip. Its rim slopes down; only the split is cut in.
+      ctx.strokeStyle = fox ? withAlpha(o.mouth, .65) : shade(o.mouth, -.23);
+      ctx.lineWidth = fox ? .29 : .36;
+      withReliefTag(fox ? .2 : .48, false, () => ctx.stroke());
       if (!fox) {
-        ctx.beginPath(); ctx.moveTo(0, 1.10); ctx.lineTo(0, h-.25);
-        withReliefTag(.2, false, () => ctx.stroke());
+        ctx.save(); ctx.clip();
+        ctx.beginPath(); ctx.moveTo(0, top + 1.02); ctx.lineTo(0, h - .13);
+        ctx.lineWidth = .23; ctx.strokeStyle = withAlpha(shade(o.mouth, -.31), .84);
+        withReliefTag(.33, false, () => ctx.stroke());
+        ctx.restore();
       }
     }
     ctx.restore();
@@ -1108,13 +1113,37 @@ function drawSketchPupil(ctx, o, rx, ry, style) {
   };
   const trace = path => line(.94,.42,path);
   if (style==='pupInk' && left) {
-    trace(()=>ctx.ellipse(0,.15,2.24,1.94,0,0,TAU));
-    for(const s of [-1,1]) { dot(s*2.43,-.37,.75,1.53,s*.42);dot(s*.9,-.1,.26); }
-    dot(0,.67,.48,.33);
+    // A broad forehead and low cheeks framed by two hanging ears.
+    trace(()=>{
+      ctx.moveTo(-1.86,-1.4);
+      ctx.bezierCurveTo(-1.09,-2.47,1.09,-2.47,1.86,-1.4);
+      ctx.moveTo(-2.42,.61);
+      ctx.bezierCurveTo(-2.32,2.86,2.32,2.86,2.42,.61);
+    });
+    for(const s of [-1,1]) {
+      ctx.beginPath();
+      ctx.moveTo(s*1.62,-1.43);
+      ctx.bezierCurveTo(s*2.67,-2.46,s*3.55,-.61,s*3.61,.57);
+      ctx.bezierCurveTo(s*3.69,1.79,s*2.13,1.81,s*2.1,.62);
+      ctx.quadraticCurveTo(s*2.06,-.63,s*1.62,-1.43);
+      ctx.fill();
+      dot(s*1.03,-.28,.27,.36);
+    }
+    dot(0,.19,.46,.3);
+    line(.94,.26,()=>{
+      ctx.moveTo(-.86,.8); ctx.quadraticCurveTo(-.4,1.33,0,.44);
+      ctx.quadraticCurveTo(.4,1.33,.86,.8);
+    });
   } else if (style==='pupInk') {
-    ctx.save();ctx.rotate(-.52);
-    trace(()=>{ctx.moveTo(-2,0);ctx.lineTo(2,0);});
-    for(const s of [-1,1]) for(const y of [-.52,.52]) dot(s*2.05,y,.77);
+    // One continuous biscuit silhouette, with a notch between each pair of lobes.
+    ctx.save(); ctx.rotate(-.47); ctx.globalAlpha=.94;
+    ctx.beginPath(); ctx.moveTo(-1.64,-.64);
+    for(const s of [1,-1]) {
+      ctx.lineTo(s*1.64,-s*.64);
+      ctx.bezierCurveTo(s*1.83,-s*2.18,s*4.08,-s*1.17,s*3.02,0);
+      ctx.bezierCurveTo(s*4.08,s*1.17,s*1.83,s*2.18,s*1.64,s*.64);
+    }
+    ctx.closePath(); ctx.fill();
     ctx.restore(); heart(2.66,1.54,1.03);
   } else if (style==='beeInk' && left) {
     trace(()=>ctx.ellipse(0,.62,2.22,1.39,0,0,TAU));
@@ -1484,15 +1513,15 @@ function drawWideRingWrinkle(ctx, o) {
   ctx.strokeStyle = withAlpha(o.eye, 0.95);
   ctx.shadowColor = withAlpha(o.eye, 0.15);
   ctx.shadowBlur = 0.6;
-  // 长弧：半径约 1.15×外径，从 25° 扫到 45°（局部 +x = 眼尾外侧，y 向下）
-  ctx.lineWidth = Math.max(0.33, o.rx * 0.047);
+  // 长弧：半径约 1.13×外径，从 25° 扫到 45°（局部 +x = 眼尾外侧，y 向下）
+  ctx.lineWidth = Math.max(0.46, o.rx * 0.065);
   ctx.beginPath();
-  ctx.arc(0, 0, outer * 1.15, 25 * Math.PI / 180, 45 * Math.PI / 180);
+  ctx.arc(0, 0, outer * 1.13, 25 * Math.PI / 180, 45 * Math.PI / 180);
   ctx.stroke();
-  // 短划：半径约 1.27×外径，从 41° 到 49°
-  ctx.lineWidth = Math.max(0.28, o.rx * 0.04);
+  // 短划：半径约 1.26×外径，从 41° 到 49°
+  ctx.lineWidth = Math.max(0.39, o.rx * 0.055);
   ctx.beginPath();
-  ctx.arc(0, 0, outer * 1.27, 41 * Math.PI / 180, 49 * Math.PI / 180);
+  ctx.arc(0, 0, outer * 1.26, 41 * Math.PI / 180, 49 * Math.PI / 180);
   ctx.stroke();
   ctx.restore();
 }
@@ -2311,64 +2340,70 @@ export const MOUTH_STYLES = [
   { id: 'crookedLip', names: names('歪嘴笑', '歪嘴笑', 'Lopsided Smile'), cat: 'fun' },
 ];
 
-function openMouthFill(ctx, w, h, color) {
-  ctx.beginPath();
-  ctx.moveTo(-w, 0);
-  ctx.quadraticCurveTo(-w * 0.9, h * 1.25, 0, h);
-  ctx.quadraticCurveTo(w * 0.9, h * 1.25, w, 0);
-  ctx.quadraticCurveTo(0, -h * 0.3, -w, 0);
-  ctx.closePath();
-  ctx.fillStyle = color;
-  ctx.shadowColor = withAlpha(color, 0.5);
-  ctx.shadowBlur = 1.4;
-  withReliefTag(0.06, false, () => ctx.fill());
-  ctx.shadowBlur = 0;
-}
-
-function mouthCavityPath(ctx, w, h) {
-  ctx.beginPath();
-  ctx.moveTo(-w, 0);
-  ctx.quadraticCurveTo(-w * 0.9, h * 1.25, 0, h);
-  ctx.quadraticCurveTo(w * 0.9, h * 1.25, w, 0);
-  ctx.quadraticCurveTo(0, -h * 0.3, -w, 0);
-  ctx.closePath();
-}
-
-function drawOpenMouth(ctx, o, w, h, withTongue, rnd) {
-  const inner = shade(o.mouth, -0.34);
-  openMouthFill(ctx, w, h, inner);
-  if (withTongue) {
-    // 舌头在嘴腔里面，裁掉伸出嘴外的部分，图层关系才正常
-    ctx.save();
-    mouthCavityPath(ctx, w, h);
-    ctx.clip();
-    tongueShape(ctx, o, 0, h * 0.66, w * 0.66, h * 0.52, rnd || o.rnd);
-    ctx.restore();
+function drawSoftMouth(ctx, o, style) {
+  ctx.lineCap = ctx.lineJoin = 'round';
+  const tongue = o.tongue;
+  const wide = style === 'openTongue';
+  if (style === 'smile' || style === 'tongue') {
+    if (style === 'tongue') {
+      // A short, centred tip tucked behind a relaxed lip.
+      ctx.beginPath(); ctx.moveTo(-1.12, .68);
+      ctx.bezierCurveTo(-1.12, 2.78, 1.12, 2.78, 1.12, .68);
+      ctx.closePath(); ctx.fillStyle = tongue;
+      withReliefTag(.78, false, () => ctx.fill());
+      ctx.strokeStyle = shade(tongue, -.18); ctx.lineWidth = .32;
+      withReliefTag(.55, false, () => ctx.stroke());
+      iconStroke(ctx, () => {
+        ctx.moveTo(-2.84, .06); ctx.bezierCurveTo(-1.68, 1.04, 1.68, 1.04, 2.84, .06);
+      }, o.mouth, .91, 1, .18);
+      return;
+    }
+    iconStroke(ctx, () => {
+      ctx.moveTo(-3.52, -.53);
+      ctx.bezierCurveTo(-2.42, 2.13, 2.42, 2.13, 3.52, -.53);
+    }, o.mouth, 1.24, 1, .18);
+    return;
   }
-  // 上唇一线浅色（画在舌头之上，才像嘴唇包住）
-  ctx.beginPath();
-  ctx.moveTo(-w * 0.9, 0.4);
-  ctx.quadraticCurveTo(0, -h * 0.16, w * 0.9, 0.4);
-  ctx.strokeStyle = withAlpha(shade(o.mouth, 0.75), 0.6);
-  ctx.lineWidth = 0.7;
-  withReliefTag(0.15, false, () => ctx.stroke());
-}
 
-/** 舌头：单独一个颜色（默认比嘴巴深），下缘一点浅色，不画竖舌沟 */
-function tongueShape(ctx, o, x, y, rx, ry, rnd) {
-  const col = o.tongue || DEFAULT_FACE_STATE.tongueColor;
-  ctx.save();
-  organicPath(ctx, x, y, rx, ry, rnd, 0.07, 20);
-  ctx.fillStyle = col;
-  ctx.shadowColor = withAlpha(col, 0.35);
-  ctx.shadowBlur = 1.1;
-  withReliefTag(0.85, false, () => ctx.fill());
-  ctx.shadowBlur = 0;
-  ctx.beginPath();
-  ctx.ellipse(x, y + ry * 0.30, rx * 0.72, ry * 0.42, 0, 0, Math.PI);
-  ctx.fillStyle = withAlpha(shade(col, 0.42), 0.35);
-  withReliefTag(0.9, false, () => ctx.fill());
+  const tiny = style === 'tinyO';
+  const rim = () => {
+    if (tiny) {
+      ctx.moveTo(-1.66, .72);
+      ctx.bezierCurveTo(-1.66, -1.1, 1.66, -1.1, 1.66, .72);
+      ctx.bezierCurveTo(1.66, 2.99, -1.66, 2.99, -1.66, .72);
+    } else {
+      // Softly upturned corners and a continuous bowl-shaped lower lip.
+      const h = wide ? 4.1 : 3.38;
+      ctx.moveTo(-3.33, -1.04);
+      ctx.bezierCurveTo(-1.28, -.58, 1.28, -.58, 3.33, -1.04);
+      ctx.bezierCurveTo(5.12, -1.44, 3.88, h, 0, h);
+      ctx.bezierCurveTo(-3.88, h, -5.12, -1.44, -3.33, -1.04);
+    }
+    ctx.closePath();
+  };
+  ctx.beginPath(); rim();
+  ctx.fillStyle = shade(o.mouth, -.46);
+  withReliefTag(.06, false, () => ctx.fill());
+  ctx.save(); ctx.clip();
+  if (!wide) {
+    icingDot(ctx, 0, tiny ? 2.48 : 3.83, tiny ? 1.56 : 3.6,
+      tiny ? .98 : 1.76, shade(o.mouth, .13), 0, .31);
+  }
   ctx.restore();
+  iconStroke(ctx, rim, shade(o.mouth, -.12), tiny ? .51 : .76, 1, .22);
+  if (wide) {
+    // Draw across the bottom rim so the tongue visibly sticks out.
+    ctx.beginPath(); ctx.moveTo(-2.05, 2.64);
+    ctx.bezierCurveTo(-2.05, .37, 2.05, .37, 2.05, 2.64);
+    ctx.bezierCurveTo(2.05, 6.68, -2.05, 6.68, -2.05, 2.64);
+    ctx.fillStyle = tongue;
+    withReliefTag(.87, false, () => ctx.fill());
+    ctx.strokeStyle = shade(tongue, -.27); ctx.lineWidth = .45;
+    withReliefTag(.49, false, () => ctx.stroke());
+    iconStroke(ctx, () => {
+      ctx.moveTo(0, 1.28); ctx.quadraticCurveTo(-.13, 2.09, 0, 2.94);
+    }, shade(tongue, -.32), .36, .76, .56);
+  }
 }
 
 function sweetMouth(ctx, o, style) {
@@ -2527,75 +2562,32 @@ function drawMouthByStyle(ctx, o, style) {
       drawCatMouth(ctx, o, style); break;
     case 'fangSmile': case 'bunnyTooth': case 'bean': case 'whistle':
       mouthKawaii(ctx, o, style); break;
-    case 'v': {
-      // 小 v 嘴：一个真正的小写 v —— 两侧高中低落，尖端朝下
-      chalk(ctx, [{ x: -2.3, y: 0.15 }, { x: 0, y: 1.65 }, { x: 2.3, y: 0.15 }], 1.3, o.mouth, rnd, { jitter: 0.2, blur: 1.1, taper: 0.35 });
+    case 'v': case 'caret': {
+      // Keep the short sides, but soften the bend into a rounded tip.
+      if (style === 'caret') { ctx.translate(0, 1.55); ctx.scale(1, -1); }
+      ctx.lineCap = 'round';
+      iconStroke(ctx, () => {
+        ctx.moveTo(-2.35, -0.12);
+        ctx.bezierCurveTo(-1.22, 0.62, -0.92, 1.67, 0, 1.67);
+        ctx.bezierCurveTo(0.92, 1.67, 1.22, 0.62, 2.35, -0.12);
+      }, o.mouth, 1.27);
       break;
     }
-    case 'smile': {
-      chalk(ctx, quadPts({ x: -3.8, y: -0.5 }, { x: 0, y: 2.2 }, { x: 3.8, y: -0.5 }, 10), 1.4, o.mouth, rnd, { jitter: 0.25, blur: 1.2 });
-      break;
-    }
-    case 'open': drawOpenMouth(ctx, o, 4.2, 3.4, false); break;
-    case 'openTongue': drawOpenMouth(ctx, o, 4.2, 3.6, true, rnd); break;
-    case 'tongue': {
-      // 吐舌：下唇一弯 + 舌头从嘴缝里垂出来（舌头在下，嘴线在上）
-      const w = 2.9, h = 1.5;
-      openMouthFill(ctx, w, h, shade(o.mouth, -0.36));
-      // 舌头：从嘴缝下缘往外伸
-      tongueShape(ctx, o, 0, h + 0.35, 1.35, 1.55, rnd);
-      // 嘴缝（画在舌头上，舌头才像从嘴里伸出来）
-      ctx.save();
-      ctx.strokeStyle = withAlpha(shade(o.mouth, -0.28), 0.85);
-      ctx.lineWidth = 1.1;
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-w * 0.92, -0.15);
-      ctx.quadraticCurveTo(0, h * 1.05, w * 0.92, -0.15);
-      ctx.stroke();
+    case 'smile': case 'open': case 'openTongue': case 'tongue': case 'tinyO':
+      drawSoftMouth(ctx, o, style); break;
+    case 'o': case 'bigO': {
+      const gasp = style === 'bigO';
+      const w = gasp ? 2.86 : 1.78, h = gasp ? 3.39 : 1.92;
+      ctx.translate(0, gasp ? 1.28 : 0.84);
+      const rim = () => ctx.ellipse(0, 0, w, h, 0, 0, TAU);
+      ctx.beginPath(); rim();
+      ctx.fillStyle = shade(o.mouth, gasp ? -0.36 : -0.22);
+      withReliefTag(0.06, false, () => ctx.fill());
+      ctx.save(); ctx.clip();
+      // A small arc inside the opening, never a detached highlight.
+      icingDot(ctx, 0, h * 1.04, w * 1.04, h * (gasp ? 0.81 : 0.54), shade(o.mouth, 0.45), 0, 0.39);
       ctx.restore();
-      break;
-    }
-    case 'o': {
-      organicPath(ctx, 0, 0.8, 1.8, 2.3, rnd, 0.08);
-      ctx.fillStyle = shade(o.mouth, -0.15);
-      ctx.shadowColor = withAlpha(o.mouth, 0.45);
-      ctx.shadowBlur = 1.2;
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      dot(ctx, -0.6, 0.2, 0.6, '#ffffff', 0.55);
-      break;
-    }
-    case 'bigO': {
-      organicPath(ctx, 0, 1.4, 2.9, 3.5, rnd, 0.08);
-      ctx.fillStyle = shade(o.mouth, -0.28);
-      ctx.shadowColor = withAlpha(o.mouth, 0.45);
-      ctx.shadowBlur = 1.4;
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.beginPath();
-      ctx.ellipse(0, 3.2, 1.5, 1.4, 0, 0, TAU);
-      ctx.fillStyle = shade(o.mouth, 0.4);
-      ctx.fill();
-      break;
-    }
-    case 'tinyO': {
-      // 小张嘴：只有一块柔和的深色（不描唇线），边缘用渐变化开
-      ctx.save();
-      const g = ctx.createRadialGradient(0, 1.15, 0, 0, 1.15, 2.1);
-      g.addColorStop(0, withAlpha(shade(o.mouth, -0.45), 0.96));
-      g.addColorStop(0.72, withAlpha(shade(o.mouth, -0.32), 0.9));
-      g.addColorStop(1, withAlpha(shade(o.mouth, -0.12), 0));
-      ctx.beginPath();
-      ctx.ellipse(0, 1.15, 1.95, 1.95, 0, 0, TAU);
-      ctx.fillStyle = g;
-      ctx.fill();
-      ctx.restore();
-      break;
-    }
-    case 'caret': {
-      // 小 ^ 嘴：惊讶 / 害怕时那种「欸？」的嘴
-      chalk(ctx, quadPts({ x: -2.3, y: 1.3 }, { x: 0, y: -0.9 }, { x: 2.3, y: 1.3 }, 10), 1.35, o.mouth, rnd, { jitter: 0.22, blur: 1.2, taper: 0.3 });
+      iconStroke(ctx, rim, o.mouth, gasp ? 0.78 : 0.64, 1, 0.24);
       break;
     }
     case 'flat': {
@@ -2614,7 +2606,11 @@ function drawMouthByStyle(ctx, o, style) {
       break;
     }
     case 'frown': {
-      chalk(ctx, quadPts({ x: -3.6, y: 1.9 }, { x: 0, y: -1.4 }, { x: 3.6, y: 1.9 }, 10), 1.3, o.mouth, rnd, { jitter: 0.25 });
+      ctx.lineCap = 'round';
+      iconStroke(ctx, () => {
+        ctx.moveTo(-3.58, 1.75);
+        ctx.bezierCurveTo(-2.97, -0.57, 2.97, -0.57, 3.58, 1.75);
+      }, o.mouth, 1.31);
       break;
     }
     case 'puff': {
@@ -2654,7 +2650,11 @@ function drawMouthByStyle(ctx, o, style) {
       break;
     }
     case 'smirk': {
-      chalk(ctx, quadPts({ x: -3.6, y: 1.2 }, { x: 0.6, y: 1.8 }, { x: 4.0, y: -0.9 }, 10), 1.4, o.mouth, rnd, { jitter: 0.25 });
+      ctx.lineCap = 'round';
+      iconStroke(ctx, () => {
+        ctx.moveTo(-3.57, 0.71);
+        ctx.bezierCurveTo(-1.64, 1.57, 2.85, 1.96, 3.43, -0.94);
+      }, o.mouth, 1.32);
       break;
     }
     case 'teeth': {
@@ -4093,6 +4093,184 @@ function sweetFx(ctx, o, sid) {
 
 /* ---------------- 装饰层：小配饰 ---------------- */
 
+// Pocket charms use their own enamel colour rather than recolouring the face palette.
+const pocketPins = [
+  ['kittenPin','奶橘猫','奶橘貓','Tabby','#FFBD76'],
+  ['puppyPin','垂耳汪','垂耳汪','Floppy Pup','#C48861'],
+  ['teddyPin','蜂蜜熊','蜂蜜熊','Honey Bear','#E2A577'],
+  ['pandaPin','糯米熊猫','糯米熊貓','Mochi Panda','#605568'],
+  ['hammyPin','瓜子仓鼠','瓜子倉鼠','Hamster','#F6C48D'],
+  ['foxPin','枫糖狐','楓糖狐','Maple Fox','#FF945F'],
+  ['frogPin','青柠蛙','青檸蛙','Lime Frog','#A6DF95'],
+  ['duckPin','蛋黄鸭','蛋黃鴨','Custard Duck','#FFDA72'],
+  ['penguinPin','冰沙企鹅','冰沙企鵝','Sorbet Penguin','#7AAFD8'],
+  ['sealPin','小海豹','小海豹','Baby Seal','#CBEAF4'],
+  ['axolotlPin','樱花六角龙','櫻花六角龍','Axolotl','#FF90AB'],
+  ['beePin','蜜糖蜂','蜜糖蜂','Honeybee','#FFD76E'],
+  ['pawCharm','棉花糖爪','棉花糖爪','Marshmallow Paw','#FF94AD'],
+  ['flanCharm','焦糖布丁','焦糖布丁','Caramel Flan','#FFDF85'],
+  ['cakeCharm','莓莓纸杯糕','莓莓紙杯糕','Berry Cupcake','#F39BBE'],
+  ['sodaCharm','星冰汽水','星冰汽水','Star Soda','#79DADE'],
+  ['popCharm','双层冰棒','雙層冰棒','Ice Pop','#FF94AC'],
+  ['strawHatCharm','小草帽','小草帽','Straw Hat','#F18AA0'],
+  ['loveCharm','天使爱心','天使愛心','Angel Heart','#FF84A6'],
+  ['rainCharm','彩虹软云','彩虹軟雲','Rainbow Puff','#FA92B3'],
+].map(([id,cn,tw,en,tint])=>({id,names:names(cn,tw,en),tint}));
+const pocketColors = new Map(pocketPins.map(p=>[p.id,p.tint]));
+
+// Isolate one item on its normal rendering layer. Fades should not dominate the crop.
+let thumbnailSource;
+export function drawItemThumbnail(canvas, kind, sid) {
+  const ctx = canvas.getContext('2d');
+  const size = canvas.width;
+  ctx.clearRect(0, 0, size, size);
+  if (kind === 'acc' && pocketColors.has(sid)) {
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.setTransform(size/16, 0, 0, size/16, size/2, size/2 - L.eyeY * size/16);
+    drawPocketPin(ctx, {sid}, 0, 1);
+    ctx.restore();
+    return;
+  }
+  const side = 512;
+  if (!thumbnailSource) {
+    thumbnailSource = document.createElement('canvas');
+    thumbnailSource.width = thumbnailSource.height = side;
+    thumbnailSource.getContext('2d', {willReadFrequently:true});
+  }
+  const fx = kind === 'fx';
+  renderFace(thumbnailSource, {extras: fx ? [sid] : [], accessories: fx ? [] : [sid]},
+    {layer: fx && isBandFx(sid) ? 'band' : 'deco'});
+  const pixels = thumbnailSource.getContext('2d').getImageData(0,0,side,side).data;
+  let left=side, top=side, right=-1, bottom=-1;
+  for (let i=3; i<pixels.length; i+=4) {
+    if (pixels[i] < 8) continue;
+    const x=(i>>2)%side, y=Math.floor((i>>2)/side);
+    left=Math.min(left,x); top=Math.min(top,y);
+    right=Math.max(right,x); bottom=Math.max(bottom,y);
+  }
+  if (right < left) return;
+  const extent = Math.max(right-left+1,bottom-top+1)*1.18;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(thumbnailSource,(left+right+1-extent)/2,(top+bottom+1-extent)/2,extent,extent,0,0,size,size);
+}
+
+function drawPocketPin(ctx, it, cx, scale) {
+  const id=it.sid, color=it.color || pocketColors.get(id);
+  const milk='#FFF9EB', pink='#FF9CB0', gold='#FFBF56', ink=ICON_INK;
+  ctx.save(); ctx.translate(cx,L.eyeY); ctx.scale(scale,scale);
+  const oval=(x,y,w,h,fill,a=0)=>iconShape(ctx,()=>ctx.ellipse(x,y,w,h,a,0,TAU),fill,.49);
+  const dot=(x,y,w,h,fill,a=0)=>icingDot(ctx,x,y,w,h,fill,a);
+  const rect=(x,y,w,h,r,fill)=>iconShape(ctx,()=>roundRectPath(ctx,x,y,w,h,r),fill,.48);
+  const shape=(fill,fn)=>iconShape(ctx,fn,fill,.49);
+  const line=(fn,w=.38,col=ink)=>iconStroke(ctx,fn,col,w,1,.35);
+  const sides=[-1,1];
+  function face(y,mode='smile',gap=2.1){
+    for(const s of sides){
+      dot(s*gap,y,.49,.65,ink); dot(s*gap-.11,y-.22,.14,.14,'#FFFFFF');
+      dot(s*(gap+.87),y+.9,.7,.36,pink);
+    }
+    if(mode==='beak') oval(0,y+.82,1.12,.63,gold);
+    else if(mode==='nose'){
+      dot(0,y+.4,.53,.36,ink);
+      line(()=>{ctx.moveTo(-1,y+1);ctx.quadraticCurveTo(-.5,y+1.65,0,y+.7);ctx.quadraticCurveTo(.5,y+1.65,1,y+1);});
+    } else line(()=>{ctx.moveTo(-.68,y+.55);ctx.quadraticCurveTo(0,y+1.5,.68,y+.55);});
+  }
+  switch(id){
+    case 'kittenPin': case 'foxPin':
+      shape(color,()=>{
+        ctx.moveTo(-5.45,-.8);ctx.quadraticCurveTo(-6,-8,-4,-5.4);ctx.lineTo(-1.9,-3.5);
+        ctx.quadraticCurveTo(0,-4,1.9,-3.5);ctx.lineTo(4,-5.4);ctx.quadraticCurveTo(6,-8,5.45,-.8);
+        ctx.bezierCurveTo(7.8,7,-7.8,7,-5.45,-.8);
+      });
+      for(const s of sides){
+        dot(s*4.3,-3.44,.55,1.08,pink,s*.32);
+        if(id==='foxPin')dot(s*2.2,2,2.97,1.57,milk,-s*.38);
+        else for(const y of [1,2])line(()=>{ctx.moveTo(s*4,y);ctx.lineTo(s*6.3,y+(y-1.5)*.8);},.31);
+      }
+      if(id==='kittenPin')for(const s of [-1,0,1])dot(s*1.03,-2.56,.3,s ? .64 : .95,shade(color,-.32));
+      face(.25,'nose');break;
+    case 'puppyPin':
+      // Floppy ears hang outside the cheeks, with a narrow root and a rounded tip.
+      oval(0,0,5.18,4.65,milk);
+      for(const s of sides){
+        shape(color,()=>{
+          ctx.moveTo(s*3.16,-3.64);
+          ctx.bezierCurveTo(s*5.7,-4.55,s*6.53,-.92,s*6.95,1.31);
+          ctx.bezierCurveTo(s*7.52,4.47,s*3.91,4.36,s*4.04,1.7);
+          ctx.quadraticCurveTo(s*4.49,-1.51,s*3.16,-3.64);
+        });
+        dot(s*5.49,1.88,.44,.78,shade(color,.35),s*.24);
+        dot(s*1.95,-.11,.51,.69,ink); dot(s*1.95-.12,-.34,.15,.15,milk);
+        dot(s*2.82,1,.67,.37,pink);
+      }
+      dot(0,2.04,.66,.86,'#FF8399');
+      dot(0,.6,.74,.52,ink);
+      line(()=>{ctx.moveTo(-1.27,1.31);ctx.quadraticCurveTo(-.67,2.08,0,.94);ctx.quadraticCurveTo(.67,2.08,1.27,1.31);});
+      break;
+    case 'hammyPin': case 'teddyPin': case 'pandaPin': {
+      const panda=id==='pandaPin', ham=id==='hammyPin';
+      for(const s of sides){oval(s*3.72,-3.16,1.94,1.9,color);if(!panda)dot(s*3.72,-3.16,1,1,pink);}
+      oval(0,.52,5.48,4.57,panda?milk:color);
+      if(panda)for(const s of sides)dot(s*2.17,.14,1.26,1.6,color,s*.53);
+      if(!panda)dot(0,1.84,ham?4.58:1.79,ham?2.88:1.42,milk);
+      face(.25,'nose');
+      if(ham){oval(0,3.62,1.02,1.93,'#96817D',.36);dot(-.05,3.6,.21,1.5,milk,.36);for(const s of sides)oval(s*1.26,3.44,.8,.68,milk);}
+      break;
+    }
+    case 'frogPin':
+      oval(0,.86,5.72,3.97,color);
+      for(const s of sides){oval(s*3,-2.45,2.1,2.19,color);dot(s*3,-2.55,1.45,1.51,milk);dot(s*3,-2.6,.71,.88,ink);dot(s*3.67,1.26,.88,.5,pink);}
+      line(()=>{ctx.moveTo(-2,.8);ctx.quadraticCurveTo(0,2.6,2,.8);});break;
+    case 'duckPin': case 'penguinPin':
+      if(id==='duckPin')oval(.32,-4.3,.78,1.68,color,.66);
+      oval(0,.1,5.28,5.08,color);
+      if(id==='penguinPin')for(const s of sides)dot(s*1.49,.94,2.91,3.6,milk);
+      face(.05,'beak'); break;
+    case 'sealPin':
+      for(const s of sides)oval(s*4.83,2.74,1.79,1.02,color,-s*.63);
+      oval(0,-.18,5.42,4.37,color); dot(0,1,2,1.5,milk);face(-.55,'nose');
+      for(const s of sides)for(const y of [1,1.9])line(()=>{ctx.moveTo(s*2.44,y);ctx.lineTo(s*5.86,y+.4);},.3);break;
+    case 'axolotlPin':
+      for(const s of sides)for(const j of [-1,0,1])oval(s*(j?5.1:5.56),j*2.38,2.08,.96,color,s*j*.77);
+      oval(0,0,5.1,3.84,shade(color,.68));face(-.15);break;
+    case 'beePin':
+      for(const s of sides){oval(s*4,-2,2.02,2.91,'#CBF0FF',-s*.77);oval(s*1.29,-3.79,.64,.72,ink);}
+      oval(0,.68,4.7,4.29,color);dot(0,3.14,3.42,.6,ink);face(-.35);break;
+    case 'pawCharm':
+      oval(0,1.47,5.19,3.94,milk);for(const s of sides)for(const j of [0,1]){
+        const x=s*(j?4.46:1.66),y=j?-1.65:-3.59;
+        oval(x,y,1.7,2.16,milk,s*.36);dot(x,y,.92,1.25,color,s*.36);
+      }
+      dot(0,1.82,3.18,2.16,color);dot(-.95,1.12,.68,.34,milk,-.34);break;
+    case 'flanCharm':
+      oval(0,3.65,6.16,1.64,milk);
+      shape(color,()=>{ctx.moveTo(-3.64,-2.8);ctx.lineTo(3.64,-2.8);ctx.lineTo(5,3);ctx.quadraticCurveTo(0,5,-5,3);});
+      oval(0,-2.8,3.76,1.14,'#BF6848');dot(0,-3.65,2,.8,milk);oval(.38,-4.75,1.14,1.12,'#FF6178');face(.68);break;
+    case 'cakeCharm':
+      shape(color,()=>{ctx.moveTo(-5,-.45);ctx.lineTo(5,-.45);ctx.lineTo(3.55,4.55);ctx.quadraticCurveTo(0,5.6,-3.55,4.55);});
+      for(const j of [-1,1,0])oval(j*3,j?-1.24:-2.43,2.46,2.04,milk);
+      oval(0,-4.74,1.51,1.37,'#F46B8B');dot(-.4,-5,.4,.29,milk);face(1.72,'smile',1.64);break;
+    case 'sodaCharm':
+      line(()=>{ctx.moveTo(1,-2);ctx.lineTo(2,-5.56);ctx.lineTo(4,-6);},1.03);
+      rect(-4,-3,8,8.7,1.7,color);rect(-4.67,-3.52,9.34,1.54,.75,milk);
+      for(const x of [-2.4,0,2.4])dot(x,x?3.83:4.4,.62,.62,ink);face(.11,'smile',1.64);break;
+    case 'popCharm':
+      rect(-.9,1,1.8,5.23,.8,'#EABA83');rect(-4,-5.7,8,9.22,2.2,color);
+      rect(-4,-5.7,8,3.85,1.8,milk);dot(1,-1.9,.65,1.19,milk);face(.56,'smile',1.73);break;
+    case 'strawHatCharm':
+      oval(0,1.68,6.75,2.5,'#FFE4A0');rect(-4.37,-4.4,8.74,6.27,2.4,'#FFE4A0');rect(-4.49,-.9,8.98,2.66,.93,color);
+      for(let i=0;i<5;i++)dot(3.36+Math.cos(i*TAU/5),.5+Math.sin(i*TAU/5),.78,.78,milk);dot(3.36,.5,.63,.63,gold);break;
+    case 'loveCharm':
+      for(const s of sides)for(let j=2;j>=0;j--)oval(s*(4.89-j*.72),-1.54+j*1.55,2.56-j*.25,.99,milk,-s*.54);
+      shape(color,()=>{ctx.moveTo(0,4.76);ctx.bezierCurveTo(-10,-2,-2,-7,0,-2.88);ctx.bezierCurveTo(2,-7,10,-2,0,4.76);});dot(-2,-2,.8,.45,milk,-.65);break;
+    case 'rainCharm':
+      [color,gold,'#93DAC6'].forEach((col,i)=>line(()=>ctx.arc(0,1.3,5.55-i*1.51,Math.PI,TAU),1.57,col));
+      for(const s of sides){oval(s*4.23,2,3.11,1.95,milk);dot(s*4.24,1,1.65,1.23,milk);dot(s*4.24,2.4,.95,.39,pink);}break;
+  }
+  ctx.restore();
+}
+
 function drawAccessories(ctx, o, items, rnd) {
   const list = normItems(items, 'acc');
   if (!list.length) return;
@@ -4114,6 +4292,10 @@ function drawAccessories(ctx, o, items, rnd) {
   };
 
   for (const it of list) {
+    if (pocketColors.has(it.sid)) {
+      withItem(it, layer => drawPocketPin(layer, it, cx, accScale));
+      continue;
+    }
     switch (it.sid) {
       case 'crownPin': case 'fishPin': case 'mushroomPin': case 'butterflyPin':
       case 'bunnyClip': case 'berryPin': case 'macaronPin':
@@ -4512,7 +4694,8 @@ function drawExtras(ctx, o, items, rnd, bandMode = 'all') {
         ctx.translate(-50, -49.3);
       }
       // 脸颊红晕属于皮肤颜色 → 平；特效图标贴上去 → 凸。
-      withReliefTag(band ? 0.5 : 0.9, false, drawFn);
+      const wet = ['tears', 'sweat', 'bubbles'].includes(it.sid);
+      withFinish(band ? 'skin' : wet ? 'wet' : 'deco', () => withReliefTag(band ? .5 : .9, false, drawFn));
       ctx.restore();
     });
   };
@@ -4635,6 +4818,7 @@ export const ACCESSORY_STYLES = [
   { id: 'fishPin', names: names('小鱼发夹', '小魚髮夾', 'Fish Clip') },
   { id: 'mushroomPin', names: names('蘑菇胸针', '蘑菇胸針', 'Mushroom Pin') },
   { id: 'butterflyPin', names: names('彩蝶发夹', '彩蝶髮夾', 'Butterfly Clip') },
+  ...pocketPins,
 ];
 
 export const PATTERN_STYLES = [
@@ -5010,7 +5194,24 @@ function presetFxLayoutLocal(extras) {
  *   惊讶眼（wide / wideAngry / wideSad）整片走旧标记，保证外观和以前一模一样。
  * ========================================================= */
 const RELIEF_TAG_FLAT = 0.5;
-const reliefState = { tag: RELIEF_TAG_FLAT, legacy: false };
+// B stores roughness separately from height: a glossy tongue can sit inside a mouth.
+const reliefState = { tag: RELIEF_TAG_FLAT, legacy: false, finish: 'ink' };
+function withFinish(finish, paint) {
+  const prev = reliefState.finish;
+  reliefState.finish = finish;
+  try { return paint(); } finally { reliefState.finish = prev; }
+}
+function roughnessFor(finish, h) {
+  switch (finish) {
+    case 'eyes': return h < .4 ? .84 : h > .93 ? .12 : .23;
+    case 'mouth': return h < .12 ? .93 : h < .30 ? .81 : h < .38 ? .64 : h < .53 ? .55 : h < .7 ? .45 : .24;
+    case 'glass': return h < .4 ? .63 : .18;
+    case 'wet': return .12;
+    case 'skin': return .79;
+    case 'deco': return h < .4 ? .84 : h > .95 ? .35 : .63;
+    default: return .86;
+  }
+}
 const iconReliefLayers = new WeakMap();
 
 function withReliefTag(tag, legacy, fn) {
@@ -5023,7 +5224,7 @@ function withReliefTag(tag, legacy, fn) {
 function reliefPaintColor() {
   if (reliefState.legacy) return 'rgb(128,255,0)';
   const v = Math.max(0, Math.min(1, reliefState.tag));
-  return `rgb(${Math.round(v * 255)},0,0)`;
+  return `rgb(${Math.round(v * 255)},0,${Math.round(255 * roughnessFor(reliefState.finish, v))})`;
 }
 
 function makeReliefContextProxy(real, rel) {
@@ -5159,7 +5360,7 @@ export function renderFace(canvas, state = {}, opts = {}) {
     rel.setTransform(1, 0, 0, 1, 0, 0);
     rel.globalAlpha = 1;
     rel.globalCompositeOperation = 'source-over';
-    rel.fillStyle = 'rgb(128,0,0)';
+    rel.fillStyle = 'rgb(128,0,255)';
     rel.fillRect(0, 0, reliefCanvas.width, reliefCanvas.height);
     reliefState.tag = RELIEF_TAG_FLAT;
     reliefState.legacy = false;
@@ -5257,21 +5458,21 @@ export function renderFace(canvas, state = {}, opts = {}) {
   }
 
   if (layer === 'blush' || layer === 'all') {
-    drawBlush(ctx, o, blushAmount, rngBlush);
+    withFinish('skin', () => drawBlush(ctx, o, blushAmount, rngBlush));
   }
 
   if (layer === 'face' || layer === 'all') {
     if (opts.patternInFace !== false) drawJellyPattern(ctx, o, state.patternStyle || 'none');
-    drawEyes(ctx, o, eyeStyle, blink, rngL, rngR);
+    withFinish('eyes', () => drawEyes(ctx, o, eyeStyle, blink, rngL, rngR));
     drawBrows(ctx, o, browStyle, rngBrow);
-    drawMouth(ctx, o, mouthStyle);
+    withFinish('mouth', () => drawMouth(ctx, o, mouthStyle));
     const glassesOn = state.glassesStyle ? true : Boolean(state.glasses);
-    if (glassesOn) drawGlasses(ctx, o, rngDeco);
+    if (glassesOn) withFinish('glass', () => drawGlasses(ctx, o, rngDeco));
   }
 
   if (layer === 'deco' || layer === 'all') {
     if (layer === 'deco' && opts.patternInDeco !== false) drawJellyPattern(ctx, o, state.patternStyle || 'none');
-    drawDecoLayer(ctx, o, extras, state.accessories, rngDeco, 'skip');
+    withFinish('deco', () => drawDecoLayer(ctx, o, extras, state.accessories, rngDeco, 'skip'));
   }
 
   return canvas;

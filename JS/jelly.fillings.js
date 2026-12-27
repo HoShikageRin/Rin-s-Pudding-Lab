@@ -41,14 +41,26 @@ const SOLID_COLORS = {
 const KINDS = {
   pearl: { size: [0.034, 0.048], round: true, roughness: 0.18, geo: 'sphere' },
   boba: { size: [0.030, 0.042], round: true, roughness: 0.08, geo: 'sphere' },
-  redbean: { size: [0.034, 0.046], aspect: { x: [0.92, 1.08], y: [0.58, 0.70], z: [0.68, 0.82] }, roughness: 0.42, geo: 'sphere' },
+  redbean: { size: [0.034, 0.046], aspect: { x: [0.92, 1.08], y: [0.58, 0.70], z: [0.68, 0.82] }, roughness: 0.42, geo: 'sweet', vc: true },
   nata: { size: [0.036, 0.050], aspect: { x: [0.82, 1.12], y: [0.78, 1.02], z: [0.82, 1.12] }, roughness: 0.30, geo: 'cube' },
-  strawberry: { size: [0.034, 0.048], aspect: { x: [0.80, 1.12], y: [0.72, 1.05], z: [0.80, 1.12] }, roughness: 0.48, geo: 'chunk' },
+  strawberry: { size: [0.034, 0.048], aspect: { x: [0.80, 1.12], y: [0.72, 1.05], z: [0.80, 1.12] }, roughness: 0.48, geo: 'sweet', vc: true },
   halfStrawberry: { size: [0.048, 0.064], aspect: { x: [0.85, 1.10], y: [0.85, 1.15], z: [0.72, 0.92] }, roughness: 0.35, geo: 'halfStrawberry', vc: true },
   halfPeach: { size: [0.050, 0.066], aspect: { x: [0.95, 1.18], y: [0.90, 1.10], z: [0.72, 0.95] }, roughness: 0.40, geo: 'halfPeach', vc: true },
   heart: { size: [0.044, 0.060], round: false, roughness: 0.28, geo: 'heart' },
   star: { size: [0.044, 0.060], round: false, roughness: 0.28, geo: 'star' },
-  flower: { size: [0.044, 0.060], round: false, roughness: 0.28, geo: 'flower' },
+  flower: { size: [0.044, 0.060], round: false, roughness: 0.28, geo: 'sweet', vc: true },
+  bunny: { size: [0.054, 0.072], roughness: 0.54, geo: 'sweet', vc: true },
+  bear: { size: [0.054, 0.072], roughness: 0.54, geo: 'sweet', vc: true },
+  paw: { size: [0.054, 0.072], roughness: 0.54, geo: 'sweet', vc: true },
+  donut: { size: [0.054, 0.072], roughness: 0.54, geo: 'sweet', vc: true },
+  macaron: { size: [0.054, 0.072], roughness: 0.54, geo: 'sweet', vc: true },
+  matcha: { size: [0.054, 0.072], roughness: 0.54, geo: 'sweet', vc: true },
+  pudding: { size: [0.054, 0.072], roughness: 0.23, geo: 'sweet', vc: true },
+  cookie: { size: [0.054, 0.072], roughness: 0.54, geo: 'sweet', vc: true },
+  candy: { size: [0.054, 0.072], roughness: 0.23, geo: 'sweet', vc: true },
+  dango: { size: [0.054, 0.072], roughness: 0.54, geo: 'sweet', vc: true },
+  cherry: { size: [0.054, 0.072], roughness: 0.23, geo: 'sweet', vc: true },
+  blueberry: { size: [0.054, 0.072], roughness: 0.23, geo: 'sweet', vc: true },
 };
 
 // ---------- 确定性随机数（让同一种子在重建后布局一致） ----------
@@ -97,7 +109,7 @@ function makeRoundedCube() {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     const len = Math.hypot(x, y, z) || 1;
     const dx = x / len, dy = y / len, dz = z / len;
-    const d = Math.pow(dx ** 2.8 + dy ** 2.8 + dz ** 2.8, 1 / 2.8) || 1;
+    const d = Math.pow(Math.abs(dx) ** 4 + Math.abs(dy) ** 4 + Math.abs(dz) ** 4, 1 / 4) || 1;
     const k = 1 / d;
     p.setXYZ(i, dx * k, dy * k, dz * k);
   }
@@ -166,21 +178,6 @@ function makeStarShape() {
   return shape;
 }
 
-function makeFlowerShape() {
-  const shape = new THREE.Shape();
-  const segs = 80;
-  for (let i = 0; i <= segs; i++) {
-    const a = (i / segs) * TAU;
-    const r = 0.62 + 0.3 * Math.cos(5 * a);
-    const x = Math.cos(a) * r;
-    const y = Math.sin(a) * r;
-    if (i === 0) shape.moveTo(x, y);
-    else shape.lineTo(x, y);
-  }
-  shape.closePath();
-  return shape;
-}
-
 function paintGeometry(geo, hex) {
   const g = geo.index ? geo.toNonIndexed() : geo;
   if (g !== geo) geo.dispose();
@@ -228,6 +225,8 @@ function makeHalfStrawberryGeometry() {
     { geo: outer, color: 0xe23a52 },
     { geo: cut, color: 0xffdfe3 },
   ];
+  parts.push({ geo: new THREE.CircleGeometry(.86,30).rotateY(Math.PI).translate(0,0,-.008), color: 0xff7588 },
+    { geo: new THREE.CircleGeometry(.48,24).scale(.7,1.35,1).rotateY(Math.PI).translate(0,.1,-.016), color: 0xffe8cd });
   const rng = makeRng(0x51a7be77);
   for (let i = 0; i < 24; i++) {
     const theta = 0.18 * Math.PI + rng() * 0.64 * Math.PI;
@@ -239,7 +238,13 @@ function makeHalfStrawberryGeometry() {
     seed.translate(nx * 0.985, ny * 0.985, nz * 0.985);
     parts.push({ geo: seed, color: 0xffe59a });
   }
-  return normalizeGeometry(mergeColoredParts(parts));
+  const fruit = mergeColoredParts(parts);
+  const pos = fruit.attributes.position;
+  for (let i=0; i<pos.count; i++) {
+    const taper = .84 + .24 * pos.getY(i);
+    pos.setX(i,pos.getX(i)*taper); pos.setZ(i,pos.getZ(i)*taper);
+  }
+  return normalizeGeometry(fruit);
 }
 
 // 切半的黄桃：桃色外半球 + 奶油色切面 + 中间露出的桃核
@@ -247,27 +252,135 @@ function makeHalfPeachGeometry() {
   const outer = new THREE.SphereGeometry(1, 22, 14, 0, Math.PI);
   const cut = new THREE.CircleGeometry(1, 30);
   cut.rotateY(Math.PI);
-  const pit = new THREE.SphereGeometry(0.34, 14, 10);
+  const pit = new THREE.SphereGeometry(0.31, 14, 10).scale(1,1.4,.48);
   pit.translate(0, 0, -0.10);
   const geo = mergeColoredParts([
     { geo: outer, color: 0xffb46b },
     { geo: cut, color: 0xfff1c9 },
-    { geo: pit, color: 0x9a5a2c },
+    { geo: new THREE.CircleGeometry(.82,30).rotateY(Math.PI).translate(0,0,-.008), color: 0xffce60 },
+    { geo: pit, color: 0xb96640 },
   ]);
   return normalizeGeometry(geo);
+}
+
+// Small parts share a single vertex-coloured instance mesh per recipe.
+function makeSweet(kind) {
+  const parts = [];
+  const cream = 0xfff4df, pink = 0xff84a7, cocoa = 0x663636, gold = 0xffcb62;
+  function add(geo, color, x=0, y=0, z=0, tilt=0) {
+    parts.push({geo: geo.rotateZ(tilt).translate(x,y,z), color});
+  }
+  function oval(color, x,y,z, w,h=w,d=w, tilt=0) {
+    const n = w < .2 ? 8 : 16;
+    add(new THREE.SphereGeometry(1,n,n/2).scale(w,h,d),color,x,y,z,tilt);
+  }
+  function ring(color, radius, tube, z) {
+    add(new THREE.TorusGeometry(radius,tube,8,24),color,0,0,z);
+  }
+  function face(z,y) {
+    for (const side of [-1,1]) {
+      oval(cocoa,side*.31,y,z,.075,.10,.055);
+      oval(pink,side*.49,y-.13,z-.07,.12,.065,.06);
+    }
+    oval(cocoa,0,y-.13,z+.055,.07,.05,.035);
+  }
+  switch (kind) {
+    case 'bunny': case 'bear': {
+      const rabbit = kind === 'bunny', fur = rabbit ? cream : 0xd99357;
+      oval(fur,0,0,0,.88,.73,.57);
+      for (const s of [-1,1]) {
+        const x=s*(rabbit ? .38 : .58), y=rabbit ? .92 : .54;
+        oval(fur,x,y,0,rabbit ? .24 : .32,rabbit ? .62 : .32,.21,-s*.17);
+        oval(rabbit?pink:cream,x,y,.16,rabbit ? .12 : .18,rabbit ? .42 : .18,.065,-s*.17);
+      }
+      face(.52,0); break;
+    }
+    case 'paw':
+      oval(cream,0,-.24,0,.86,.63,.35);
+      oval(pink,0,-.26,.32,.52,.37,.11);
+      for (const i of [-1.5,-.5,.5,1.5]) {
+        const y=.68-i*i*.13;
+        oval(cream,i*.46,y,0,.28,.34,.25,-i*.26);
+        oval(pink,i*.46,y,.22,.16,.21,.07,-i*.26);
+      }
+      break;
+    case 'donut':
+      ring(0xe89b51,.66,.34,0); ring(pink,.66,.31,.115);
+      for(let i=0;i<12;i++) {
+        const t=i*TAU/12;
+        oval([cream,gold,0x80ede2,cocoa][i%4],.66*Math.cos(t),.66*Math.sin(t),.425,.106,.038,.035,t*3.5);
+      }
+      break;
+    case 'macaron': case 'matcha': {
+      const shell=kind==='matcha'?0x9dce76:0xfa86ad;
+      oval(cream,0,0,0,.94,.24,.94);
+      for(const s of [-1,1]) {
+        oval(shell,0,s*.29,0,1,.32,1);
+        add(new THREE.TorusGeometry(.91,.075,6,24).rotateX(Math.PI/2),shell,0,s*.205);
+      }
+      break;
+    }
+    case 'pudding':
+      add(new THREE.CylinderGeometry(.64,.88,1.08,24),0xffdc77);
+      add(new THREE.CylinderGeometry(.65,.69,.16,24),0xb65129,0,.51);
+      oval(cream,0,.63,0,.39,.2,.39); oval(0xf33355,.06,.87,0,.2);
+      face(.71,-.06); break;
+    case 'cookie':
+      add(new THREE.CylinderGeometry(.95,.95,.32,24).rotateX(Math.PI/2),0xeeb36e);
+      for(const side of [-1,1]) {
+        ring(0xeeb36e,.84,.113,side*.12);
+        for(let i=0;i<9;i++) {
+          const a=i*2.4,r=.22+.055*i;
+          oval(cocoa,r*Math.cos(a),r*Math.sin(a),side*.164,.112,.088,.061,a);
+        }
+      }
+      break;
+    case 'candy':
+      oval(0xa49afe,0,0,0,.66,.53,.53);
+      for(const s of [-1,1]) {
+        add(new THREE.CylinderGeometry(.38,.1,.55,8).rotateZ(-s*Math.PI/2),0xffafce,s*.86);
+        oval(cream,s*.19,0,0,.085,.52,.52);
+      }
+      break;
+    case 'dango':
+      add(new THREE.CylinderGeometry(.047,.047,2.52,8),0xc67c42,0,-.2);
+      [0x9ed97e,cream,pink].forEach((c,i)=>oval(c,0,(i-1)*.69,0,.45,.395,.45));
+      break;
+    case 'cherry':
+      for(const s of [-1,1]) {
+        oval(0xe93751,s*.45,-.32,0,.49,.5,.48);
+        add(new THREE.CylinderGeometry(.035,.05,1,7),0x66944c,s*.23,.42,0,s*.47);
+      }
+      oval(0x91d564,.29,.89,0,.39,.15,.1,.24); break;
+    case 'blueberry':
+      oval(0x6566bd,0,0,0,1,.97,.94); ring(0x44437a,.29,.095,.889);
+      oval(0x363766,0,0,.92,.26,.26,.05); break;
+    case 'flower':
+      for(let i=0;i<5;i++) {
+        const a=i*TAU/5;
+        oval(0xffa8c9,-.55*Math.sin(a),.55*Math.cos(a),0,.38,.5,.25,a);
+      }
+      oval(gold,0,0,0,.4,.4,.34); break;
+    case 'redbean':
+      oval(0x812c40,0,0,0,1,.96,.92); oval(0xffbd99,0,-.27,.85,.46,.17,.09); break;
+    case 'strawberry':
+      add(makeChunkGeometry(),0xf13954);
+      for(const s of [-1,1]) oval(0xffda92,s*.32,.18,.91,.07,.14,.095,s*.2);
+      oval(0xffda92,0,-.3,.96,.07,.14,.095); break;
+  }
+  return normalizeGeometry(mergeColoredParts(parts));
 }
 
 function makeGeometry(kind) {
   const def = KINDS[kind];
   if (def.geo === 'sphere') return new THREE.SphereGeometry(1, 18, 14);
   if (def.geo === 'cube') return makeRoundedCube();
-  if (def.geo === 'chunk') return makeChunkGeometry();
+  if (def.geo === 'sweet') return makeSweet(kind);
   if (def.geo === 'halfStrawberry') return makeHalfStrawberryGeometry();
   if (def.geo === 'halfPeach') return makeHalfPeachGeometry();
   let shape;
   if (def.geo === 'heart') shape = makeHeartShape();
-  else if (def.geo === 'star') shape = makeStarShape();
-  else shape = makeFlowerShape();
+  else shape = makeStarShape();
   const geo = new THREE.ExtrudeGeometry(shape, {
     depth: 0.42,
     bevelEnabled: true,
@@ -341,7 +454,7 @@ export function createJellyFillings(body, options = {}) {
         if (opts.types[k] && KINDS[k]) weights[k] = Number(opts.types[k]) || 1;
       }
     } else {
-      weights = TYPE_WEIGHTS[type] || null;
+      weights = KINDS[type] ? { [type]: 1 } : TYPE_WEIGHTS[type] || null;
     }
     if (!weights || !Object.keys(weights).length || density <= 0) return;
 
@@ -458,7 +571,9 @@ export function createJellyFillings(body, options = {}) {
       const def = KINDS[item.kind];
       let R = [1, 0, 0, 0, 1, 0, 0, 0, 1];
       if (!def.round) {
-        euler.set(rng() * TAU, rng() * TAU, rng() * TAU);
+        if (def.geo === 'sweet' || def.geo === 'heart' || def.geo === 'star') {
+          euler.set(randRange(rng,-.44,.25), randRange(rng,-.65,.65), randRange(rng,-.72,.72));
+        } else euler.set(rng() * TAU, rng() * TAU, rng() * TAU);
         quat.setFromEuler(euler);
         mat4.makeRotationFromQuaternion(quat);
         const e = mat4.elements;

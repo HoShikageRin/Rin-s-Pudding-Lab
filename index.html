@@ -68,7 +68,7 @@
       .scene-loading__detail { font-size: 14px; }
     }
   </style>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=gallery-2">
   <link rel="stylesheet" href="assets/fontawesome/css/all.min.css">
   <!--
     渲染协议：WebGPU（three.js r187 WebGPURenderer + NodeMaterial）
@@ -87,7 +87,7 @@
     }
   </script>
 </head>
-<body>
+<body class="intro-pending">
   <div class="wrap">
     <!-- 手机端打开菜单按钮 -->
     <button id="mobileMenuBtn" class="mobile-only-btn" aria-label="打开设置" data-i18n-aria-label="menu_open"><i class="fa-solid fa-bars"></i></button>
@@ -337,6 +337,7 @@
               <input type="color" id="colorFaceHeteroR" value="#3B6FD4">
               <span class="expr-inline-label" data-i18n="expr_hetero_right">异色瞳色</span>
             </div>
+            <button type="button" class="mini-btn" id="randomEyeColor" data-i18n="random_eye_color">随机瞳色</button>
           </div>
 
           <div class="ctrl expr-block">
@@ -888,6 +889,18 @@
               <label class="filling-opt"><input type="checkbox" id="fillingChk_heart"><span data-i18n="filling_heart">爱心</span></label>
               <label class="filling-opt"><input type="checkbox" id="fillingChk_star"><span data-i18n="filling_star">星星</span></label>
               <label class="filling-opt"><input type="checkbox" id="fillingChk_flower"><span data-i18n="filling_flower">花花</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_bunny"><span data-i18n="filling_bunny">奶兔麻薯</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_bear"><span data-i18n="filling_bear">小熊饼干</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_paw"><span data-i18n="filling_paw">猫爪棉花糖</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_donut"><span data-i18n="filling_donut">草莓甜甜圈</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_macaron"><span data-i18n="filling_macaron">莓果马卡龙</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_matcha"><span data-i18n="filling_matcha">抹茶马卡龙</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_pudding"><span data-i18n="filling_pudding">樱桃布丁</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_cookie"><span data-i18n="filling_cookie">巧克力曲奇</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_candy"><span data-i18n="filling_candy">星芋糖</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_dango"><span data-i18n="filling_dango">三色团子</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_cherry"><span data-i18n="filling_cherry">双生樱桃</span></label>
+              <label class="filling-opt"><input type="checkbox" id="fillingChk_blueberry"><span data-i18n="filling_blueberry">蓝莓</span></label>
             </div>
           </div>
 
@@ -964,6 +977,7 @@
             <span id="valPatternDensity">4</span>
             <input type="range" id="sliderPatternDensity" min="1" max="8" step="0.5" value="4">
           </div>
+          <button type="button" class="mini-btn" id="resetJellyPrint" data-i18n="reset_jelly_print">重置果冻花纹</button>
         </div>
       </details>
           <details class="ui-subgroup">
@@ -2043,7 +2057,7 @@
     (async () => {
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
-          await import('./JS/main.js');
+          await import('./JS/main.js?v=gallery-2');
           return;
         } catch (error) {
           const retryable = /Failed to fetch|error loading dynamically imported module|Importing a module script failed/i.test(String(error && error.message));

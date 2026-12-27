@@ -8,113 +8,25 @@
 // 默认按源图的一半分辨率生成，省显存；同一张贴图只算一次，挂在 tex.userData 上。
 import * as THREE from 'three';
 
-// 高度图编码（与 emotion.js 的语义浮雕画布一致）：
-//   reliefCanvas 的 R 通道 = 语义高度：
-//     0   凹到底
-//     128 平（与果冻表面齐平）
-//     255 凸到顶
-//   reliefCanvas 的 G 通道 > 128 时，该像素沿用旧的「alpha + 反亮度」算法
-//     （惊讶眼 / 上传图片等，保证外观和以前一样）。
-//   没有 reliefCanvas 的普通贴图继续走旧算法。
-function makeHeightCanvas(srcCanvas, w, h, reliefCanvas) {
-  const s = document.createElement('canvas');
-  s.width = srcCanvas.width; s.height = srcCanvas.height;
-  const sctx = s.getContext('2d', { willReadFrequently: true });
-  sctx.drawImage(srcCanvas, 0, 0);
-  const sd = sctx.getImageData(0, 0, s.width, s.height).data;
-  let rd = null;
-  if (reliefCanvas && reliefCanvas.width && reliefCanvas.height) {
-    const r = document.createElement('canvas');
-    r.width = reliefCanvas.width; r.height = reliefCanvas.height;
-    const rctx = r.getContext('2d', { willReadFrequently: true });
-    rctx.drawImage(reliefCanvas, 0, 0);
-    rd = rctx.getImageData(0, 0, r.width, r.height).data;
-  }
-  const out = document.createElement('canvas'); out.width = w; out.height = h;
-  const octx = out.getContext('2d');
-  const img = octx.createImageData(w, h);
-  const od = img.data;
-  const sx = s.width / w, sy = s.height / h;
-  const rsx = rd ? reliefCanvas.width / w : 0, rsy = rd ? reliefCanvas.height / h : 0;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = (Math.floor(y * sy) * s.width + Math.floor(x * sx)) * 4;
-      const a = sd[i + 3] / 255;
-      const lum = (0.299 * sd[i] + 0.587 * sd[i + 1] + 0.114 * sd[i + 2]) / 255;
-      let hv;
-      if (rd) {
-        const ri = (Math.floor(y * rsy) * reliefCanvas.width + Math.floor(x * rsx)) * 4;
-        if (rd[ri + 1] > 128) {
-          hv = a * 0.72 + a * (1 - lum) * 0.28;
-        } else {
-          hv = rd[ri] / 255;
-        }
-      } else {
-        hv = a * 0.72 + a * (1 - lum) * 0.28;
-      }
-      hv = Math.max(0, Math.min(1, hv));
-      const j = (y * w + x) * 4;
-      od[j] = od[j + 1] = od[j + 2] = Math.round(hv * 255); od[j + 3] = 255;
-    }
-  }
-  octx.putImageData(img, 0, 0);
-  return out;
-}
+import { derive } from './surface.pixels.js';
 
-function makeRoughCanvas(srcCanvas, w, h) {
-  const s = document.createElement('canvas');
-  s.width = srcCanvas.width; s.height = srcCanvas.height;
-  const sctx = s.getContext('2d', { willReadFrequently: true });
-  sctx.drawImage(srcCanvas, 0, 0);
-  const sd = sctx.getImageData(0, 0, s.width, s.height).data;
-  const out = document.createElement('canvas'); out.width = w; out.height = h;
-  const octx = out.getContext('2d');
-  const img = octx.createImageData(w, h);
-  const od = img.data;
-  const sx = s.width / w, sy = s.height / h;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const i = (Math.floor(y * sy) * s.width + Math.floor(x * sx)) * 4;
-      const a = sd[i + 3] / 255;
-      // 颜料处 0.42（略微反光），没画到的地方 1.0（完全哑光，反正会被 alpha 丢掉）
-      const r = (1 - a) + a * 0.42;
-      const j = (y * w + x) * 4;
-      od[j] = od[j + 1] = od[j + 2] = Math.round(r * 255); od[j + 3] = 255;
-    }
-  }
-  octx.putImageData(img, 0, 0);
-  return out;
-}
-
-function makeNormalCanvas(heightCanvas, w, h) {
-  const hctx = heightCanvas.getContext('2d', { willReadFrequently: true });
-  const hd = hctx.getImageData(0, 0, w, h).data;
-  const out = document.createElement('canvas'); out.width = w; out.height = h;
-  const octx = out.getContext('2d');
-  const img = octx.createImageData(w, h);
-  const od = img.data;
-  const at = (x, y) => {
-    const xx = x < 0 ? 0 : x >= w ? w - 1 : x;
-    const yy = y < 0 ? 0 : y >= h ? h - 1 : y;
-    return hd[(yy * w + xx) * 4] / 255;
+function makeCanvases(image, w, h, relief) {
+  const read = (source, smooth) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingEnabled = smooth;
+    ctx.drawImage(source, 0, 0, w, h);
+    return ctx.getImageData(0, 0, w, h).data;
   };
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const dx = (at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1))
-               - (at(x - 1, y - 1) + 2 * at(x - 1, y) + at(x - 1, y + 1));
-      const dy = (at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1))
-               - (at(x - 1, y - 1) + 2 * at(x, y - 1) + at(x + 1, y - 1));
-      let nx = -dx * 2.2, ny = dy * 2.2, nz = 1;
-      const len = Math.hypot(nx, ny, nz); nx /= len; ny /= len; nz /= len;
-      const j = (y * w + x) * 4;
-      od[j] = Math.round((nx * 0.5 + 0.5) * 255);
-      od[j + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-      od[j + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-      od[j + 3] = 255;
-    }
+  const maps = derive(read(image, true), relief ? read(relief, false) : null, w, h);
+  for (const key of Object.keys(maps)) {
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    canvas.getContext('2d').putImageData(new ImageData(maps[key], w, h), 0, 0);
+    maps[key] = canvas;
   }
-  octx.putImageData(img, 0, 0);
-  return out;
+  return maps;
 }
 
 function texFromCanvas(canvas, colorSpace) {
@@ -136,13 +48,14 @@ function texFromCanvas(canvas, colorSpace) {
  */
 export function applyDerivedMapsToMaterial(mat, opts = {}) {
   if (!mat || mat.userData?.__noDerivedMaps) return false;
+  if ((mat.normalMap || mat.bumpMap || mat.normalNode) && (mat.roughnessMap || mat.roughnessNode)) return false;
   const srcTex = opts.source || mat.map;
   if (!srcTex || !srcTex.image || !srcTex.image.width) return false;
   if (typeof document === 'undefined') return false;
   const maps = deriveSurfaceMaps(srcTex, { key: opts.key || 'propMaps' });
   if (!maps) return false;
   let changed = false;
-  if (!mat.bumpMap && !mat.normalMap) {
+  if (!mat.bumpMap && !mat.normalMap && !mat.normalNode) {
     mat.bumpMap = maps.height;
     mat.bumpScale = opts.bumpScale == null ? 0.015 : opts.bumpScale;
     changed = true;
@@ -152,7 +65,7 @@ export function applyDerivedMapsToMaterial(mat, opts = {}) {
     mat.normalScale = new THREE.Vector2(opts.normalScale == null ? 0.5 : opts.normalScale, opts.normalScale == null ? 0.5 : opts.normalScale);
     changed = true;
   }
-  if (!mat.roughnessMap && mat.isMeshStandardMaterial) {
+  if (!mat.roughnessMap && !mat.roughnessNode && mat.isMeshStandardMaterial) {
     mat.roughnessMap = maps.roughness;
     changed = true;
   }
@@ -294,10 +207,7 @@ export function refreshDerivedMaps(sourceTex, opts = {}) {
   }
   try {
     const relief = opts.relief || (sourceTex.userData && sourceTex.userData.reliefCanvas) || null;
-    const heightCanvas = makeHeightCanvas(img, w, h, relief);
-    const roughCanvas = makeRoughCanvas(img, w, h);
-    const normalCanvas = makeNormalCanvas(heightCanvas, w, h);
-    const next = { height: heightCanvas, roughness: roughCanvas, normal: normalCanvas };
+    const next = makeCanvases(img, w, h, relief);
     for (const k of ['height', 'roughness', 'normal']) {
       const t = cached[k];
       if (!t) continue;
@@ -327,9 +237,7 @@ export function deriveSurfaceMaps(sourceTex, opts = {}) {
   const h = Math.max(2, Math.round(img.height * scale));
   try {
     const relief = opts.relief || (sourceTex.userData && sourceTex.userData.reliefCanvas) || null;
-    const heightCanvas = makeHeightCanvas(img, w, h, relief);
-    const roughCanvas = makeRoughCanvas(img, w, h);
-    const normalCanvas = makeNormalCanvas(heightCanvas, w, h);
+    const { height: heightCanvas, roughness: roughCanvas, normal: normalCanvas } = makeCanvases(img, w, h, relief);
     const maps = {
       height: texFromCanvas(heightCanvas, THREE.NoColorSpace),
       roughness: texFromCanvas(roughCanvas, THREE.NoColorSpace),
