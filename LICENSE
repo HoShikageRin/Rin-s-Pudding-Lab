@@ -27,3 +27,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+THIRD-PARTY COMPONENTS
+The terms above apply to the project's original software and documentation.
+Third-party libraries, fonts, icons and other third-party assets remain subject
+to their respective licenses. Nothing in this license restricts rights granted
+by those licenses or extends those rights to the project's original work.
+
+In particular, cannon-es 0.20.0 (Copyright (c) 2015 cannon.js Authors) is
+provided under the MIT License. See JS/vendor/cannon-es.LICENSE for its full
+terms and THIRD-PARTY-NOTICES.md for component credits and license references.

@@ -9,6 +9,8 @@
 
 # 第三方组件许可
 
+## three.js r187
+
 本项目通过 `index.html` 中的 import map，从本地 `assets/three/` 加载 three.js r187（`three.webgpu.js`、`three.tsl.js`、`three.core.js` 以及 `examples/jsm/` 下的附加模块），页面运行时不请求任何 CDN。
 
 three.js 以 MIT 许可证发布，许可原文如下：
@@ -44,6 +46,13 @@ SPDX-License-Identifier: MIT
 ```
 
 上游项目：<https://threejs.org/> · 源码：<https://github.com/mrdoob/three.js>
+
+## Cannon.js（cannon-es 0.20.0）
+
+- Copyright (c) 2015 cannon.js Authors · MIT · [随包附带的完整许可与免责声明](<JS/vendor/cannon-es.LICENSE>)
+- [cannon-es 上游项目](https://github.com/pmndrs/cannon-es) · [对应版本](https://www.npmjs.com/package/cannon-es/v/0.20.0) · [原始 cannon.js 项目](https://github.com/schteppe/cannon.js)
+- [本地库](<JS/vendor/cannon-es.js>) 提供 `GSSolver` 和 `Equation`。选择 Cannon.js 后，[项目适配代码](<JS/softbody.cannon.js>) 使用它们计算果冻的拉伸、弯曲和体积变化。默认的 XPBD 求解器由本项目自行实现。
+- 复制本库或其重要部分时，须保留上游版权声明和许可声明。该 MIT 许可不适用于本项目自行编写的适配代码。
 
 ## Font Awesome Free
 

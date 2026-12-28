@@ -14,7 +14,7 @@ import { buildJellyDelaunay } from './jelly.delaunay.js';
 import { bindSurface, bindingFrame, bindingNodeFrames } from './softbody.mesh.js';
 import { appendSoftParts } from './softbody.parts.js';
 import { createSoftPartContact } from './softbody.selfcontact.js';
-import { createSolver } from './softbody.core.js';
+import { createSolver } from './softbody.core.js?v=dual-1';
 import { createContactPulse, advanceContactPulse } from './softbody.contact.js';
 
 const _tmpV = new THREE.Vector3();
@@ -412,6 +412,7 @@ export class XpbdBody {
     const nodeDepth = phys.nodeDepth ? Float64Array.from(phys.nodeDepth) : this._depthFromProfile(nodes, phys);
     phys.nodeDepth = nodeDepth;
     this.solver = createSolver({
+      engine: BodyEnv.Config.physicsEngine,
       nodes,
       nodeCount: phys.nodeCount,
       delaunay: useDelaunay,
@@ -1911,6 +1912,7 @@ export class XpbdBody {
       //   所以每改一次都要跑 probe_ring 看后段 Hpp 有没有停在零附近。
       // Wave speed changes how quickly a deformation travels and recovers; it
       // must not change bulk compliance, or lowering it makes the jelly collapse.
+      dampingRatio: BodyEnv.Config.dampingRatio,
       velocityDamping: 1 - (0.0006 + Math.max(0, Math.min(1, BodyEnv.Config.dampingRatio)) * 0.0060),
       // Idle frames use fewer XPBD projection passes; interaction, contact, and
       // impact frames keep more passes for stable collisions and taps.

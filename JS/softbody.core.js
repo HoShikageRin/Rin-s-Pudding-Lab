@@ -1,5 +1,6 @@
+import { createCannonSolver } from './softbody.cannon.js';
 /**
- * XPBD 软体求解核心（纯数据、无依赖）
+ * 软体求解核心：XPBD 或 Cannon.js 材料求解，共用接触与交互
  *
  * 结构参照真实果冻模拟：
  *   - 四面体（tet）网格：体积约束 + 形状匹配（通过 rest 体积）
@@ -8,7 +9,7 @@
  *   - Grab 绑定：若干顶点（带权重）被拉到目标点 → 真正的「顶点级拉伸」
  *   - 表面顶点用 4 点绑定（bindingIds / bindingWeights）从体网格插值出来
  *
- * 所有约束都用 XPBD（eXtended Position Based Dynamics）：
+ * 默认材料求解使用 XPBD（eXtended Position Based Dynamics）：
  *   Δλ = (−C − αλ) / (Σ|∇C|²w + α),  α = compliance / dt²
  *   Δx = w·∇C·Δλ
  *
@@ -1066,7 +1067,15 @@ export function createSolver(raw) {
     if(push) {push.x=px;push.y=py;push.z=pz;push.n=pn;}
   }
 
-  /** 一步 XPBD 子步 */
+  let cannon = null;
+  function setEngine(engine) {
+    if (engine === 'cannon') {
+      cannon ??= createCannonSolver({x, prev, v, invMass, edges, tets, restLen, restVol,
+        sliverTet, tetFactor, tetGradients, edgeAlpha});
+    } else cannon = null;
+  }
+  setEngine(raw.engine);
+
   function solveSubstep(dt, p) {
     // dt 为 0 或负数会让 1/dt² 变成 Infinity → 直接 NaN，必须提前挡掉
     if (!(dt > 1e-6) || !Number.isFinite(dt)) return;
@@ -1213,9 +1222,7 @@ export function createSolver(raw) {
     for (let g = 0; g < GRAB_MAX; g++) grabs[g].lambda.fill(0);
     __mark('reset');
 
-    let globalVolumeLambda=0;
-    const iters = p.iterations;
-    for (let it = 0; it < iters; it++) {
+    function solveXpbdMaterial(it, iters) {
       // 体积约束 + 压缩单向约束共用一次梯度/行列式计算。
       // 两者都以 restVol 为基准：局部体积是可压缩的合规约束（alphaV），
       // 压缩阻力是只在体积缩小时生效的单向约束（alphaCompression）。
@@ -1304,6 +1311,16 @@ export function createSolver(raw) {
       }
 
       __mark('edges');
+    }
+
+    let globalVolumeLambda=0;
+    const iters = p.iterations;
+    if (cannon) {
+      cannon(dt, iters, alphaV, alphaCompression, thickeningActive ? thickening : null, p.dampingRatio ?? .46);
+      __mark('cannon');
+    }
+    for (let it = 0; it < iters; it++) {
+      if (!cannon) solveXpbdMaterial(it, iters);
 
       // Extra local passes on the near-rigid appendage edge constraints
       // collected above. Solving only these links keeps the trunk anchored to
@@ -1878,6 +1895,7 @@ export function createSolver(raw) {
   }
 
   return {
+    setEngine, get engine() { return cannon ? 'cannon' : 'xpbd'; },
     x, v, mass, restPos, prev, translateFrame,
     substep, updateSurface, addImpulse, addLocalImpulse, setGrab, beginPlasticContact, getMaxSpeed, getMaterialStrain, smoothNodes,
     preserveVolume, totalVolume, resetToRest, setLayering, setMassScale, setPinned, pinAnchored,

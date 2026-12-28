@@ -3,7 +3,7 @@ import { linearMipmap } from './tex.filters.js';
 import { attribute, texture, uv, uniform, bumpMap } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { i18nData } from './i18n.js?v=sweets-3';
+import { i18nData } from './i18n.js?v=dual-1';
 import { SCENE_PRESETS, findScenePreset } from './scene.presets.js';
 import { initSettingsTips } from './settings.tips.js';
 import { puddingAudio } from './audio.js';
@@ -351,6 +351,7 @@ const Config = {
   fillingInertiaOn: true, // 内馅惯性晃动开关
   fillingInertia: 100,    // 0~250（%）惯性幅度
 
+  physicsEngine: 'xpbd',
   solidEarsFollow: false,
   colorMode: 'gradient', solidColor: new THREE.Color('#FFAAC4'),
   colorBody: new THREE.Color('#FFF8F0'),
@@ -1277,10 +1278,10 @@ puddingAudio.jellyVisible = () => Boolean(currentBody?.group.visible && !deferre
 // ==========================================
 // 软体物理类
 // ==========================================
-import { XpbdBody, setBodyEnv, BodyEnv } from './softbody.body.js';
+import { XpbdBody, setBodyEnv, BodyEnv } from './softbody.body.js?v=dual-1';
 
 /**
- * SoftBody —— 对外保留原来的 API，内部是纯 XPBD 顶点求解（XpbdBody）
+ * SoftBody —— 对外保留原来的 API，共用顶点网格与接触层，材料求解可切换
  */
 class SoftBody extends XpbdBody {
   constructor(meshEntries, autoScale = 1.0, startPos = new THREE.Vector3(0, 0, 0), physicsCurve = null) {
@@ -2803,6 +2804,7 @@ function syncSlider(sliderId, valId, value) {
 }
 
 function syncAllPhysicsUI() {
+  document.getElementById('physicsEngine').value = Config.physicsEngine;
   syncSlider('sliderSoftness', 'valSoftness', Config.softness);
   syncSlider('sliderFriction', 'valFriction', Math.round((Config.friction == null ? 0.22 : Config.friction) * 100));
   syncSlider('sliderJellyWater', 'valJellyWater', Math.round(Config.jellyWater == null ? 50 : Config.jellyWater));
@@ -3617,6 +3619,13 @@ document.getElementById('presetStyle').addEventListener('change', (e) => {
   updateOutline();
 });
 
+// Keep the current node state, rest shape, grab and slider values across a switch.
+document.getElementById('physicsEngine').addEventListener('change', e => {
+  const engine = e.target.value === 'cannon' ? 'cannon' : 'xpbd';
+  currentBody?.solver.setEngine(engine);
+  Config.physicsEngine = engine;
+  currentBody?.wake();
+});
 document.getElementById('physicsPreset').addEventListener('change', (e) => {
   if (e.target.value) applyPhysicsPreset(e.target.value);
 });

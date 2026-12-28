@@ -20,7 +20,7 @@
 
 ### ⚙️ 物理模拟
 - 状态：固定（直接戳）/ 自由（拖拽、掉落）
-- 16 套物理预设：标准果冻、Q 弹软糖、硬质软糖、布丁奶冻、黏土面团、橡胶球、水球、气球、硬块石头、棉花糖等
+- 两种求解器共用 25 套物理预设：标准果冻、Q 弹软糖、硬质软糖、布丁奶冻、黏土面团、橡胶球、水球、气球、硬块石头、棉花糖等
 - 可调：尺寸、软度、回弹、软硬平衡、阻尼、戳击范围 / 力度、波速、形变幅度、重力、塑性形变、摩擦力、网格精细度、拉扯形变程度
 - 抓取方式：一片区域（柔和）/ 单个顶点（集中），单点模式能把整块拉成尖顶水滴
 - **手感细节**：拖拽松手不会被弹回盘心；侧倒落地按当前倾角算落点、不穿盘；倒地后约 0.6 秒柔和晃回而不是「啪」地立正；体积全程守恒（容差 0.8%）
@@ -41,7 +41,7 @@
 1. 在面板选择果冻模型；
 2. 切换渲染风格，按需开启描边；
 3. 选择表情预设，或上传自定义贴图；
-4. 挑选物理预设，也可手动微调软硬、回弹、重力等参数；
+4. 在「果冻手感 → 基础手感 → 物理求解器」选择自写 XPBD（默认）或 Cannon.js，再选预设或微调参数。切换求解器会保留当前预设、参数和形变；
 5. 调整材质质感与色彩渐变，打造专属外观；
 6. 鼠标 / 触屏戳击或拖拽果冻，观察形变反馈；滚轮缩放，移动端可双指捏合。
 
@@ -55,7 +55,7 @@
 
 ## 🛠 技术要点
 
-- **XPBD 软体物理**（`softbody.*.js`）：实心四面体网格，体积约束 + 剪切约束 + 形状记忆；拖拽用带步长上限的位置投影 + 拉普拉斯平滑；静止 0.8 秒自动休眠（任何点击唤醒）；单帧约 3ms，无需 worker
+- **双求解器软体物理**：XPBD 直接调整网格节点的位置，Cannon.js 通过冲量调整速度。两者共用同一张四面体网格和抓取、碰撞逻辑，回弹与晃动手感有所不同。详见[完整说明](<README.full.md>)。
 - **网格生成**（`jelly.gridmesh.js`）：规则三角网格，顶盖与底盘用六方密排播种 + Lloyd 松弛做均匀 Delaunay 三角网（无中心放射辐条，面积变异系数从 21.5% 降到 14.3%），外圈复用主体节点保证边界无缝；默认精度构网约 15ms
 - **渲染**：WebGPU 优先，自动回退 WebGL2，右下角徽标显示当前后端，下拉框选择记入 localStorage
 - **装饰包裹**（`JS/decowrap.js`）：表情画布按经纬度重采样为 2048×512 包裹贴图，装饰与特效铺满全身并随皮肤一起形变，接缝藏到后脑勺
@@ -65,11 +65,12 @@
 
 ## 📄 第三方许可
 
-项目目前将第三方运行依赖随仓库保存，从本站本地路径加载，不再在运行时从 CDN 获取 three.js、Twemoji 或 Font Awesome。下表中的上游网站仅用于来源与许可查询，不是页面运行时的资源地址。
+项目目前将第三方运行依赖随仓库保存，从本站本地路径加载，不再在运行时从 CDN 获取 three.js、cannon-es、Twemoji 或 Font Awesome。下表中的上游网站仅用于来源与许可查询，不是页面运行时的资源地址。
 
 | 组件 | 当前用途与加载位置 | 许可说明 |
 | --- | --- | --- |
 | **three.js r187** | WebGPU / WebGL2 渲染；由 [页面 import map](<index.html>) 从 [本地 three.js 资源](<assets/three/>) 加载 | MIT |
+| **Cannon.js（cannon-es 0.20.0）** | 可选物理求解器；[适配模块](<JS/softbody.cannon.js>) 引用[本地库](<JS/vendor/cannon-es.js>) | [MIT](<JS/vendor/cannon-es.LICENSE>)，Copyright (c) 2015 cannon.js Authors |
 | **Twemoji 14.0.2** | 界面 Emoji 的统一显示；[本地加载模块](<JS/twemoji.js>) 使用随仓库保存的 [解析脚本](<JS/vendor/twemoji.min.js>) 与 [SVG 图片](<assets/twemoji/svg/>)。果冻的手绘五官由 Canvas 绘制，并非 Twemoji 图片 | **JavaScript 代码为 MIT；图片为 CC BY 4.0**，图片署名归 Twitter, Inc. 和其他贡献者 |
 | **Font Awesome Free 6.4.0** | 设置面板与按钮图标；[本地样式](<assets/fontawesome/css/all.min.css>) 与 [图标字体](<assets/fontawesome/webfonts/>) | CSS 代码为 MIT；图标素材为 CC BY 4.0；字体为 SIL OFL 1.1 |
 | **界面与台词字体** | 包图小白体、极影毁片圆、濑户字体及全濑体（台词中文缺字回退）；文件保存在 [本地字体目录](<assets/fonts/>)，由 [页面样式](<style.css>) 引用 | 分别遵循各自授权，不属于项目原创代码许可；来源与现有授权说明见第三方声明 |
@@ -81,4 +82,4 @@ This project is **source-available, NON-COMMERCIAL ONLY**.
 You may view, locally run and modify the original code solely for personal, non-commercial study.
 Commercial use, monetization, selling and integration into commercial products are prohibited. Redistribution, repackaging, publishing, public hosting or sharing copies with third parties — including modified copies and public forks — are also prohibited under the current license.
 See [LICENSE](<LICENSE>) for the binding terms and [THIRD-PARTY-NOTICES.md](<THIRD-PARTY-NOTICES.md>) for independent third-party licenses.
-> Note: Third-party dependencies (three.js, Twemoji, fonts) retain their original licenses independently.
+> Note: Third-party dependencies (three.js, cannon-es, Twemoji, Font Awesome Free, fonts) retain their original licenses independently.
