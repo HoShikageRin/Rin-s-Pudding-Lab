@@ -416,6 +416,16 @@
               <option value="macarons" data-i18n="jelly_fx_macarons">马卡龙轻摇</option>
               <option value="sugarFlowers" data-i18n="jelly_fx_sugarFlowers">糖霜花雨</option>
               <option value="teaParty" data-i18n="jelly_fx_teaParty">甜心茶会</option>
+              <option value="moons" data-i18n="jelly_fx_moons">月牙晚安</option>
+              <option value="planets" data-i18n="jelly_fx_planets">行星漫游</option>
+              <option value="clouds" data-i18n="jelly_fx_clouds">云朵悠悠</option>
+              <option value="snowflakes" data-i18n="jelly_fx_snowflakes">冰晶飘雪</option>
+              <option value="cookies" data-i18n="jelly_fx_cookies">曲奇滚滚</option>
+              <option value="fish" data-i18n="jelly_fx_fish">金鱼戏水</option>
+              <option value="butterflies" data-i18n="jelly_fx_butterflies">糖蝶翩翩</option>
+              <option value="sprouts" data-i18n="jelly_fx_sprouts">嫩芽蹦蹦</option>
+              <option value="nightSky" data-i18n="jelly_fx_nightSky">星月摇篮</option>
+              <option value="garden" data-i18n="jelly_fx_garden">花园派对</option>
               <option value="donuts" data-i18n="jelly_fx_donuts">甜甜圈环</option>
             </select>
           </div>
@@ -1003,6 +1013,10 @@
               </select>
             </div>
             <div class="ctrl"><label for="solidBodyColor" data-i18n="solid_color_custom">自定义纯色</label><input type="color" id="solidBodyColor" value="#FFAAC4"></div>
+            <div class="ctrl" style="flex-direction:row;align-items:center;justify-content:space-between">
+              <label for="solidEarsFollow" data-i18n="solid_ears_follow">耳朵跟随主色</label>
+              <label class="toggle-switch"><input type="checkbox" id="solidEarsFollow"><span class="toggle-slider"></span></label>
+            </div>
             <div class="ctrl"><button type="button" class="mini-btn" id="randomSolidColorBtn" style="width:100%;padding:8px;font-size:12px;"><i class="fa-solid fa-shuffle"></i> <span data-i18n="solid_color_random">随机纯色</span></button></div>
           </div>
           <div class="ctrl">
@@ -2057,7 +2071,7 @@
     (async () => {
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
-          await import('./JS/main.js?v=gallery-2');
+          await import('./JS/main.js?v=sweets-3');
           return;
         } catch (error) {
           const retryable = /Failed to fetch|error loading dynamically imported module|Importing a module script failed/i.test(String(error && error.message));

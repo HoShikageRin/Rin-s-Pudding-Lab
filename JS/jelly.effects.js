@@ -8,12 +8,14 @@ const STYLES = [
   'none', 'sparkles', 'hearts', 'bubbles', 'petals',
   'candies', 'strawberries', 'cherries', 'puddings', 'marshmallows',
   'ribbons', 'notes', 'confetti', 'donuts', 'creamBunnies', 'macarons', 'sugarFlowers', 'teaParty',
+  'moons', 'planets', 'clouds', 'snowflakes', 'cookies', 'fish', 'butterflies', 'sprouts', 'nightSky', 'garden',
 ];
-const COUNTS = [0, 28, 24, 24, 28, 24, 22, 22, 20, 22, 20, 20, 28, 20, 14, 16, 20, 18];
+const COUNTS = [0, 28, 24, 24, 28, 24, 22, 22, 20, 22, 20, 20, 28, 20, 14, 16, 20, 18, 14, 16, 14, 26, 18, 16, 16, 18, 20, 20];
 // Use a power-of-two atlas width (16 cells) so mipmaps stay safe on every backend.
 const CELL = 128;
 const ATLAS_COLS = 16;
 const ATLAS_W = ATLAS_COLS * CELL;
+const ATLAS_H = CELL * 2;
 // One palette per style; a particle picks its tint by index, so styles may have
 // three colors (pastel trio) or more (confetti sprinkles).
 const PALETTES = [
@@ -34,6 +36,7 @@ const PALETTES = [
   ['#ffbddc', '#c4f6e0', '#dec5ff', '#ffe5a7'],
   ['#ffcae5', '#ffefb5', '#fffaff', '#e2d2ff'],
   ['#fff3de', '#ffc5df', '#e2ceff', '#bff7e0', '#ffffff'],
+  ...Array.from({length: 10}, () => ['#ffffff']),
 ];
 // Per-style motion settings. Styles 1-4 keep their original motion; the newer
 // dessert-themed icons rise gently with a soft rocking tilt instead of tumbling.
@@ -56,6 +59,16 @@ const MOTION = [
   { speed: .073, size: 1.96, rock: .42 },
   { speed: .082, size: 1.62, spin: .52, drift: true },
   { speed: .094, size: 1.84, rock: .28, cells: [13, 14, 15, 14, 13, 15] },
+  { size:1.85, speed:.066, rock:.24, cells:[16] },
+  { size:1.85, speed:.08, rock:.34, cells:[17] },
+  { size:1.85, speed:.06, rock:.12, cells:[18] },
+  { size:1.85, speed:.103, drift:true, spin:.36, cells:[19] },
+  { size:1.85, speed:.1, spin:.7, cells:[20] },
+  { size:1.85, speed:.1, swim:true, cells:[21] },
+  { size:1.85, speed:.084, flutter:true, cells:[22] },
+  { size:1.85, speed:.09, hop:true, rock:.23, cells:[23] },
+  { size:1.85, speed:.072, rock:.28, cells:[16,0,17,0,18,0] },
+  { size:1.85, speed:.09, rock:.32, cells:[22,15,23,5] },
 ];
 const NO_RAYCAST = () => {};
 
@@ -201,13 +214,14 @@ function drawRibbon(ctx) {
   oval(ctx, 0, -6, 14, 15, gloss(ctx, -5, -12, 22, '#fffeba', '#ffad56'), '#bb4e54', 4);
 }
 function drawNotes(ctx) {
-  paint(ctx, 'M-26 26 V-25 Q-26 -31 -20 -32 L33 -44 Q40 -45 40 -38 V15 H26 V-20 L-12 -12 V26Z',
-    wash(ctx, -44, 25, '#88f6ff', '#aa94ff', '#ee80cf'), '#704da9');
-  paint(ctx, 'M-17 -24 L30 -35', null, '#fff', 4);
-  for (const [x,y] of [[-30,30],[22,18]]) {
-    oval(ctx, x, y, 21, 15, wash(ctx, y-15, y+15, '#ffcaeb', '#ce64c9'), '#854694', 5, -.38);
-    shine(ctx, x-8, y-5, .65);
-  }
+  // A single outline lets both stems flow directly into the note heads.
+  paint(ctx, `M-26 10 V-24 Q-26 -31 -19 -32 L34 -44 Q42 -46 42 -37 V13
+    C42 30 14 42 5 28 C-4 15 11 1 26 2 Q29 2 29 -2 V-20 L-13 -11 V26
+    C-13 43 -41 55 -50 41 C-59 28 -44 14 -29 15 Q-26 15 -26 10 Z`,
+    wash(ctx,-44,47,'#8cfaff','#af9aff','#ffb8e9','#d96ec6'),
+    wash(ctx,-44,47,'#6750aa','#90468e'));
+  paint(ctx, 'M-17 -24 L32 -35', null, '#fff', 4);
+  shine(ctx,-40,26,.68); shine(ctx,15,13,.68);
 }
 function drawConfetti(ctx) {
   ctx.rotate(Math.PI / 4);
@@ -252,22 +266,71 @@ function drawSugarFlower(ctx) {
   oval(ctx, 0, 0, 18, 18, gloss(ctx, -7, -7, 26, '#fff6b6', '#ffb835', '#f87831'), '#ba6037', 4);
   shine(ctx, -7, -6, .62);
 }
+function drawMoon(c) {
+  paint(c,'M12 -47 C-20 -23 -4 23 40 14 Q53 11 44 24 A49 49 0 1 1 3 -49 Q18 -51 12 -47Z',wash(c,-48,48,'#fffde0','#ffdb65','#ff9853'),'#c07347');
+  paint(c,'M-33 -19 Q-40 -6 -35 6',null,'#fff',6);
+  c.translate(27,-22); c.scale(.37,.37); drawSparkle(c);
+}
+function drawPlanet(c) {
+  c.rotate(-.34);
+  oval(c,0,0,38,38,gloss(c,-12,-16,59,'#d5ffff','#a69aff','#8248c4'),'#6348a2');
+  paint(c,'M-36 -10 C-90 19 90 19 36 -10 L39 -2 C96 34 -96 34 -39 -2Z','#ffdf9c','#ae6082',4);
+  shine(c,-17,-20,.88);
+}
+function drawCloud(c) {
+  paint(c,'M-31 32 C-56 31 -59 -5 -34 -9 C-29 -43 16 -48 25 -18 C56 -22 64 29 32 32Z',wash(c,-40,33,'#fff','#e7faff','#91cfff'),'#6584b9');
+  smile(c,2);
+}
+function drawSnow(c) {
+  for(let i=0;i<6;i++) {
+    c.rotate(TAU/6);
+    paint(c,'M0 0 V-47 M-14 -36 L0 -23 L14 -36',null,'#649fd2',11);
+    paint(c,'M0 0 V-47 M-14 -36 L0 -23 L14 -36',null,'#e0ffff',5);
+  }
+  oval(c,0,0,11,11,'#fff','#79c9f1',4);
+}
+function drawCookie(c) {
+  oval(c,0,0,47,47,wash(c,-47,47,'#ffedb9','#ffbe65','#d87944'),'#995033');
+  for(const [x,y,r] of [[-19,-17,8],[12,-28,6],[28,0,8],[4,13,7],[-26,12,6],[-12,31,5]])
+    oval(c,x,y,r,r*.86,'#91503f','#713932',3,.36);
+  shine(c,-27,-28,.7);
+}
+function drawFish(c) {
+  paint(c,'M26 -9 Q55 -39 49 -12 Q45 0 49 12 Q55 39 26 9 C-2 52 -53 22 -51 0 C-49 -32 3 -41 26 -9Z',wash(c,-30,30,'#fff4b0','#ffad64','#ff7775'),'#c05147');
+  paint(c,'M-4 -11 Q16 -16 9 5 Q6 15 -4 8', '#ffdd90','#d96b4f',4);
+  oval(c,-31,-3,5,6,'#773c42'); shine(c,-22,-17,.6);
+}
+function drawButterfly(c) {
+  for(const side of [-1,1]) {
+    c.save(); c.scale(side,1);
+    paint(c,'M0 -6 C28 -61 70 -41 39 4 C57 26 22 59 0 15Z',wash(c,-40,40,'#ffdeed','#ff94cb','#b99bff'),'#995589');
+    shine(c,25,-20,.8); oval(c,24,18,7,7,'#fff5cd'); c.restore();
+  }
+  paint(c,'M-12 -31 Q0 -27 0 -8 Q0 -27 12 -31',null,'#854872',4);
+  oval(c,0,3,6,21,'#854872');
+}
+function drawSprout(c) {
+  paint(c,'M0 32 Q6 6 -8 -9 M0 13 L12 -1',null,'#438959',8);
+  paint(c,'M-2 3 Q-48 8 -49 -38 Q-4 -42 -2 3Z M6 10 Q10 -31 48 -27 Q50 13 6 10Z',wash(c,-38,10,'#ecffa0','#6ad697'),'#478952');
+  shine(c,-33,-26,.7);
+}
 const ICON_DRAWERS = [
   drawSparkle, drawHeart, drawBubble, drawPetal,
   drawCandy, drawStrawberry, drawCherry, drawPudding, drawMarshmallow,
   drawRibbon, drawNotes, drawConfetti, drawDonut,
   drawCreamBunny, drawMacaron, drawSugarFlower,
+  drawMoon, drawPlanet, drawCloud, drawSnow, drawCookie, drawFish, drawButterfly, drawSprout,
 ];
 
 function makeAtlas() {
   const canvas = document.createElement('canvas');
   canvas.width = ATLAS_W;
-  canvas.height = CELL;
+  canvas.height = ATLAS_H;
   const ctx = canvas.getContext('2d');
   ctx.lineCap = ctx.lineJoin = 'round';
   ICON_DRAWERS.forEach((draw, cell) => {
     ctx.save();
-    ctx.translate((cell + .5) * CELL, CELL / 2);
+    ctx.translate((cell % ATLAS_COLS + .5) * CELL, (Math.floor(cell / ATLAS_COLS) + .5) * CELL);
     ctx.beginPath();
     ctx.rect(-56, -56, 112, 112);
     ctx.clip();
@@ -341,13 +404,16 @@ export class JellyEffects {
     const cells = MOTION[next].cells;
     for (let i = 0; i < COUNTS[next]; i++) {
       const cell = cells ? cells[i % cells.length] : next - 1;
-      const left = (cell * CELL + inset) / ATLAS_W;
-      const right = ((cell + 1) * CELL - inset) / ATLAS_W;
+      const col = cell % ATLAS_COLS, row = Math.floor(cell / ATLAS_COLS);
+      const top = 1 - (row * CELL + inset) / ATLAS_H;
+      const bottom = 1 - ((row + 1) * CELL - inset) / ATLAS_H;
+      const left = (col * CELL + inset) / ATLAS_W;
+      const right = ((col + 1) * CELL - inset) / ATLAS_W;
       const j = i * 8;
-      this.uvs[j] = left; this.uvs[j + 1] = inset / CELL;
-      this.uvs[j + 2] = right; this.uvs[j + 3] = inset / CELL;
-      this.uvs[j + 4] = right; this.uvs[j + 5] = (CELL - inset) / CELL;
-      this.uvs[j + 6] = left; this.uvs[j + 7] = (CELL - inset) / CELL;
+      this.uvs[j] = left; this.uvs[j + 1] = bottom;
+      this.uvs[j + 2] = right; this.uvs[j + 3] = bottom;
+      this.uvs[j + 4] = right; this.uvs[j + 5] = top;
+      this.uvs[j + 6] = left; this.uvs[j + 7] = top;
     }
     this.geometry.attributes.uv.needsUpdate = true;
   }
@@ -447,7 +513,16 @@ export class JellyEffects {
         alpha = Math.min(1, cycle * 8, (1 - cycle) * 8);
         angle = sway * (cfg.rock || 0);
         width = height = size * (cfg.size || 1.45);
-        if (cfg.hop) {
+        if (cfg.flutter || (this._style === 'garden' && i % 4 === 0)) {
+          width *= .38 + .62 * Math.abs(Math.cos(t*5 + phase));
+          x += unit * .18 * Math.sin(t*1.9 + phase);
+          y += unit * .09 * Math.sin(t*3.8 + phase);
+          angle = .32 * sway;
+        } else if (cfg.swim) {
+          x += unit * .22 * Math.sin(t*1.6 + phase);
+          y += unit * .07 * Math.sin(t*3.2 + phase);
+          angle = .18 * Math.cos(t*3.2 + phase);
+        } else if (cfg.hop) {
           const hop = Math.abs(Math.sin(3*t + phase));
           y += hop * unit * .16;
           height *= .88 + .16 * hop;

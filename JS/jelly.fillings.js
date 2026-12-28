@@ -1,3 +1,4 @@
+import { pawOutline, pawPad, pawToes } from './paw.shape.js';
 // jelly.fillings.js
 // 果冻内馅：被冻在胶体内部的纯视觉配料（白圆球 / 爆爆珠 / 红豆 / 椰果粒 /
 // 草莓果碎 / 软萌立体符号）。它们不是独立物理小球的模拟——每个配料都绑定在
@@ -295,15 +296,24 @@ function makeSweet(kind) {
       }
       face(.52,0); break;
     }
-    case 'paw':
-      oval(cream,0,-.24,0,.86,.63,.35);
-      oval(pink,0,-.26,.32,.52,.37,.11);
-      for (const i of [-1.5,-.5,.5,1.5]) {
-        const y=.68-i*i*.13;
-        oval(cream,i*.46,y,0,.28,.34,.25,-i*.26);
-        oval(pink,i*.46,y,.22,.16,.21,.07,-i*.26);
+    case 'paw': {
+      // One continuous bevel around the marshmallow; pads sink into its front face.
+      const k = .15;
+      function mould(contour, depth, bevel) {
+        const shape = new THREE.Shape();
+        contour(shape,k,-k);
+        return new THREE.ExtrudeGeometry(shape, {
+          depth, curveSegments: 5, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 4,
+        }).translate(0,0,-depth/2);
       }
+      add(mould(pawOutline,.32,.094),cream);
+      add(mould(pawPad,.055,.052),pink,0,0,.254);
+      pawToes((x,y,w,h,a)=>{
+        const toe = new THREE.SphereGeometry(1,16,10).scale(w*k,h*k,.081);
+        add(toe,pink,x*k,-y*k,.25,-a);
+      });
       break;
+    }
     case 'donut':
       ring(0xe89b51,.66,.34,0); ring(pink,.66,.31,.115);
       for(let i=0;i<12;i++) {

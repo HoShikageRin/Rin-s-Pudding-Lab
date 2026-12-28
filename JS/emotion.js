@@ -1,3 +1,4 @@
+import { pawOutline, pawPad, pawToes } from './paw.shape.js';
 /* =========================================================
  * emotion.js — 粉笔手绘风萌系表情贴图生成器
  * ---------------------------------------------------------
@@ -4238,11 +4239,10 @@ function drawPocketPin(ctx, it, cx, scale) {
       for(const s of sides){oval(s*4,-2,2.02,2.91,'#CBF0FF',-s*.77);oval(s*1.29,-3.79,.64,.72,ink);}
       oval(0,.68,4.7,4.29,color);dot(0,3.14,3.42,.6,ink);face(-.35);break;
     case 'pawCharm':
-      oval(0,1.47,5.19,3.94,milk);for(const s of sides)for(const j of [0,1]){
-        const x=s*(j?4.46:1.66),y=j?-1.65:-3.59;
-        oval(x,y,1.7,2.16,milk,s*.36);dot(x,y,.92,1.25,color,s*.36);
-      }
-      dot(0,1.82,3.18,2.16,color);dot(-.95,1.12,.68,.34,milk,-.34);break;
+      shape(milk,()=>pawOutline(ctx));
+      pawToes((x,y,w,h,a)=>dot(x,y,w,h,color,a));
+      ctx.beginPath(); pawPad(ctx); ctx.fillStyle=color; ctx.fill();
+      dot(-.85,.84,.57,.28,milk,-.52);break;
     case 'flanCharm':
       oval(0,3.65,6.16,1.64,milk);
       shape(color,()=>{ctx.moveTo(-3.64,-2.8);ctx.lineTo(3.64,-2.8);ctx.lineTo(5,3);ctx.quadraticCurveTo(0,5,-5,3);});

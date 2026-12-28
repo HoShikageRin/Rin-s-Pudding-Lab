@@ -3,7 +3,7 @@ import { linearMipmap } from './tex.filters.js';
 import { attribute, texture, uv, uniform, bumpMap } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { i18nData } from './i18n.js';
+import { i18nData } from './i18n.js?v=sweets-3';
 import { SCENE_PRESETS, findScenePreset } from './scene.presets.js';
 import { initSettingsTips } from './settings.tips.js';
 import { puddingAudio } from './audio.js';
@@ -35,7 +35,7 @@ import {
   renderFace,
   localized,
   drawItemThumbnail,
-} from './emotion.js?v=gallery-2';
+} from './emotion.js?v=sweets-3';
 import { PATTERN_LIST, drawWrapPattern } from './pattern.wrap.js';
 import { attachSurfaceDecal, buildLatheProfile } from './decowrap.js';
 import { applyDerivedMapsToScene, refreshDerivedMaps } from './surface.maps.js';
@@ -56,7 +56,7 @@ import { createBgm, startEarly as startBgmEarly, rampToFull as rampBgmToFull } f
 import { batchStaticRoomDecor } from './scene.decor.batch.js';
 import { startJellyEntrance, updateJellyEntrance, centerJellyEntrance, cancelJellyEntrance } from './entrance.js';
 import { EntranceEffects } from './entrance.effects.js';
-import { JellyEffects } from './jelly.effects.js';
+import { JellyEffects } from './jelly.effects.js?v=sweets-3';
 import { GrabSweatEffects } from './grab.sweat.effects.js';
 import { makeLitOverlayMaterial } from './overlay.material.js';
 import { createWindowLight } from './scene.windowlight.js';
@@ -68,7 +68,7 @@ import { buildDoorUnit } from './scene.door.js';
 import { buildYardUnit } from './scene.yard.js';
 import { createDoorIntro } from './scene.intro.js?v=walk-1';
 import { enhanceEmojiSelect, enhanceEmojiSelects, refreshEmojiSelects } from './ui.emoji.select.js';
-import { createJellyFillings } from './jelly.fillings.js';
+import { createJellyFillings } from './jelly.fillings.js?v=sweets-3';
 
 window.addEventListener('error', function(e) {
     const errDiv = document.createElement('div');
@@ -351,6 +351,7 @@ const Config = {
   fillingInertiaOn: true, // 内馅惯性晃动开关
   fillingInertia: 100,    // 0~250（%）惯性幅度
 
+  solidEarsFollow: false,
   colorMode: 'gradient', solidColor: new THREE.Color('#FFAAC4'),
   colorBody: new THREE.Color('#FFF8F0'),
   colorTop: new THREE.Color('#D32F2F'),
@@ -2437,6 +2438,7 @@ function buildAnimal(type) {
   // ============================================================
   const earParts = buildEars(type, h, earSurfaceOffset(shape, h));
   const setEarColor = (geo, col) => {
+    if (Config.colorMode === 'solid' && Config.solidEarsFollow) col = Config.solidColor;
     const count = geo.attributes.position.count;
     const cols = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
@@ -3752,6 +3754,10 @@ function syncColorModeUI() {
   const solid = Config.colorMode === 'solid';
   document.getElementById('bodyColorMode').value = Config.colorMode;
   document.getElementById('solidColorControls').hidden = !solid;
+  document.getElementById('solidEarsFollow').checked = Config.solidEarsFollow;
+  for (const id of ['colorAnimalEars', 'colorAnimalEarsInner']) {
+    document.getElementById(id).disabled = solid && Config.solidEarsFollow;
+  }
   for (const id of ['colorPreset', 'colorAnimalBody', 'colorAnimalTop', 'sliderGradientPos', 'sliderGradientRange', 'randomColorBtn']) {
     document.getElementById(id).closest('.ctrl').hidden = solid;
   }
@@ -3764,6 +3770,10 @@ function refreshBodyColorMode() {
 }
 document.getElementById('bodyColorMode').addEventListener('change', e => {
   Config.colorMode = e.target.value;
+  refreshBodyColorMode();
+});
+document.getElementById('solidEarsFollow').addEventListener('change', e => {
+  Config.solidEarsFollow = e.target.checked;
   refreshBodyColorMode();
 });
 document.getElementById('solidColorPreset').addEventListener('change', e => {
