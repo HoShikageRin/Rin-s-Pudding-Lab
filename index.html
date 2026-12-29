@@ -68,7 +68,7 @@
       .scene-loading__detail { font-size: 14px; }
     }
   </style>
-  <link rel="stylesheet" href="style.css?v=gallery-2">
+  <link rel="stylesheet" href="style.css?v=rec-stop-1">
   <link rel="stylesheet" href="assets/fontawesome/css/all.min.css">
   <!--
     渲染协议：WebGPU（three.js r187 WebGPURenderer + NodeMaterial）
@@ -1807,6 +1807,11 @@
 
           <div class="props-hint" data-i18n="cap_shot_hint">存的是画面里能看到的果冻本体，不带左侧设置面板</div>
 
+          <div class="ctrl" style="display:flex;align-items:center;justify-content:space-between;">
+            <label for="toggleRecManual" data-i18n="cap_manual">手动停止录制</label>
+            <label class="toggle-switch"><input type="checkbox" id="toggleRecManual" aria-describedby="recManualHint"><span class="toggle-slider"></span></label>
+          </div>
+          <div class="props-hint" id="recManualHint" data-i18n="cap_manual_hint" hidden>点画面上方的停止按钮结束录制。视频最长 5 分钟，GIF 最多 130 帧（约 11 秒）。</div>
           <div class="ctrl" id="recDurationRow">
             <label data-i18n="cap_duration">录制时长</label>
             <span id="valRecDuration">3</span>
@@ -2002,6 +2007,7 @@
         <i class="speech-tail"></i>
       </div>
       
+      <button type="button" id="recQuickStop" hidden><i class="fa-solid fa-stop" aria-hidden="true"></i> <span data-i18n="cap_stop">停止并预览</span> <time></time></button>
       <div class="canvas-info">
         <div class="credits" data-i18n="canvas_credits">开源及字体致谢：Three.js | Cannon.js (cannon-es) | Font Awesome Free | 包图小白体 | 极影毁片圆 | 濑户字体 | 全濑体 | Twemoji</div>
         <div class="disclaimer" data-i18n="sign_text">

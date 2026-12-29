@@ -29,6 +29,7 @@ function loadGifEncoder() {
 
 /** 录制上限：防止用户忘了停，把内存吃光 */
 const MAX_SECONDS = 20;
+const MANUAL_VIDEO_LIMIT = 300;
 /** GIF 的帧数上限：每帧是一整张 RGB，超过这个数量内存就该扛不住了 */
 const MAX_GIF_FRAMES = 130;
 
@@ -370,7 +371,8 @@ export class JellyExporter {
     }
     if (generation !== this._generation || this.state !== 'recording') return false;
     this.startedAt = performance.now();
-    this.maxSeconds = Math.min(MAX_SECONDS, Math.max(1, opt.seconds || MAX_SECONDS));
+    // Explicit null selects manual stop; omitted seconds keep the timed defaults.
+    this.maxSeconds = opt.seconds === null ? MANUAL_VIDEO_LIMIT : Math.min(MAX_SECONDS, Math.max(1, opt.seconds || MAX_SECONDS));
     this.stopTimer = setTimeout(() => this.stop(), this.maxSeconds * 1000);
 
     // 有覆盖层时，用一条自己的定时器把合成帧推给录制流。
@@ -424,7 +426,7 @@ export class JellyExporter {
     this.mode = 'gif';
     this.state = 'recording';
     this.startedAt = performance.now();
-    this.maxSeconds = Math.min(MAX_SECONDS, Math.max(1, opt.seconds || 3));
+    this.maxSeconds = opt.seconds === null ? MAX_SECONDS : Math.min(MAX_SECONDS, Math.max(1, opt.seconds || 3));
     this.abort = false;
 
     // 用 2D 画布做中介：每帧只做一次 drawImage + getImageData
@@ -527,6 +529,7 @@ export class JellyExporter {
       return;
     }
 
+    if (!this.abort && !this.gifFrames.length) this._grabGifFrame();
     const frames = this.gifFrames;
     if (this.abort || !frames.length) {
       this.gifFrames = [];

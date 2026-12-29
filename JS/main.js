@@ -7588,7 +7588,7 @@ function ensureCaptureTools() {
       beforeFrame: () => renderSceneFrame(),
       overlay: (ctx, w, h) => drawSpeechOverlay(ctx, w, h),
     });
-    recordingUI = new RecordingUI({ exporter, t, getSeconds: () => captureSeconds,
+    recordingUI = new RecordingUI({ exporter, t, getSeconds: () => document.getElementById('toggleRecManual').checked ? null : captureSeconds,
       prepareAudio: prepareCaptureAudio,
       onStatus: setCaptureStatus, onStarted: startCaptureTicker, onChange: refreshCaptureStatus });
     jellyExporter = exporter;
@@ -7679,8 +7679,8 @@ function refreshCaptureStatus() {
   if (st) {
     let text = t(key);
     // 录制中：追加「已录 1.4s / 3s」
-    if (key === 'cap_rec_hint' && a != null && b) {
-      text = t(key) + ' ' + a.toFixed(1) + 's / ' + Math.round(b) + 's';
+    if (key === 'cap_rec_hint' && a != null) {
+      text += ' ' + a.toFixed(1) + 's' + (b ? ' / ' + Math.round(b) + 's' : '');
     // 压缩中：追加百分比
     } else if (key === 'cap_counting') {
       text = t(key) + ' ' + a + 's';
@@ -7696,7 +7696,13 @@ function refreshCaptureStatus() {
     stopBtn.disabled = jellyExporter?.state !== 'recording' && !recordingUI?.pending;
     stopBtn.querySelector('span').textContent = t(recordingUI?.pending ? 'cap_countdown_cancel' : 'cap_stop');
   }
-  for (const id of ['sliderRecDuration', 'sliderRecCountdown', 'toggleRecAudio']) document.getElementById(id).disabled = busy;
+  const quick = document.getElementById('recQuickStop');
+  quick.hidden = jellyExporter?.state !== 'recording';
+  if (!quick.hidden) quick.querySelector('time').textContent = jellyExporter.progress().toFixed(1) + 's';
+  const manual = document.getElementById('toggleRecManual').checked;
+  document.getElementById('recManualHint').hidden = !manual;
+  document.getElementById('sliderRecDuration').disabled = busy || manual;
+  for (const id of ['toggleRecManual', 'sliderRecCountdown', 'toggleRecAudio']) document.getElementById(id).disabled = busy;
   const countdown = document.getElementById('sliderRecCountdown');
   const countdownValue = document.getElementById('valRecCountdown');
   if (countdown && countdownValue) countdownValue.textContent = +countdown.value === 0 ? t('cap_countdown_off') : countdown.value + 's';
@@ -7731,7 +7737,10 @@ function initExportUI() {
     });
   }
 
-  // Stop early and review the result before downloading.
+  document.getElementById('toggleRecManual').addEventListener('change', refreshCaptureStatus);
+  const quick = document.getElementById('recQuickStop');
+  quick.addEventListener('pointerdown', e => e.stopPropagation());
+  quick.addEventListener('click', () => jellyExporter?.stop());
   const stopBtn = document.getElementById('btnRecCancel');
   if (stopBtn) {
     stopBtn.addEventListener('click', () => {

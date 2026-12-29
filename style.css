@@ -628,6 +628,17 @@ input[type="color"]::-webkit-color-swatch { border: none; border-radius: 12px; }
   cursor: crosshair;
 }
 
+#recQuickStop[hidden] { display: none; }
+#recQuickStop:not([hidden]) {
+  width: max-content; max-width: calc(100% - 24px);
+  position: absolute; top: max(14px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+  z-index: 30; display: flex; align-items: center; gap: 8px; padding: 10px 16px;
+  border: 2px solid white; border-radius: 24px; background: #bc294b; color: white;
+  font-family: inherit; font-size: 14px; font-weight: bold;
+  box-shadow: 0 3px 12px #6e183743; cursor: pointer; white-space: nowrap; touch-action: manipulation;
+}
+#recQuickStop time { font-variant-numeric: tabular-nums; }
+#recManualHint[hidden] { display: none; }
 .canvas-info {
   position: absolute;
   bottom: 16px;
