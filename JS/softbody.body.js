@@ -14,7 +14,7 @@ import { buildJellyDelaunay } from './jelly.delaunay.js';
 import { bindSurface, bindingFrame, bindingNodeFrames } from './softbody.mesh.js';
 import { appendSoftParts } from './softbody.parts.js';
 import { createSoftPartContact } from './softbody.selfcontact.js';
-import { createSolver } from './softbody.core.js?v=dual-1';
+import { createSolver } from './softbody.core.js?v=wasm-1';
 import { createContactPulse, advanceContactPulse } from './softbody.contact.js';
 
 const _tmpV = new THREE.Vector3();

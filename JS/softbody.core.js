@@ -1,3 +1,4 @@
+import { createMaterialPass } from './softbody.wasm.js';
 import { createCannonSolver } from './softbody.cannon.js';
 /**
  * 软体求解核心：XPBD 或 Cannon.js 材料求解，共用接触与交互
@@ -1067,6 +1068,9 @@ export function createSolver(raw) {
     if(push) {push.x=px;push.y=py;push.z=pz;push.n=pn;}
   }
 
+  let materialPass = null, wasmFailed = false, wasmEnabled = true;
+  const materialArrays = { x, invMass, tets, sliverTet, restVol, tetFactor, tetLambda,
+    compressionLambda, edges, restLen, edgeWeight, edgeAlpha, edgeLambda, thickening };
   let cannon = null;
   function setEngine(engine) {
     if (engine === 'cannon') {
@@ -1320,7 +1324,25 @@ export function createSolver(raw) {
       __mark('cannon');
     }
     for (let it = 0; it < iters; it++) {
-      if (!cannon) solveXpbdMaterial(it, iters);
+      if (!cannon) {
+        let solved = false;
+        if (wasmEnabled && !wasmFailed) {
+          try {
+            if (it === 0) materialPass ??= createMaterialPass(materialArrays);
+            if (materialPass) {
+              const limit = (it & 1) === 0 || it === iters - 1 ? edgeCount : bendStart;
+              materialPass(it === 0, limit, alphaV, alphaCompression, thickeningActive);
+              solved = true;
+              __mark('wasmMaterial');
+            }
+          } catch (error) {
+            materialPass = null;
+            wasmFailed = true;
+            console.warn('XPBD: using JavaScript', error);
+          }
+        }
+        if (!solved) solveXpbdMaterial(it, iters);
+      }
 
       // Extra local passes on the near-rigid appendage edge constraints
       // collected above. Solving only these links keeps the trunk anchored to
@@ -1895,6 +1917,8 @@ export function createSolver(raw) {
   }
 
   return {
+    setWasmEnabled(enabled) { wasmEnabled = Boolean(enabled); },
+    get wasmActive() { return !cannon && wasmEnabled && !!materialPass; },
     setEngine, get engine() { return cannon ? 'cannon' : 'xpbd'; },
     x, v, mass, restPos, prev, translateFrame,
     substep, updateSurface, addImpulse, addLocalImpulse, setGrab, beginPlasticContact, getMaxSpeed, getMaterialStrain, smoothNodes,

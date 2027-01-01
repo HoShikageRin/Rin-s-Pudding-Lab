@@ -54,6 +54,10 @@ SPDX-License-Identifier: MIT
 - [本地库](<JS/vendor/cannon-es.js>) 提供 `GSSolver` 和 `Equation`。选择 Cannon.js 后，[项目适配代码](<JS/softbody.cannon.js>) 使用它们计算果冻的拉伸、弯曲和体积变化。默认的 XPBD 求解器由本项目自行实现。
 - 复制本库或其重要部分时，须保留上游版权声明和许可声明。该 MIT 许可不适用于本项目自行编写的适配代码。
 
+## AssemblyScript 0.28.8（构建工具）
+
+感谢 [AssemblyScript 项目](https://github.com/AssemblyScript/assemblyscript) 提供 WebAssembly 编译器。编译器使用 [Apache License 2.0](<JS/physics/AssemblyScript.LICENSE>)，只在构建时使用，不随网页加载。网页使用本项目自行编写的计算模块；项目原创代码的授权不变。
+
 ## Font Awesome Free
 
 本项目在 `assets/fontawesome/` 保存 Font Awesome Free 6.4.0 的 CSS 与 woff2 字体文件（`css/all.min.css`、`webfonts/`），页面运行时不请求任何 CDN。上游项目：<https://fontawesome.com/> · 源码：<https://github.com/FortAwesome/Font-Awesome>。

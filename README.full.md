@@ -75,6 +75,19 @@
 - **戳击 / 落地**：向局部节点注入速度脉冲，当前选中的求解器处理压扁、回弹、余震
 - **交互代价**：物理计算在主线程运行，耗时取决于求解器、网格精细度和设备性能
 
+#### WebAssembly 加速与部署
+
+默认 XPBD 使用本地 [WebAssembly 模块](<JS/physics/xpbd.wasm>) 计算局部体积、压缩、拉伸和弯曲约束。碰撞、抓取和 Cannon.js 路径保持原样。页面不等待模块加载；浏览器不支持或文件加载失败时，继续用 JavaScript。发布网页时，请连同该 `.wasm` 文件一起部署，不需要在服务器上安装编译器。
+
+修改 [计算源码](<JS/physics/xpbd.ts>) 后，可从项目根目录重新构建：
+
+```sh
+npm install --prefix .infinity/agent/build/asc --ignore-scripts assemblyscript@0.28.8
+node .infinity/agent/build/asc/node_modules/assemblyscript/bin/asc.js JS/physics/xpbd.ts --runtime stub --noAssert -O3 --outFile JS/physics/xpbd.wasm
+```
+
+重新发布二进制时，请同步更新[加载器](<JS/softbody.wasm.js>) 中的模块资源版本，并刷新引用加载器的页面资源版本，避免浏览器继续使用旧缓存。
+
 ### 历史更新（第 17 轮，以下数量与参数为当时版本）
 
 - **规则三角网格（`jelly.gridmesh.js`）**：rows × cols 表面网格，每个方格固定沿同一对角线拆 2 个三角形；

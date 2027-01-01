@@ -121,7 +121,7 @@ export const i18nData = {
   expr_cute_hint: '默认关闭；开启后它会按表情自动挑动作（被压扁时也会自动松开弹回），共 24 种动作可选，动作发生时可以自动临时换表情、并播一种轻音效，仍然受果冻物理和盘子约束',
   speech_hint: '开启后：待机、揪起来、戳一下都会冒出一句和当前情绪对得上的台词，声音会跟着念出来',
     expr_upload_label: '或上传本地表情 PNG', expr_upload_btn: '选择表情', face_status_none: '未加载', face_status_preset: '已加载预设', face_status_local: '已加载本地',
-    face_scale: '表情大小', face_x: '左右偏移', face_y: '上下偏移',canvas_credits: '开源及字体致谢：Three.js | Cannon.js (cannon-es) | Font Awesome Free | 包图小白体 | 极影毁片圆 | 濑户字体 | 全濑体 | Twemoji',
+    face_scale: '表情大小', face_x: '左右偏移', face_y: '上下偏移',canvas_credits: '开源及字体致谢：Three.js | Cannon.js (cannon-es) | AssemblyScript (WebAssembly) | Font Awesome Free | 包图小白体 | 极影毁片圆 | 濑户字体 | 全濑体 | Twemoji',
     sign_text: '上传的图片只会在浏览器内处理<br>请勿使用侵犯第三方权利的图片或素材<br>在法律允许的范围内，开发者不对使用本应用造成的损失承担责任',poke_force: '戳击力度',
     
     compression_resistance: '抗压强度', compression_hint: '越高越难压扁，受压后由软体约束回弹',
@@ -335,7 +335,7 @@ export const i18nData = {
   expr_cute_hint: '預設關閉；開啟後它會按表情自動挑動作（被壓扁時也會自動鬆開彈回），共 24 種動作可選，動作發生時可以自動臨時換表情、並播一種輕音效，仍然受果凍物理和盤子約束',
   speech_hint: '開啟後：待機、被揪起來、被戳一下都會冒出一句和當前情緒對得上的台詞，聲音會跟著唸出來',
     expr_upload_label: '或上傳本地表情 PNG', expr_upload_btn: '選擇表情', face_status_none: '未加載', face_status_preset: '已加載預設', face_status_local: '已加載本地',
-    face_scale: '表情大小', face_x: '左右偏移', face_y: '上下偏移',canvas_credits: '開源及字體致謝：Three.js | Cannon.js (cannon-es) | Font Awesome Free | 包圖小白體 | 極影毀片圓 | 瀨戶字體 | 全瀨體 | Twemoji',
+    face_scale: '表情大小', face_x: '左右偏移', face_y: '上下偏移',canvas_credits: '開源及字體致謝：Three.js | Cannon.js (cannon-es) | AssemblyScript (WebAssembly) | Font Awesome Free | 包圖小白體 | 極影毀片圓 | 瀨戶字體 | 全瀨體 | Twemoji',
     sign_text: '上傳的圖片只會在瀏覽器內處理<br>請勿使用侵犯第三方權利的圖片或素材<br>在法律允許的範圍內，開發者不對使用本應用造成的損失承擔責任',poke_force: '戳擊力度',
     
     compression_resistance: '抗壓強度', compression_hint: '越高越難壓扁，受壓後由軟體約束回彈',
@@ -551,7 +551,7 @@ export const i18nData = {
   expr_cute_hint: 'Off by default. When on, it follows the expression and picks one of 24 motions (and releases automatically when squashed); each motion can temporarily swap to a matching face and play a light sound, still driven by the jelly physics and held by the plate.',
   speech_hint: 'When on: idling, being picked up and being poked each pop a line that matches the current mood, and the voice reads it out',
     expr_upload_label: 'Or Upload Custom PNG', expr_upload_btn: 'Select Face', face_status_none: 'Not loaded', face_status_preset: 'Preset loaded', face_status_local: 'Local loaded',
-    face_scale: 'Face Size', face_x: 'X Offset', face_y: 'Y Offset',canvas_credits: 'Credits: Three.js | Cannon.js (cannon-es) | Font Awesome Free | BaoTuXiaoBaiTi | JiYingHuiPianYuan | SetoFont | cjkFonts AllSeto | Twemoji',
+    face_scale: 'Face Size', face_x: 'X Offset', face_y: 'Y Offset',canvas_credits: 'Credits: Three.js | Cannon.js (cannon-es) | AssemblyScript (WebAssembly) | Font Awesome Free | BaoTuXiaoBaiTi | JiYingHuiPianYuan | SetoFont | cjkFonts AllSeto | Twemoji',
     sign_text: 'Uploaded images are processed locally in your browser.<br>Do not use images that infringe third-party rights.<br>To the extent permitted by law, the developer is not liable for any damages.',poke_force: 'Poke Force',
     
     compression_resistance: 'Compression resistance', compression_hint: 'Higher values resist flattening; soft body constraints drive the rebound',

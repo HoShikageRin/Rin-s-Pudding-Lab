@@ -2009,7 +2009,7 @@
       
       <button type="button" id="recQuickStop" hidden><i class="fa-solid fa-stop" aria-hidden="true"></i> <span data-i18n="cap_stop">停止并预览</span> <time></time></button>
       <div class="canvas-info">
-        <div class="credits" data-i18n="canvas_credits">开源及字体致谢：Three.js | Cannon.js (cannon-es) | Font Awesome Free | 包图小白体 | 极影毁片圆 | 濑户字体 | 全濑体 | Twemoji</div>
+        <div class="credits" data-i18n="canvas_credits">开源及字体致谢：Three.js | Cannon.js (cannon-es) | AssemblyScript (WebAssembly) | Font Awesome Free | 包图小白体 | 极影毁片圆 | 濑户字体 | 全濑体 | Twemoji</div>
         <div class="disclaimer" data-i18n="sign_text">
           上传的图片只会在浏览器内处理<br>
           请勿使用侵犯第三方权利的图片或素材<br>
@@ -2085,7 +2085,7 @@
     (async () => {
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
-          await import('./JS/main.js?v=dual-1');
+          await import('./JS/main.js?v=wasm-1');
           return;
         } catch (error) {
           const retryable = /Failed to fetch|error loading dynamically imported module|Importing a module script failed/i.test(String(error && error.message));

@@ -3,7 +3,7 @@ import { linearMipmap } from './tex.filters.js';
 import { attribute, texture, uv, uniform, bumpMap } from 'three/tsl';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { i18nData } from './i18n.js?v=dual-1';
+import { i18nData } from './i18n.js?v=wasm-1';
 import { SCENE_PRESETS, findScenePreset } from './scene.presets.js';
 import { initSettingsTips } from './settings.tips.js';
 import { puddingAudio } from './audio.js';
@@ -1278,7 +1278,7 @@ puddingAudio.jellyVisible = () => Boolean(currentBody?.group.visible && !deferre
 // ==========================================
 // 软体物理类
 // ==========================================
-import { XpbdBody, setBodyEnv, BodyEnv } from './softbody.body.js?v=dual-1';
+import { XpbdBody, setBodyEnv, BodyEnv } from './softbody.body.js?v=wasm-1';
 
 /**
  * SoftBody —— 对外保留原来的 API，共用顶点网格与接触层，材料求解可切换
